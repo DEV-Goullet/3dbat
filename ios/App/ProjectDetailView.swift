@@ -9,6 +9,7 @@ struct ProjectDetailView: View {
     @State private var showFullPlan = false
     @State private var confirmDelete = false
     @State private var openRoom: UUID?
+    @State private var measuringNiche = false
 
     private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
@@ -92,6 +93,36 @@ struct ProjectDetailView: View {
                     }
                 }
 
+                // Niches mesurées sur place
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("🕳️ Niches et renfoncements").font(.headline).foregroundStyle(Theme.bark)
+                        Text("Le scan ne voit pas toujours les niches. Mesurez-les ici en visant 4 points, l'app vous guide.")
+                            .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
+                        ForEach(project.niches ?? []) { n in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(n.label ?? "Niche").font(.subheadline.bold()).foregroundStyle(Theme.bark)
+                                    Text("\(Int((n.w * 100).rounded())) × \(Int((n.h * 100).rounded())) cm · à \(Int((n.b * 100).rounded())) cm du sol · prof. \(Int((n.d * 100).rounded())) cm")
+                                        .font(.caption).foregroundStyle(Theme.bark.opacity(0.65))
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    project.niches?.removeAll { $0.id == n.id }
+                                    store.save(project)
+                                } label: { Image(systemName: "trash") }
+                            }
+                            .padding(10)
+                            .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        Button { measuringNiche = true } label: {
+                            Label("Mesurer une niche", systemImage: "viewfinder").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.candySun)
+                        .disabled(project.rooms.isEmpty)
+                    }
+                }
+
                 // Pièces
                 Text("Pièces").font(.title2.bold()).foregroundStyle(Theme.bark).padding(.top, 4)
                 ForEach($project.rooms) { $room in
@@ -118,6 +149,12 @@ struct ProjectDetailView: View {
                     .navigationTitle("Plan")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("Fermer") { showFullPlan = false } }
+            }
+        }
+        .fullScreenCover(isPresented: $measuringNiche) {
+            NicheMeasureView(project: project) { n in
+                project.niches = (project.niches ?? []) + [n]
+                store.save(project)
             }
         }
         .confirmationDialog("Supprimer ce projet ?", isPresented: $confirmDelete, titleVisibility: .visible) {

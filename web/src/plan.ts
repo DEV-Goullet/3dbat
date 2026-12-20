@@ -29,6 +29,7 @@ export class PlanEditor {
   tool: Tool = { kind: 'select' }
   activeLayer: LayerKind | 'archi' = 'archi'
   selected: string | null = null
+  onNichePlaced: (id: string) => void = () => {}
   private vb = { x: 0, y: 0, w: 10, h: 10 }
   private draft: Network | null = null
   private poly: P2[] | null = null
@@ -237,12 +238,13 @@ export class PlanEditor {
       const f = nw.f
       const nwid = Math.min(0.6, f.L - 0.1)
       const s = Math.max(0.05 + nwid / 2, Math.min(f.L - nwid / 2 - 0.05, nw.s))
-      const n = { id: crypto.randomUUID(), wallId: f.w.id, s, w: nwid, h: Math.min(1.0, f.h - 0.2), b: Math.min(1.0, Math.max(0, f.h - 1.2)), d: 0.15 }
+      const n = { id: crypto.randomUUID(), wallId: f.w.id, s, w: nwid, h: Math.min(0.4, f.h - 0.2), b: Math.min(1.2, Math.max(0, f.h - 0.6)), d: 0.15, label: 'Étagère encastrée' }
       p.niches = [...(p.niches ?? []), n]
       this.setTool({ kind: 'select' })
       this.onToolDone()
       this.select(n.id)
       this.changed()
+      this.onNichePlaced(n.id)
       return
     }
     // sélection / déplacement

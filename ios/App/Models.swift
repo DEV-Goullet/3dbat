@@ -16,6 +16,20 @@ struct Bat3DProject: Codable, Identifiable, Hashable {
     var zones: [SectionData]? = nil
     /// Maillage LiDAR brut (niches, corniches), en coordonnées monde
     var mesh: MeshData? = nil
+    /// Niches mesurées sur place (même format que la WebApp)
+    var niches: [NicheData]? = nil
+}
+
+/// Niche : s = centre le long du mur depuis son début (m), w largeur, h hauteur, b hauteur du bas, d profondeur.
+struct NicheData: Codable, Hashable, Identifiable {
+    var id: UUID
+    var wallId: UUID
+    var s: Float
+    var w: Float
+    var h: Float
+    var b: Float
+    var d: Float
+    var label: String?
 }
 
 struct SectionData: Codable, Hashable {

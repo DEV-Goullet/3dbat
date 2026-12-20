@@ -239,3 +239,47 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .check-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; }
 .check-row input { width: 20px; height: 20px; }
 .lidar-btn { background: linear-gradient(135deg, #f5f3ff, #ede9fe); }
+/* Éditeur de niche et revue LiDAR */
+.ne-back { position: fixed; inset: 0; background: rgba(12, 74, 110, .35); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.ne-sheet { background: var(--sand); border-radius: var(--radius); box-shadow: var(--shadow); width: min(820px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.ne-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: linear-gradient(135deg, var(--sky), var(--sky-d)); color: #fff; }
+.ne-head h3 { margin: 0; flex: 1; font-size: 18px; text-shadow: 0 1px 0 rgba(12, 74, 110, .3); }
+.ne-x { width: 40px; height: 40px; padding: 0; font-size: 22px; }
+.ne-body { padding: 10px 14px 14px; overflow: auto; }
+.ne-step { margin: 8px 0 6px; font-weight: 700; color: var(--muted); font-size: 14px; }
+.ne-tpl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ne-tpl button { display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 16px; padding: 8px 6px; font-size: 13px; line-height: 1.15; min-height: 48px; }
+.ne-tpl button span { font-size: 26px; }
+.ne-tpl button.active, .ne-depth button.active, .cor-chips button.active { background: var(--leaf); color: #fff; box-shadow: 0 3px 0 var(--leaf-d); }
+.ne-stage { background: #fff; border-radius: 16px; box-shadow: inset 0 0 0 2px var(--sand-2); touch-action: none; }
+.ne-svg { width: 100%; height: min(46vh, 420px); display: block; touch-action: none; user-select: none; }
+.ne-rect { fill: rgba(251, 191, 36, .35); stroke: #d97706; cursor: move; }
+.ne-h { fill: #fbbf24; stroke: #fff; cursor: grab; filter: drop-shadow(0 1px 1px rgba(0,0,0,.3)); }
+.ne-dl { stroke: #e11d48; }
+.ne-t { fill: #e11d48; font-weight: 800; stroke: #fff; stroke-width: 0.012; font-family: 'Nunito', sans-serif; }
+.ne-lbl { fill: #b45309; }
+.ne-dims { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ne-dims button { font-size: 13px; padding: 8px 12px; min-height: 40px; }
+.ne-dims b { color: #e11d48; }
+.ne-dims input, .ne-other input { width: 70px; font: inherit; padding: 4px 6px; border-radius: 10px; border: 2px solid var(--sun); margin: 0 4px; }
+.ne-depth { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ne-other { font-weight: 700; font-size: 13px; color: var(--muted); }
+.ne-foot { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+.ne-item { display: grid; grid-template-columns: 120px 1fr auto; gap: 10px; align-items: center; background: #fff; border-radius: 16px; padding: 8px; margin-bottom: 8px; box-shadow: var(--shadow); }
+.ne-item svg { width: 120px; height: 80px; }
+.ne-item.off { opacity: .45; }
+.ne-item.off button { background: var(--sand-2); }
+.ne-cico { font-size: 28px; text-align: center; color: #b45309; }
+.ne-exact summary { cursor: pointer; font-weight: 700; color: var(--muted); margin: 6px 0; }
+.cor-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 8px; }
+.cor-chips button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border-radius: 14px; font-size: 12px; min-height: 48px; }
+.cor-chips svg { width: 34px; height: 26px; }
+@media (max-width: 600px) {
+  .ne-back { padding: 0; align-items: flex-end; }
+  .ne-sheet { border-radius: 22px 22px 0 0; max-height: 94vh; }
+  .ne-tpl { grid-template-columns: repeat(2, 1fr); }
+  .ne-svg { height: 38vh; }
+  .ne-item { grid-template-columns: 80px 1fr; }
+  .ne-item svg { width: 80px; height: 56px; }
+  .ne-item button { grid-column: 1 / -1; }
+}

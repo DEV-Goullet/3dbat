@@ -13,6 +13,7 @@ import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevatio
 import { attachPanZoom } from './panzoom'
 import { stashMesh, loadMesh, detectFromMesh, meshObject } from './mesh'
 import { splitRoom } from './split'
+import { openNicheEditor, openDetectReview } from './niche-editor'
 import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -316,13 +317,13 @@ function renderTools() {
     const m = await loadMesh(p.id)
     if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez ici le fichier .bat3d.json reçu de l'iPhone."); return }
     const d = detectFromMesh(p, m)
-    p.niches = [...(p.niches ?? []), ...d.niches]
-    for (const c of d.cornices) { const r = p.rooms.find((x) => x.id === c.roomId); if (r && !r.cornice) r.cornice = { h: c.h, d: c.d } }
-    persist()
-    editor.render()
-    alert(d.niches.length || d.cornices.length
-      ? `✨ Trouvé : ${d.niches.length} niche(s) et ${d.cornices.length} pièce(s) avec corniche.\nVérifiez-les en les touchant sur le plan (annulable avec ↶).`
-      : "Rien de net trouvé dans le maillage. Vous pouvez ajouter une niche avec « 🕳️ Niche » ou cocher la corniche dans la fiche d'une pièce.")
+    if (!d.niches.length && !d.cornices.length) { alert("Rien de net trouvé dans le maillage. Touchez un mur puis « 🕳️ Ajouter une niche », ou choisissez une corniche dans la fiche d'une pièce."); return }
+    openDetectReview(p, d, (ns, cs) => {
+      p.niches = [...(p.niches ?? []), ...ns]
+      for (const c of cs) { const r = p.rooms.find((x) => x.id === c.roomId); if (r) r.cornice = { h: c.h, d: c.d } }
+      persist()
+      editor.render()
+    })
   }
   const thick = (id: string, key: 'wallExt' | 'wallInt') => {
     const i = host.querySelector<HTMLInputElement>(id)
@@ -375,6 +376,29 @@ $('#fitBtn').addEventListener('click', () => editor.fit())
 
 editor.onSelect = () => renderInspector()
 editor.onToolDone = () => { renderTools() }
+editor.onNichePlaced = (id) => editNiche(id, true)
+function editNiche(id: string, isNew = false) {
+  const p = current()
+  if (!p) return
+  openNicheEditor(p, id, () => { persist(); editor.render(); renderInspector() }, { isNew, onDelete: () => { editor.select(id); editor.deleteSelected() } })
+}
+function addNicheOn(wallId: string) {
+  const p = current()
+  const f = p && wallFrames(p).find((x) => x.w.id === wallId)
+  if (!p || !f) return
+  const w = Math.min(0.6, f.L - 0.1)
+  const n = { id: crypto.randomUUID(), wallId, s: f.L / 2, w, h: Math.min(0.4, f.h - 0.2), b: Math.min(1.2, Math.max(0, f.h - 0.6)), d: 0.15, label: 'Étagère encastrée' }
+  p.niches = [...(p.niches ?? []), n]
+  persist(); editor.select(n.id); editor.render()
+  editNiche(n.id, true)
+}
+
+const CORNICES = [null, { label: 'Fine', h: 0.05, d: 0.05 }, { label: 'Moyenne', h: 0.1, d: 0.08 }, { label: 'Large', h: 0.15, d: 0.12 }] as const
+function corIcon(c: { h: number; d: number } | null) {
+  if (!c) return '<svg viewBox="0 0 40 30"><path d="M4 4H36M4 4V28" stroke="#78350f" stroke-width="3" fill="none"/></svg>'
+  const k = c.h / 0.15
+  return `<svg viewBox="0 0 40 30"><path d="M4 4H36M4 4V28" stroke="#78350f" stroke-width="3" fill="none"/><path d="M5 5H${5 + 18 * k}Q${5 + 10 * k} ${5 + 6 * k} 5 ${5 + 20 * k}Z" fill="#fbbf24" stroke="#b45309" stroke-width="1.5"/></svg>`
+}
 
 function renderInspector() {
   const host = $('#inspector')
@@ -441,33 +465,37 @@ function renderInspector() {
     $('#sFlip').onclick = () => { const a = sec.a; sec.a = sec.b; sec.b = a; persist(); editor.render() }
     $('#sSee').onclick = () => { selectedSection = sec.id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
   } else if (niche) {
-    host.innerHTML = `<h4>🕳️ ${esc(niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche')}</h4>
-      ${niche.label?.startsWith('Détectée') ? '<p class="note">✨ Trouvée par le LiDAR : vérifiez les mesures.</p>' : ''}
+    const nm = niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche'
+    host.innerHTML = `<h4>🕳️ ${esc(nm)}</h4>
+      ${niche.label?.startsWith('Détectée') ? '<p class="note">✨ Trouvée par le LiDAR : vérifiez-la.</p>' : ''}
+      <p><b>${cm(niche.w)} × ${cm(niche.h)} cm</b>, à ${cm(niche.b)} cm du sol<br>Profondeur ${cm(niche.d)} cm</p>
+      <button id="nEdit" class="big-leaf wide">✏️ Ajuster sur le mur</button>
+      <details class="ne-exact"><summary>Mesures exactes</summary>
       <div class="grid2">
         <label>Largeur (cm)<input id="nW" type="number" value="${cm(niche.w)}"></label>
         <label>Hauteur (cm)<input id="nH" type="number" value="${cm(niche.h)}"></label>
         <label>Depuis le sol (cm)<input id="nB" type="number" value="${cm(niche.b)}"></label>
         <label>Profondeur (cm)<input id="nD" type="number" value="${cm(niche.d)}"></label>
-      </div>
-      <label>Nom <input id="nL" value="${esc(niche.label && !niche.label.startsWith('Détectée') ? niche.label : '')}" placeholder="ex. niche derrière les WC"></label>
+      </div></details>
       <button id="insDel" class="danger">Supprimer</button>`
-    num('#nW', (v) => { niche.w = Math.max(0.1, v / 100) })
+    host.querySelector<HTMLButtonElement>('#nEdit')!.onclick = () => editNiche(niche.id)
+    num('#nW', (v) => { niche.w = Math.max(0.05, v / 100) })
     num('#nH', (v) => { niche.h = Math.max(0.05, v / 100) })
     num('#nB', (v) => { niche.b = Math.max(0, v / 100) })
     num('#nD', (v) => { niche.d = Math.max(0.02, v / 100) })
-    $<HTMLInputElement>('#nL').onchange = (e) => { niche.label = (e.target as HTMLInputElement).value || undefined; persist(); renderInspector() }
   } else if (room) {
     const m = roomMetrics(room)
     host.innerHTML = `<h4>🏠 ${esc(room.name)}</h4>
       <label>Nom <input id="rN" value="${esc(room.name)}"></label>
       <label>Hauteur sous plafond (cm)<input id="rH" type="number" value="${cm(m.height)}"></label>
       <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
-      <label class="check-row"><input id="rC" type="checkbox" ${room.cornice ? 'checked' : ''}> Corniche au plafond</label>
-      ${room.cornice ? `<div class="grid2"><label>Hauteur (cm)<input id="rCh" type="number" value="${cm(room.cornice.h)}"></label><label>Saillie (cm)<input id="rCd" type="number" value="${cm(room.cornice.d)}"></label></div>` : ''}
+      <div class="sub-title">Corniche au plafond</div>
+      <div class="cor-chips">${CORNICES.map((c, k) => `<button data-c="${k}" class="${(c ? room.cornice && Math.abs(room.cornice.h - c.h) < 0.005 && Math.abs(room.cornice.d - c.d) < 0.005 : !room.cornice) ? 'active' : ''}">${corIcon(c)}<span>${c ? c.label : 'Aucune'}</span></button>`).join('')}</div>
+      ${room.cornice ? `<details class="ne-exact"${CORNICES.some((c) => c && Math.abs(room.cornice!.h - c.h) < 0.005 && Math.abs(room.cornice!.d - c.d) < 0.005) ? '' : ' open'}><summary>Mesures exactes</summary><div class="grid2"><label>Hauteur (cm)<input id="rCh" type="number" value="${cm(room.cornice.h)}"></label><label>Saillie (cm)<input id="rCd" type="number" value="${cm(room.cornice.d)}"></label></div></details>` : ''}
       ${room.walls.length > 4 && (m.floorArea ?? 0) > 20 ? '<button id="rSplit" class="big-leaf wide">✂️ Découper en pièces</button>' : ''}
       <button id="insDel" class="danger">Supprimer la pièce</button>`
     $<HTMLInputElement>('#rN').onchange = (e) => { room.name = (e.target as HTMLInputElement).value || room.name; persist(); editor.render(); renderInspector() }
-    host.querySelector<HTMLInputElement>('#rC')!.onchange = (e) => { room.cornice = (e.target as HTMLInputElement).checked ? { h: 0.1, d: 0.08 } : null; persist(); editor.render(); renderInspector() }
+    host.querySelectorAll<HTMLButtonElement>('.cor-chips button').forEach((b) => (b.onclick = () => { const c = CORNICES[+b.dataset.c!]; room.cornice = c ? { h: c.h, d: c.d } : null; persist(); editor.render(); renderInspector() }))
     num('#rCh', (v) => { room.cornice = { ...room.cornice!, h: Math.max(0.02, v / 100) } })
     num('#rCd', (v) => { room.cornice = { ...room.cornice!, d: Math.max(0.01, v / 100) } })
     const spb = host.querySelector<HTMLButtonElement>('#rSplit')
@@ -487,8 +515,10 @@ function renderInspector() {
       <p>Longueur intérieure : <b>${fm(w.width)} m</b><br>Hauteur : ${fm(w.height)} m<br>${ext ? 'Mur extérieur' : 'Cloison entre deux pièces'}</p>
       <label>Épaisseur (cm)<input id="wT" type="number" min="3" max="100" value="${cm(own ?? def)}"></label>
       ${own != null ? '<button id="wReset">Revenir à l\'épaisseur par défaut</button>' : `<p class="note">Épaisseur par défaut (${cm(def)} cm), modifiable ici pour ce mur seul.</p>`}
-      <button id="wElev" class="big-leaf wide">👀 Voir l'élévation de ce mur</button>`
+      <button id="wNiche" class="big-leaf wide">🕳️ Ajouter une niche sur ce mur</button>
+      <button id="wElev" class="wide">👀 Voir l'élévation de ce mur</button>`
     del = false
+    host.querySelector<HTMLButtonElement>('#wNiche')!.onclick = () => addNicheOn(id)
     host.querySelector<HTMLButtonElement>('#wElev')!.onclick = () => { selectedSection = 'elev:' + id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
     num('#wT', (v) => { p.wallThickness = { ...(p.wallThickness ?? {}), [id]: Math.max(0.03, v / 100) } })
     const rb = host.querySelector<HTMLButtonElement>('#wReset')
