@@ -13,11 +13,11 @@ import * as cloud from './cloud'
 import { FURNITURE, furnDef, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
-import { stashMesh, loadMesh, detectFromMesh, meshObject } from './mesh'
+import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
-import { renderQuote } from './quote'
+import { renderQuote, settingsSync, mergeSettings } from './quote'
 import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -117,6 +117,8 @@ async function syncAll() {
     }
     projects.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     saveProjects(projects)
+    mergeSettings(cloud.cloudSettings)
+    uploadMissingMeshes(projects).catch(() => {})
     if (!current() && projects.length) currentId = projects[0].id
     renderProjectSelect()
     refreshTab()
@@ -126,6 +128,8 @@ async function syncAll() {
     setSyncState('Erreur cloud : ' + (e as Error).message)
   }
 }
+
+settingsSync.push = (at, data) => { if (cloud.user) cloud.pushSettings(at, data).catch(() => {}) }
 
 cloud.onUser((u) => {
   const btn = $<HTMLButtonElement>('#loginBtn')

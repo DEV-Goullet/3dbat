@@ -326,7 +326,8 @@ export class Viewer3D {
     this.sun.position.set(6, 12, 8)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
-    this.sun.shadow.bias = -0.0005
+    this.sun.shadow.bias = -0.0004
+    this.sun.shadow.normalBias = 0.03
     this.scene.add(this.sun, this.sun.target)
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xdde4e2, roughness: 1 }))
     ground.rotation.x = -Math.PI / 2

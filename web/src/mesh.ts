@@ -1,3 +1,4 @@
+import * as cloud from './cloud'
 // Maillage LiDAR brut de l'app : stockage local (IndexedDB), affichage 3D et détection des niches et corniches.
 import * as THREE from 'three'
 import type { Project, MeshData, Niche } from './types'
@@ -34,8 +35,13 @@ export async function loadMesh(id: string): Promise<Mesh | null> {
   if (cache.has(id)) return cache.get(id)!
   try {
     const d = await db()
-    const m = await new Promise<Mesh | null>((res) => { const r = d.transaction('mesh').objectStore('mesh').get(id); r.onsuccess = () => res((r.result as Mesh) ?? null); r.onerror = () => res(null) })
-    cache.set(id, m)
+    let m = await new Promise<Mesh | null>((res) => { const r = d.transaction('mesh').objectStore('mesh').get(id); r.onsuccess = () => res((r.result as Mesh) ?? null); r.onerror = () => res(null) })
+    if (!m && cloud.user) {
+      // scan reçu sur un autre appareil : le maillage est dans le compte
+      m = await cloud.fetchMesh(id).catch(() => null)
+      if (m) await saveMesh(id, m).catch(() => {})
+    }
+    if (m || !cloud.user) cache.set(id, m)
     return m
   } catch { return null }
 }
@@ -46,8 +52,18 @@ export async function stashMesh(p: Project) {
   const m = decodeMesh(p.mesh)
   await saveMesh(p.id, m)
   cache.set(p.id, m)
+  if (cloud.user) cloud.pushMesh(p.id, m).catch(() => {})
   p.meshInfo = { triangles: m.indices.length / 3, vertices: m.positions.length / 3 }
   delete p.mesh
+}
+
+/** Envoie dans le compte les maillages présents seulement sur cet appareil. */
+export async function uploadMissingMeshes(ps: Project[]) {
+  for (const p of ps) {
+    if (!p.meshInfo || cloud.cloudMeshes.has(p.id)) continue
+    const m = await loadMesh(p.id)
+    if (m) await cloud.pushMesh(p.id, m).catch(() => {})
+  }
 }
 
 export function meshObject(p: Project, m: Mesh): THREE.Object3D {

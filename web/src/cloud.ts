@@ -30,10 +30,91 @@ export const logout = () => signOut(auth)
 const col = (uid: string) => collection(db, 'users', uid, 'projects')
 
 // Firestore refuse les tableaux imbriqués : le projet est stocké en JSON texte.
+// Documents spéciaux rangés dans la même collection (les règles n'autorisent qu'elle) :
+// _settings (entreprise et prix), _mesh_{id} et _mesh_{id}_{n} (maillage LiDAR compressé).
+export const cloudMeshes = new Set<string>()
+export let cloudSettings: { at: string; data: unknown } | null = null
+
 export async function fetchProjects(): Promise<Project[]> {
   if (!user) return []
   const snap = await getDocs(col(user.uid))
-  return snap.docs.map((d) => JSON.parse(d.get('json')) as Project)
+  cloudMeshes.clear()
+  cloudSettings = null
+  const out: Project[] = []
+  for (const d of snap.docs) {
+    if (d.id === '_settings') { cloudSettings = { at: d.get('at') as string, data: JSON.parse(d.get('json') as string) }; continue }
+    const mm = /^_mesh_(.+)$/.exec(d.id)
+    if (mm) { if (d.get('parts') !== undefined) cloudMeshes.add(mm[1]); continue }
+    if (d.id.startsWith('_')) continue
+    out.push(JSON.parse(d.get('json')) as Project)
+  }
+  return out
+}
+
+export async function pushSettings(at: string, data: unknown) {
+  if (!user) return
+  await setDoc(doc(col(user.uid), '_settings'), { at, json: JSON.stringify(data), savedAt: serverTimestamp() })
+  cloudSettings = { at, data }
+}
+
+const MESH_CHUNK = 900_000
+
+async function gzip(bytes: Uint8Array, mode: 'gzip-in' | 'gzip-out'): Promise<Uint8Array> {
+  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(mode === 'gzip-in' ? new CompressionStream('gzip') : new DecompressionStream('gzip'))
+  return new Uint8Array(await new Response(stream).arrayBuffer())
+}
+function toB64(u: Uint8Array) {
+  let s = ''
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+function fromB64(b: string) {
+  const bin = atob(b)
+  const u = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i)
+  return u
+}
+
+/** Envoie le maillage LiDAR d'un projet (compressé, découpé) pour le retrouver sur les autres appareils. */
+export async function pushMesh(id: string, m: { positions: Float32Array; indices: Uint32Array }) {
+  if (!user || typeof CompressionStream === 'undefined') return
+  const head = new Uint32Array([m.positions.length, m.indices.length])
+  const raw = new Uint8Array(8 + m.positions.byteLength + m.indices.byteLength)
+  raw.set(new Uint8Array(head.buffer), 0)
+  raw.set(new Uint8Array(m.positions.buffer, m.positions.byteOffset, m.positions.byteLength), 8)
+  raw.set(new Uint8Array(m.indices.buffer, m.indices.byteOffset, m.indices.byteLength), 8 + m.positions.byteLength)
+  const b64 = toB64(await gzip(raw, 'gzip-in'))
+  const parts = Math.max(1, Math.ceil(b64.length / MESH_CHUNK))
+  if (parts > 40) return
+  for (let i = 0; i < parts; i++) await setDoc(doc(col(user.uid), `_mesh_${id}_${i}`), { d: b64.slice(i * MESH_CHUNK, (i + 1) * MESH_CHUNK) })
+  await setDoc(doc(col(user.uid), `_mesh_${id}`), { parts, savedAt: serverTimestamp() })
+  cloudMeshes.add(id)
+}
+
+export async function fetchMesh(id: string): Promise<{ positions: Float32Array; indices: Uint32Array } | null> {
+  if (!user || typeof DecompressionStream === 'undefined') return null
+  const snap = await getDocs(col(user.uid))
+  const meta = snap.docs.find((d) => d.id === `_mesh_${id}`)
+  if (!meta) return null
+  const parts = meta.get('parts') as number
+  let b64 = ''
+  for (let i = 0; i < parts; i++) {
+    const d = snap.docs.find((x) => x.id === `_mesh_${id}_${i}`)
+    if (!d) return null
+    b64 += d.get('d') as string
+  }
+  const raw = await gzip(fromB64(b64), 'gzip-out')
+  const head = new Uint32Array(raw.buffer.slice(0, 8))
+  const positions = new Float32Array(raw.buffer.slice(8, 8 + head[0] * 4))
+  const indices = new Uint32Array(raw.buffer.slice(8 + head[0] * 4, 8 + head[0] * 4 + head[1] * 4))
+  return { positions, indices }
+}
+
+async function removeMesh(id: string) {
+  if (!user || !cloudMeshes.has(id)) return
+  const snap = await getDocs(col(user.uid))
+  await Promise.all(snap.docs.filter((d) => d.id === `_mesh_${id}` || d.id.startsWith(`_mesh_${id}_`)).map((d) => deleteDoc(d.ref)))
+  cloudMeshes.delete(id)
 }
 
 export async function pushProject(p: Project) {
@@ -49,6 +130,7 @@ export async function pushProject(p: Project) {
 export async function removeProject(id: string) {
   if (!user) return
   await deleteDoc(doc(col(user.uid), id))
+  await removeMesh(id).catch(() => {})
 }
 
 // ---------- Liaison iPhone -> WebApp ----------

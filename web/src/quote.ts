@@ -152,12 +152,33 @@ export function rememberPrice(key: string, v: number | null) {
   const lib = priceLibrary()
   if (v == null) delete lib[key]; else lib[key] = v
   localStorage.setItem(PRICE_LIB, JSON.stringify(lib))
+  settingsChanged()
+}
+
+// Entreprise et prix : gardés sur l'appareil et copiés dans le compte Google (le plus récent gagne).
+export const settingsSync = { push: null as null | ((at: string, data: unknown) => void) }
+function settingsChanged() {
+  const at = new Date().toISOString()
+  localStorage.setItem('bat3d.settingsAt', at)
+  settingsSync.push?.(at, { company: company(), prices: priceLibrary() })
+}
+export function mergeSettings(remote: { at: string; data: unknown } | null): 'pulled' | 'push' | 'same' {
+  const local = localStorage.getItem('bat3d.settingsAt') ?? ''
+  if (remote && remote.at > local) {
+    const d = remote.data as { company?: Company; prices?: Record<string, number> }
+    localStorage.setItem('bat3d.company', JSON.stringify(d.company ?? {}))
+    localStorage.setItem(PRICE_LIB, JSON.stringify(d.prices ?? {}))
+    localStorage.setItem('bat3d.settingsAt', remote.at)
+    return 'pulled'
+  }
+  if (local && (!remote || local > remote.at)) { settingsSync.push?.(local, { company: company(), prices: priceLibrary() }); return 'push' }
+  return 'same'
 }
 
 export function company(): Company {
   try { return JSON.parse(localStorage.getItem('bat3d.company') ?? '{}') } catch { return {} }
 }
-export function saveCompany(c: Company) { localStorage.setItem('bat3d.company', JSON.stringify(c)) }
+export function saveCompany(c: Company) { localStorage.setItem('bat3d.company', JSON.stringify(c)); settingsChanged() }
 
 export function quoteLines(p: Project): QLine[] {
   const q = p.quote ?? {}
