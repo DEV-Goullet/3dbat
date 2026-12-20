@@ -138,6 +138,8 @@ export interface Project {
   meshInfo?: { triangles: number; vertices: number } | null
   /** épaisseur imposée par mur (id du mur -> m) */
   wallThickness?: Record<string, number>
+  /** composition et état de chaque mur, renseignés par l'utilisateur (id du mur -> fiche) */
+  wallInfo?: Record<string, WallInfo>
   openingProps?: Record<string, OpeningProps>
   /** travaux choisis par pièce (assistant travaux) */
   works?: Record<string, RoomWorks>
@@ -261,4 +263,17 @@ export function unconnectedNetworks(p: Project): Network[] {
     const r = connectNetwork({ ...p, networks: (p.networks ?? []).map((x) => (x === n ? copy : x)) }, copy)
     return r !== 'ok'
   })
+}
+
+/** Couche d'un mur, de la face de la pièce vers l'autre face. t en mètres. */
+export interface WallLayer { mat: string; t: number }
+
+export interface WallInfo {
+  layers: WallLayer[]
+  bearing?: 'yes' | 'no' | 'unknown'
+  state?: 'good' | 'fair' | 'bad'
+  /** problèmes relevés (fissures, humidité…) */
+  issues?: string[]
+  notes?: string
+  updatedAt?: string
 }

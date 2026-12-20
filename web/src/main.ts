@@ -17,6 +17,8 @@ import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } 
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
+import { WALL_MATERIALS, WALL_PRESETS, WALL_ISSUES, BEARING_LABEL, STATE_LABEL, matOf, layersThickness, wallInfoOf, saveWallInfo, applyThickness, isExterior, wallTwins, wallSectionSvg, cmTxt, compositionText } from './wallinfo'
+import type { WallInfo } from './types'
 import { renderQuote, settingsSync, mergeSettings } from './quote'
 import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
@@ -453,6 +455,7 @@ function refreshTab() {
   if (tab === 'view3d') {
     const first = !viewer
     viewer ??= new Viewer3D($('#view3dHost'))
+    if (first) viewer.onWallPick = (id) => renderWallSheet($('#wallSheet'), id)
     ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
     const changedProj = first || viewerProject !== p?.id
     viewer.show(p, changedProj)
@@ -755,10 +758,12 @@ function renderInspector() {
       <p>Longueur intérieure : <b>${fm(w.width)} m</b><br>Hauteur : ${fm(w.height)} m<br>${ext ? 'Mur extérieur' : 'Cloison entre deux pièces'}</p>
       <label>Épaisseur (cm)<input id="wT" type="number" min="3" max="100" value="${cm(own ?? def)}"></label>
       ${own != null ? '<button id="wReset">Revenir à l\'épaisseur par défaut</button>' : `<p class="note">Épaisseur par défaut (${cm(def)} cm), modifiable ici pour ce mur seul.</p>`}
-      <button id="wNiche" class="btn primary wide">${ic('niche', 16)}Ajouter une niche</button>
+      <button id="wInfo" class="btn primary wide">${ic('layers', 16)}Composition et état du mur</button>
+      <button id="wNiche" class="btn secondary wide">${ic('niche', 16)}Ajouter une niche</button>
       <button id="wElev" class="btn secondary wide">${ic('eye', 16)}Voir l'élévation</button>`
     del = false
     host.querySelector<HTMLButtonElement>('#wNiche')!.onclick = () => addNicheOn(id)
+    host.querySelector<HTMLButtonElement>('#wInfo')!.onclick = () => openWallSheetModal(id)
     host.querySelector<HTMLButtonElement>('#wElev')!.onclick = () => { selectedSection = 'elev:' + id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
     num('#wT', (v) => { p.wallThickness = { ...(p.wallThickness ?? {}), [id]: Math.max(0.03, v / 100) } })
     const rb = host.querySelector<HTMLButtonElement>('#wReset')
@@ -1058,6 +1063,8 @@ function renderMetres() {
     <h2>Murs, cloisons et menuiseries</h2>
     ${bomTable(structureBom(p))}
     ${(() => { const j = joinery(p); return j.length ? `<table><tr><th>Repère</th><th>Type</th><th>Pièce</th><th class="num">Largeur</th><th class="num">Hauteur</th><th class="num">Allège</th><th>Mur</th></tr>${j.map((r) => `<tr><td><b>${r.ref}</b></td><td>${r.kind}</td><td>${esc(r.room)}</td><td class="num">${nf(r.w)}</td><td class="num">${nf(r.h)}</td><td class="num">${r.kind === 'Fenêtre' ? nf(r.sill) : '–'}</td><td>${r.where}</td></tr>`).join('')}</table>` : '' })()}
+    <h2>Composition et état des murs</h2>
+    ${wallInfoTable(p)}
     <h2>Finitions</h2>
     <div class="settings">
       <label>Couches de peinture<input data-s="coats" type="number" min="1" value="${s.coats}"></label>
@@ -1133,3 +1140,121 @@ renderProjectSelect()
 renderTools()
 requestAnimationFrame(() => editor.fit())
 document.addEventListener('gesturestart', (e) => e.preventDefault())
+
+// ---------- Fiche du mur (composition, porteur, état) ----------
+
+function wallTitle(p: Project, wallId: string) {
+  const room = p.rooms.find((r) => r.walls.some((w) => w.id === wallId))
+  const others = wallTwins(p, wallId).map((t) => p.rooms.find((r) => r.walls.some((w) => w.id === t))?.name).filter(Boolean)
+  return { room, title: room ? `Mur · ${room.name}` : 'Mur', sub: others.length ? `Cloison commune avec ${others.join(', ')}` : isExterior(p, wallId) ? 'Mur extérieur' : 'Mur intérieur' }
+}
+
+/** Fiche du mur dans un conteneur (panneau de la 3D ou fenêtre du plan). */
+function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () => void) {
+  const p = current()
+  if (!p || !wallId) { host.classList.remove('show'); host.innerHTML = ''; return }
+  const { room, title, sub } = wallTitle(p, wallId)
+  const w = room?.walls.find((x) => x.id === wallId)
+  if (!room || !w) { host.classList.remove('show'); return }
+  const ext = isExterior(p, wallId)
+  const saved = wallInfoOf(p, wallId)
+  const info: WallInfo = saved ? JSON.parse(JSON.stringify(saved)) : { layers: [], bearing: 'unknown', state: undefined, issues: [], notes: '' }
+  const st = settingsOf(p)
+  const curT = p.wallThickness?.[wallId] ?? (ext ? st.wallExt ?? 0.2 : st.wallInt ?? 0.1)
+  const T = layersThickness(info.layers)
+  const save = (redraw3d = false) => {
+    saveWallInfo(p, wallId, info.layers.length || info.notes || info.issues?.length || info.state || (info.bearing && info.bearing !== 'unknown') ? info : null)
+    persist()
+    if (redraw3d) { viewer?.show(p, false); editor.render() }
+    renderWallSheet(host, wallId, onClose)
+  }
+  const presets = WALL_PRESETS.filter((x) => x.ext === ext).concat(WALL_PRESETS.filter((x) => x.ext !== ext))
+  const opt = (v: string, l: string, sel: boolean) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(l)}</option>`
+  host.innerHTML = `<div class="ws-head"><div><h4>${ic('wall', 18)}${esc(title)}</h4><p>${esc(sub)} · ${fm(w.width)} × ${fm(w.height)} m · ${fm(w.width * w.height)} m²</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
+    <div class="ws-body">
+      <div class="ws-sec"><h5>Composition</h5>
+        ${info.layers.length ? wallSectionSvg(info.layers) : '<p class="ws-empty">Composition non renseignée. Choisissez un modèle courant ou ajoutez les couches une à une, de la pièce vers l\u2019autre face.</p>'}
+        <label class="ws-row"><span>Modèle</span><select class="ws-preset"><option value="">${info.layers.length ? 'Remplacer par un modèle…' : 'Choisir un modèle…'}</option>${presets.map((x) => opt(x.id, x.label, false)).join('')}</select></label>
+        <ol class="ws-layers">${info.layers.map((l, i) => `<li data-i="${i}"><span class="ws-sw" style="background:${matOf(l.mat).color}"></span>
+          <select class="ws-mat">${WALL_MATERIALS.map((m) => opt(m.id, m.label, m.id === l.mat)).join('')}</select>
+          <label class="ws-t"><input type="number" min="0.1" max="100" step="0.05" value="${Math.round(l.t * 10000) / 100}" inputmode="decimal"><span>cm</span></label>
+          <span class="ws-mv"><button class="ws-up" title="Monter"${i ? '' : ' disabled'}>↑</button><button class="ws-del" title="Retirer">${ic('x', 14)}</button></span></li>`).join('')}</ol>
+        <button class="btn ws-add">${ic('plus', 16)}Ajouter une couche</button>
+        ${info.layers.length && Math.abs(T - curT) > 0.004 ? `<div class="ws-thick"><span>Épaisseur du plan : ${cmTxt(curT)} cm, composition : <b>${cmTxt(T)} cm</b></span><button class="btn primary ws-apply">Appliquer au plan</button></div>` : info.layers.length ? `<p class="ws-ok">${ic('check', 14)} Épaisseur du plan conforme (${cmTxt(T)} cm)</p>` : ''}
+      </div>
+      <div class="ws-sec"><h5>Structure</h5><div class="ws-seg" data-k="bearing">${(['yes', 'no', 'unknown'] as const).map((k) => `<button data-v="${k}" class="${(info.bearing ?? 'unknown') === k ? 'on' : ''}">${BEARING_LABEL[k]}</button>`).join('')}</div>
+        ${info.bearing === 'yes' ? '<p class="ws-note">Mur porteur : toute ouverture demande une étude de structure et un linteau ou une poutre.</p>' : ''}</div>
+      <div class="ws-sec"><h5>État</h5><div class="ws-seg" data-k="state">${(['good', 'fair', 'bad'] as const).map((k) => `<button data-v="${k}" class="${info.state === k ? 'on ' + k : ''}">${STATE_LABEL[k]}</button>`).join('')}</div>
+        <div class="ws-chips">${WALL_ISSUES.map((x) => `<button data-v="${esc(x)}" class="${info.issues?.includes(x) ? 'on' : ''}">${esc(x)}</button>`).join('')}</div></div>
+      <div class="ws-sec"><h5>Notes</h5><textarea class="ws-notes" rows="3" placeholder="Ex. : sondage fait le 12/03, gaine électrique à 1,10 m, ancien conduit de cheminée…">${esc(info.notes ?? '')}</textarea></div>
+      ${saved?.updatedAt ? `<p class="ws-meta">Modifié le ${new Date(saved.updatedAt).toLocaleDateString('fr-FR')}${wallTwins(p, wallId).length ? ' · enregistré aussi pour la pièce voisine' : ''}</p>` : ''}
+    </div>`
+  host.classList.add('show')
+  const q = <T extends Element>(sel: string) => host.querySelector(sel) as T
+  q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlightWall(null); onClose?.() }
+  q<HTMLSelectElement>('.ws-preset').onchange = (e) => {
+    const pr = WALL_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value)
+    if (!pr) return
+    info.layers = pr.layers.map((l) => ({ ...l }))
+    if (!info.bearing || info.bearing === 'unknown') info.bearing = pr.bearing
+    save()
+  }
+  host.querySelectorAll<HTMLLIElement>('.ws-layers li').forEach((li) => {
+    const i = +li.dataset.i!
+    li.querySelector<HTMLSelectElement>('.ws-mat')!.onchange = (e) => { const m = matOf((e.target as HTMLSelectElement).value); info.layers[i] = { mat: m.id, t: m.t }; save() }
+    li.querySelector<HTMLInputElement>('input')!.onchange = (e) => { const v = parseFloat((e.target as HTMLInputElement).value.replace(',', '.')); if (v > 0) { info.layers[i].t = Math.round(v * 100) / 10000; save() } }
+    li.querySelector<HTMLButtonElement>('.ws-up')!.onclick = () => { if (i) { [info.layers[i - 1], info.layers[i]] = [info.layers[i], info.layers[i - 1]]; save() } }
+    li.querySelector<HTMLButtonElement>('.ws-del')!.onclick = () => { info.layers.splice(i, 1); save() }
+  })
+  q<HTMLButtonElement>('.ws-add').onclick = () => { info.layers.push({ mat: 'ba13', t: matOf('ba13').t }); save() }
+  const ap = host.querySelector<HTMLButtonElement>('.ws-apply')
+  if (ap) ap.onclick = () => { applyThickness(p, wallId, Math.round(T * 1000) / 1000); save(true) }
+  host.querySelectorAll<HTMLElement>('.ws-seg').forEach((g) => g.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => {
+    const v = b.dataset.v!
+    if (g.dataset.k === 'bearing') info.bearing = v as WallInfo['bearing']
+    else info.state = info.state === v ? undefined : (v as WallInfo['state'])
+    save()
+  })))
+  host.querySelectorAll<HTMLButtonElement>('.ws-chips button').forEach((b) => (b.onclick = () => {
+    const v = b.dataset.v!
+    info.issues = info.issues?.includes(v) ? info.issues.filter((x) => x !== v) : [...(info.issues ?? []), v]
+    save()
+  }))
+  q<HTMLTextAreaElement>('.ws-notes').onchange = (e) => { info.notes = (e.target as HTMLTextAreaElement).value; save() }
+}
+
+function openWallSheetModal(wallId: string) {
+  const back = document.createElement('div')
+  back.className = 'ne-back'
+  back.innerHTML = '<div class="ne-sheet ws-modal" role="dialog" aria-label="Fiche du mur"></div>'
+  const close = () => back.remove()
+  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  document.body.append(back)
+  renderWallSheet(back.querySelector('.ws-modal')!, wallId, close)
+}
+
+/** Tableau des fiches de murs pour les métrés (une ligne par mur, cloisons communes comptées une fois). */
+function wallInfoTable(p: Project) {
+  const seen = new Set<string>()
+  const rows: string[] = []
+  const mats = new Map<string, number>()
+  const tips = '<p class="note">Touchez un mur dans la vue 3D (ou sélectionnez-le dans le plan) pour renseigner sa composition, s\u2019il est porteur et son état.</p>'
+  for (const r of p.rooms) for (const w of r.walls) {
+    if (seen.has(w.id)) continue
+    const info = p.wallInfo?.[w.id]
+    if (!info) continue
+    const twins = wallTwins(p, w.id)
+    twins.forEach((t) => seen.add(t))
+    seen.add(w.id)
+    const rooms = [r.name, ...twins.map((t) => p.rooms.find((x) => x.walls.some((y) => y.id === t))?.name).filter(Boolean)].join(' / ')
+    const area = w.width * w.height
+    for (const l of info.layers) if (!['lame_air', 'autre'].includes(l.mat)) mats.set(l.mat, (mats.get(l.mat) ?? 0) + area)
+    const comp = compositionText(info.layers) || '–'
+    const state = [info.state ? STATE_LABEL[info.state] : '', ...(info.issues ?? [])].filter(Boolean).join(', ') || '–'
+    rows.push(`<tr><td>${esc(rooms)}</td><td class="num">${nf(w.width)}</td><td class="num">${nf(area)}</td><td>${esc(comp)}</td><td class="num">${info.layers.length ? cmTxt(layersThickness(info.layers)) : '–'}</td><td>${info.bearing ? BEARING_LABEL[info.bearing] : '–'}</td><td>${esc(state)}${info.notes ? `<br><span class="note">${esc(info.notes)}</span>` : ''}</td></tr>`)
+  }
+  if (!rows.length) return tips
+  const matRows = [...mats].sort((a, b) => b[1] - a[1]).map(([m, a]) => `<tr><td>${esc(matOf(m).label)}</td><td class="num">${nf(a)}</td></tr>`).join('')
+  return `<table><tr><th>Mur (pièces)</th><th class="num">Longueur (m)</th><th class="num">Surface (m²)</th><th>Composition (cm, depuis la pièce)</th><th class="num">Épaisseur (cm)</th><th>Structure</th><th>État</th></tr>${rows.join('')}</table>
+    ${matRows ? `<table><tr><th>Matériau en place</th><th class="num">Surface de mur (m²)</th></tr>${matRows}</table>` : ''}${tips}`
+}

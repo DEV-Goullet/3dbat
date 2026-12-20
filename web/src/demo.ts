@@ -1,6 +1,7 @@
 import type { Project, Room, Equipment, Furniture, Network, LayerKind } from './types'
 import { makeSurface, type P2 } from './geometry'
 import { furnDef } from './furniture'
+import { isExterior, saveWallInfo } from './wallinfo'
 
 // [indice du mur, position le long du mur (m), largeur, hauteur?, allège?]
 type Op = [number, number, number, number?, number?]
@@ -120,7 +121,7 @@ export function demoProject(): Project {
     e('plumb', 'water_heater', 15.94, 5.3, 1.0), e('elec', 'socket', 14.85, 6.94, 0.6),
     ...demoExtraEquipments(),
   ]
-  return {
+  const p: Project = {
     format: 'bat3d',
     version: 1,
     id: DEMO_ID,
@@ -132,6 +133,25 @@ export function demoProject(): Project {
     furniture,
     sections: [],
   }
+  demoWallInfo(p)
+  return p
+}
+
+/** Fiches de murs de la démo : brique doublée en façade, cloisons plaque de plâtre, un mur humide en salle de bain. */
+export function demoWallInfo(p: Project) {
+  if (p.wallInfo && Object.keys(p.wallInfo).length) return false
+  p.wallInfo = {}
+  const ext = [{ mat: 'ba13', t: 0.01 }, { mat: 'pse', t: 0.02 }, { mat: 'brique_creuse', t: 0.15 }, { mat: 'enduit_ciment', t: 0.02 }]
+  const cloison = [{ mat: 'ba13', t: 0.0125 }, { mat: 'ba13', t: 0.0125 }, { mat: 'laine_min', t: 0.048 }, { mat: 'ba13', t: 0.0125 }, { mat: 'ba13', t: 0.0125 }]
+  for (const r of p.rooms) for (const w of r.walls) {
+    if (p.wallInfo[w.id]) continue
+    const e = isExterior(p, w.id)
+    saveWallInfo(p, w.id, e ? { layers: ext, bearing: 'yes', state: 'good' } : { layers: cloison, bearing: 'no', state: 'good' })
+  }
+  const sdb = p.rooms.find((r) => r.name === 'Salle de bain')
+  const wet = sdb?.walls.find((w) => isExterior(p, w.id))
+  if (wet) saveWallInfo(p, wet.id, { layers: ext, bearing: 'yes', state: 'fair', issues: ['Humidité', 'Moisissure'], notes: 'Traces en bas de mur derrière la baignoire : vérifier la ventilation et l\u2019étanchéité avant la faïence.' })
+  return true
 }
 
 /** Ancienne démo jamais modifiée : à nettoyer. */
@@ -193,7 +213,7 @@ export function upgradeDemo(p: Project) {
   if (p.id !== DEMO_ID) return false
   // meubles qui gênaient une porte ou un passage
   const near = (f: Furniture, x: number, z: number) => Math.abs(f.x - x) < 0.01 && Math.abs(f.z - z) < 0.01
-  let changed = false
+  let changed = demoWallInfo(p)
   const furn = p.furniture ?? []
   const keep = furn.filter((f) => !(f.type === 'island' && near(f, 5.0, 5.45)))
   if (keep.length !== furn.length) { p.furniture = keep; changed = true }

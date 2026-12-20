@@ -52,6 +52,17 @@ for (const s of sizes) {
   await click('#furnBtn'); await click('#elecBtn'); await shot('04-plan-sans-mob-elec'); await click('#furnBtn'); await click('#elecBtn')
   if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
   await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
+  // fiche d'un mur : on touche le centre des murs jusqu'à l'ouvrir
+  {
+    const cv = await pg.$('#view3dHost canvas'), bb = await cv.boundingBox()
+    let open = false
+    for (let fy = 0.35; fy < 0.75 && !open; fy += 0.05) for (let fx = 0.3; fx < 0.7 && !open; fx += 0.05) {
+      await pg.mouse.click(bb.x + bb.width * fx, bb.y + bb.height * fy); await wait(120)
+      open = await pg.evaluate(() => document.querySelector('#wallSheet')?.classList.contains('show'))
+    }
+    if (!open) problems.push(`${s} : la fiche du mur ne s'ouvre pas en touchant un mur`)
+    else { await shot('10b-3d-fiche-mur'); await click('#wallSheet .ws-x') }
+  }
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')
   await click('#v3dXray'); await shot('12-3d-xray'); await click('#v3dFurn'); await shot('13-3d-xray-sansmob'); await click('#v3dFurn'); await click('#v3dXray')
   await click('#v3dCut'); await shot('14-3d-coupe'); await click('#v3dCut')

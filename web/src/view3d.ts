@@ -623,6 +623,27 @@ export class Viewer3D {
   private dimSel: { kind: 'room' | 'wall' | 'op'; id: string } | null = null
   private dimTick = 0
   onDimSelect: (label: string | null) => void = () => {}
+  onWallPick: (wallId: string | null) => void = () => {}
+  private hiWall: string | null = null
+  private hiSaved = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
+  /** Met en valeur un mur (teinte bleutée) ; null pour revenir à la normale. */
+  highlightWall(id: string | null) {
+    for (const [m, mat] of this.hiSaved) m.material = mat
+    this.hiSaved.clear()
+    this.hiWall = id
+    if (!id || !this.content) return
+    const tint = (m: THREE.Material) => {
+      const c = (m as THREE.MeshStandardMaterial).clone()
+      if ('emissive' in c) { c.emissive = new THREE.Color('#1D8494'); c.emissiveIntensity = 0.35 }
+      return c
+    }
+    this.content.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || m.userData.wallId !== id || m.userData.opId) return
+      this.hiSaved.set(m, m.material)
+      m.material = Array.isArray(m.material) ? m.material.map(tint) : tint(m.material)
+    })
+  }
   private sun = new THREE.DirectionalLight(0xffffff, 1.6)
   private clock = new THREE.Clock()
   private clip = { h: null as number | null, axis: null as 'x' | 'z' | null, pos: 0, flip: false }
@@ -705,6 +726,8 @@ export class Viewer3D {
     }
     this.applyLayers()
     this.scene.add(this.content)
+    this.hiSaved.clear()
+    if (refit) { this.hiWall = null; this.onWallPick(null) } else if (this.hiWall) this.highlightWall(this.hiWall)
     this.colliders = [...wallColliders(p), ...(p.furniture ?? []).filter((f) => furnDef(f.type).solid !== false && (f.y ?? 0) < 1).map((f) => {
       const th = (f.rot * Math.PI) / 180
       return { c: { x: f.x, z: f.z }, u: { x: Math.cos(th), z: Math.sin(th) }, hw: f.w / 2, hd: f.d / 2 }
@@ -872,12 +895,17 @@ export class Viewer3D {
     let down: { x: number; y: number; t: number } | null = null
     cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now() } })
     cv.addEventListener('pointerup', (e) => {
-      if (!down || !this.dims || this.mode !== 'orbit') return
+      if (!down || this.mode !== 'orbit') return
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y)
       const dt = Date.now() - down.t
       down = null
       if (moved > 8 || dt > 600) return
-      this.selectDim(this.pickAt(e.clientX, e.clientY))
+      const hit = this.pickAt(e.clientX, e.clientY)
+      if (this.dims) this.selectDim(hit)
+      // toucher un mur ouvre sa fiche (composition, état)
+      const wall = hit?.kind === 'wall' ? hit.id : null
+      this.highlightWall(wall)
+      this.onWallPick(wall)
     })
   }
 
