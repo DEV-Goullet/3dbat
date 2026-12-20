@@ -17,6 +17,7 @@ import { stashMesh, loadMesh, detectFromMesh, meshObject } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
+import { renderQuote } from './quote'
 import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -348,6 +349,7 @@ function refreshTab() {
   }
   if (tab === 'sections') renderSections()
   if (tab === 'metres') renderMetres()
+  if (tab === 'quote') { if (p) renderQuote($('#quote'), p, persist); else $('#quote').innerHTML = '' }
   if (tab === 'export') renderExports()
 }
 

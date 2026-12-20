@@ -1,3 +1,4 @@
+import type { RoomWorks, QuoteData } from './quote'
 // Format d'échange "bat3d" (identique à l'app iPhone) + calques techniques ajoutés par la WebApp.
 // Unités : mètres. Plan vu de dessus : axe x vers la droite, axe z vers le bas. y = hauteur.
 
@@ -138,6 +139,10 @@ export interface Project {
   /** épaisseur imposée par mur (id du mur -> m) */
   wallThickness?: Record<string, number>
   openingProps?: Record<string, OpeningProps>
+  /** travaux choisis par pièce (assistant travaux) */
+  works?: Record<string, RoomWorks>
+  /** devis : client, TVA, prix et quantités retouchés */
+  quote?: QuoteData
 }
 
 export const defaultSettings: Settings = {
