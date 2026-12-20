@@ -25,12 +25,26 @@ jobs:
       - name: Compiler
         working-directory: ios
         run: |
+          set -o pipefail
           xcodebuild -project Bat3D.xcodeproj -scheme Bat3D \
             -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log
+          status=$?
+          exit $status
+
+      - name: Erreurs de compilation en annotations
+        if: failure()
+        working-directory: ios
+        run: |
+          grep -E "error:" build.log | sort -u | head -40 | while IFS= read -r line; do
+            f=$(echo "$line" | sed -E 's#^.*/ios/([^:]+):([0-9]+):([0-9]+): error: (.*)$#\1#')
+            l=$(echo "$line" | sed -E 's#^.*/ios/([^:]+):([0-9]+):([0-9]+): error: (.*)$#\2#')
+            m=$(echo "$line" | sed -E 's#^.*error: (.*)$#\1#')
+            if [ "$f" != "$line" ]; then echo "::error file=ios/$f,line=$l::$m"; else echo "::error::$m"; fi
+          done
 
       - name: Emballer l'IPA
         working-directory: ios

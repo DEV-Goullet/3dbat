@@ -1,0 +1,91 @@
+import Foundation
+import RoomPlan
+
+@MainActor
+final class ProjectStore: ObservableObject {
+    @Published private(set) var projects: [Bat3DProject] = []
+
+    let root: URL
+
+    init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        root = docs.appendingPathComponent("Projets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        load()
+    }
+
+    func folder(_ p: Bat3DProject) -> URL { root.appendingPathComponent(p.id.uuidString, isDirectory: true) }
+    func jsonURL(_ p: Bat3DProject) -> URL { folder(p).appendingPathComponent("projet.json") }
+    func modelURL(_ p: Bat3DProject) -> URL { folder(p).appendingPathComponent("modele.usdz") }
+
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    func load() {
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        projects = dirs.compactMap { dir in
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent("projet.json")) else { return nil }
+            return try? Self.decoder.decode(Bat3DProject.self, from: data)
+        }.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func save(_ p: Bat3DProject) {
+        try? FileManager.default.createDirectory(at: folder(p), withIntermediateDirectories: true)
+        if let data = try? Self.encoder.encode(p) {
+            try? data.write(to: jsonURL(p), options: .atomic)
+        }
+        load()
+    }
+
+    func delete(_ p: Bat3DProject) {
+        try? FileManager.default.removeItem(at: folder(p))
+        load()
+    }
+
+    /// Crée un projet à partir d'une ou plusieurs pièces scannées.
+    /// Plusieurs pièces sont fusionnées dans un même repère avec StructureBuilder.
+    func create(name: String, rooms: [CapturedRoom]) async -> Bat3DProject {
+        var project = Bat3DProject(id: UUID(), name: name, createdAt: Date(), rooms: [], hasModel: false)
+        try? FileManager.default.createDirectory(at: folder(project), withIntermediateDirectories: true)
+        var finalRooms = rooms
+        if rooms.count > 1 {
+            do {
+                let builder = StructureBuilder(options: [.beautifyObjects])
+                let structure = try await builder.capturedStructure(from: rooms)
+                try structure.export(to: modelURL(project))
+                project.hasModel = true
+                if !structure.rooms.isEmpty { finalRooms = structure.rooms }
+            } catch {
+                print("StructureBuilder: \(error)")
+            }
+        } else if let room = rooms.first {
+            do {
+                try room.export(to: modelURL(project))
+                project.hasModel = true
+            } catch {
+                print("Export USDZ: \(error)")
+            }
+        }
+        project.rooms = finalRooms.enumerated().map { RoomData($0.element, name: "Pièce \($0.offset + 1)") }
+        save(project)
+        return project
+    }
+
+    /// Copie le JSON dans un fichier temporaire au nom lisible, pour le partage.
+    func shareableJSON(_ p: Bat3DProject) -> URL {
+        let safe = p.name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: "-")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe.isEmpty ? "projet" : safe).bat3d.json")
+        if let data = try? Self.encoder.encode(p) { try? data.write(to: url, options: .atomic) }
+        return url
+    }
+}
