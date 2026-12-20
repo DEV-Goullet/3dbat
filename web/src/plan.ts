@@ -1,7 +1,7 @@
 import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './types'
 import { eqDef, netDef } from './types'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
-import { planSvg, sectionMarkSvg, fm } from './drawing'
+import { planSvg, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { nearestWall, wallFrames, floorLevel } from './arch'
 
@@ -13,6 +13,7 @@ export type Tool =
   | { kind: 'section' }
   | { kind: 'room' }
   | { kind: 'opening'; cat: 'door' | 'window' | 'opening' }
+  | { kind: 'measure' }
 
 const NS = 'http://www.w3.org/2000/svg'
 const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: Element) => {
@@ -31,6 +32,7 @@ export class PlanEditor {
   private draft: Network | null = null
   private poly: P2[] | null = null
   private secA: P2 | null = null
+  private measure: { a: P2; b: P2 | null } | null = null
   private cursor: P2 | null = null
   private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' } | null = null
   private dragMoved = false
@@ -50,7 +52,11 @@ export class PlanEditor {
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
-      if (e.key === 'Escape') { this.draft = null; this.poly = null; this.secA = null; this.render() }
+      if (e.key === 'Escape') {
+        const busy = this.draft || this.poly || this.secA || this.measure
+        this.draft = null; this.poly = null; this.secA = null; this.measure = null
+        if (busy) this.render(); else this.select(null)
+      }
       if (e.key === 'Enter') this.finishDraft()
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { e.preventDefault(); this.deleteSelected() }
       if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey) this.rotateSelected(e.shiftKey ? 15 : 90)
@@ -62,7 +68,7 @@ export class PlanEditor {
   fit() {
     const p = this.project()
     if (!p) return
-    const b = bounds(p)
+    const b = p.rooms.length ? bounds(p) : { minX: -1, minZ: -1, maxX: 10, maxZ: 7 }
     const m = 2
     const w = b.maxX - b.minX + 2 * m, h = b.maxZ - b.minZ + 2 * m
     const r = this.host.clientWidth / Math.max(1, this.host.clientHeight)
@@ -77,6 +83,7 @@ export class PlanEditor {
     this.poly = null
     this.secA = null
     if (t.kind === 'equipment' || t.kind === 'network') this.activeLayer = t.layer
+    if (t.kind !== 'measure') this.measure = null
     this.render()
   }
 
@@ -164,6 +171,12 @@ export class PlanEditor {
       this.changed()
       return
     }
+    if (t.kind === 'measure') {
+      if (!this.measure || this.measure.b) { this.measure = { a: this.snapDraw(p, w), b: null }; this.render(); return }
+      this.measure.b = this.snapDraw(p, w)
+      this.render()
+      return
+    }
     if (t.kind === 'room') {
       const q = this.snapDraw(p, w, this.poly?.[this.poly.length - 1])
       if (!this.poly) this.poly = []
@@ -239,8 +252,8 @@ export class PlanEditor {
       this.render()
       return
     }
-    if (this.draft || this.poly || this.secA) {
-      this.cursor = this.poly ? this.snapDraw(p, w, this.poly[this.poly.length - 1]) : this.secA ? this.snapDraw(p, w, this.secA) : w
+    if (this.draft || this.poly || this.secA || (this.measure && !this.measure.b)) {
+      this.cursor = this.poly ? this.snapDraw(p, w, this.poly[this.poly.length - 1]) : this.secA ? this.snapDraw(p, w, this.secA) : this.measure ? this.snapDraw(p, w) : w
       this.render()
     }
   }
@@ -288,6 +301,7 @@ export class PlanEditor {
         this.selected = room.id
         this.changed()
         this.onSelect(room.id)
+        if (p.rooms.length === 1) this.fit()
         return
       }
       this.render()
@@ -393,6 +407,14 @@ export class PlanEditor {
       gg.innerHTML = sectionMarkSvg(tmp, fs, true)
     }
 
+    if (this.measure) {
+      const a = this.measure.a, b = this.measure.b ?? c
+      if (b && dist(a, b) > 0.02) {
+        const L = dist(a, b), n = { x: -(b.z - a.z) / L, z: (b.x - a.x) / L }
+        const gm = el('g', { 'pointer-events': 'none' }, this.svg)
+        gm.innerHTML = dimSvg(a, b, n, 0.001, fs * 1.4, '#7c3aed', `${fm(L)} m`, 0) + `<circle cx="${a.x}" cy="${a.z}" r="${fs * 0.3}" fill="#7c3aed"/><circle cx="${b.x}" cy="${b.z}" r="${fs * 0.3}" fill="#7c3aed"/>`
+      }
+    }
     // Réseaux
     const drawNet = (n: Network, draft = false) => {
       const def = netDef(n.type)

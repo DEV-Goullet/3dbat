@@ -5,7 +5,7 @@ import { loadProjects, saveProjects, validateProject } from './store'
 import { demoProject } from './demo'
 import { PlanEditor } from './plan'
 import { Viewer3D } from './view3d'
-import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, type BomLine } from './metres'
+import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, ensureFurniture } from './furniture'
@@ -25,8 +25,55 @@ const current = () => projects.find((p) => p.id === currentId) ?? null
 
 let syncTimer: number | undefined
 
+// ---------- Annuler / refaire ----------
+const undoStack: string[] = [], redoStack: string[] = []
+let lastSnap = ''
+let snapOf = ''
+const snap = (p: Project) => JSON.stringify({ ...p, updatedAt: undefined })
+
+function trackHistory(p: Project | null) {
+  if (!p) { lastSnap = ''; snapOf = ''; return }
+  const s = snap(p)
+  if (snapOf !== p.id) { undoStack.length = 0; redoStack.length = 0; lastSnap = s; snapOf = p.id; return }
+  if (s === lastSnap) return
+  undoStack.push(lastSnap)
+  if (undoStack.length > 80) undoStack.shift()
+  redoStack.length = 0
+  lastSnap = s
+  updateUndoButtons()
+}
+
+function restore(s: string) {
+  const p = JSON.parse(s) as Project
+  const i = projects.findIndex((x) => x.id === p.id)
+  if (i < 0) return
+  projects[i] = p
+  lastSnap = s
+  p.updatedAt = new Date().toISOString()
+  saveProjects(projects)
+  if (cloud.user) cloud.pushProject(p).catch(() => {})
+  editor.select(null)
+  refreshTab()
+  updateUndoButtons()
+}
+
+function undo() { const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
+function redo() { const p = current(); if (!p || !redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()!) }
+function updateUndoButtons() {
+  const u = document.getElementById('undoBtn') as HTMLButtonElement | null, r = document.getElementById('redoBtn') as HTMLButtonElement | null
+  if (u) u.disabled = !undoStack.length
+  if (r) r.disabled = !redoStack.length
+}
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement).tagName
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
+})
+
 function persist() {
   const p = current()
+  trackHistory(p)
   if (p) p.updatedAt = new Date().toISOString()
   saveProjects(projects)
   if (currentId) localStorage.setItem('bat3d.current', currentId)
@@ -191,6 +238,7 @@ document.querySelectorAll<HTMLButtonElement>('.layer-switch button').forEach((b)
 )
 
 function renderTools() {
+  document.getElementById('measureBtn')?.classList.toggle('on', editor.tool.kind === 'measure')
   const host = $('#toolList')
   const t = editor.tool
   const active = (kind: string, type?: string) => (t.kind === kind && (!type || (t as { type?: string }).type === type) ? 'active' : '')
@@ -264,6 +312,8 @@ function updateHint() {
           ? 'Cliquez le début puis la fin de la ligne de coupe. Les flèches montrent le sens du regard.'
           : t.kind === 'opening'
             ? 'Cliquez sur un mur pour y poser l\'ouverture, puis réglez ses dimensions à gauche.'
+            : t.kind === 'measure'
+              ? 'Cliquez deux points pour mesurer (les coins de murs sont aimantés). Échap pour effacer.'
             : t.kind === 'furniture'
               ? `Cliquez pour poser : ${furnDef(t.type).label}. Il se plaque contre le mur proche (Maj pour le poser librement).`
               : ''
@@ -271,6 +321,13 @@ function updateHint() {
   h.classList.toggle('show', !!msg)
 }
 
+$('#undoBtn').addEventListener('click', undo)
+$('#measureBtn').addEventListener('click', () => {
+  editor.setTool(editor.tool.kind === 'measure' ? { kind: 'select' } : { kind: 'measure' })
+  $('#measureBtn').classList.toggle('on', editor.tool.kind === 'measure')
+  renderTools()
+})
+$('#redoBtn').addEventListener('click', redo)
 $('#zoomIn').addEventListener('click', () => editor.zoom(0.8))
 $('#zoomOut').addEventListener('click', () => editor.zoom(1.25))
 $('#fitBtn').addEventListener('click', () => editor.fit())
@@ -394,6 +451,12 @@ function renderInspector() {
     if (sb) sb.onclick = () => { p.openingProps![id] = { ...props, out: !props.out }; persist(); editor.render(); renderInspector() }
   } else { host.innerHTML = ''; return }
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
+  const x = document.createElement('button')
+  x.className = 'ins-close'
+  x.textContent = '×'
+  x.title = 'Fermer'
+  x.onclick = () => editor.select(null)
+  host.prepend(x)
 }
 
 // ---------- 3D ----------
@@ -499,6 +562,9 @@ function renderMetres() {
   host.innerHTML = `
     <h2>Pièces</h2>
     <table><tr><th>Pièce</th><th class="num">Sol (m²)</th><th class="num">Hauteur (m)</th><th class="num">Périmètre (m)</th><th class="num">Murs brut (m²)</th><th class="num">Ouvertures (m²)</th><th class="num">Murs net (m²)</th><th class="num">Plinthes (m)</th></tr>${rows}</table>
+    <h2>Murs, cloisons et menuiseries</h2>
+    ${bomTable(structureBom(p))}
+    ${(() => { const j = joinery(p); return j.length ? `<table><tr><th>Repère</th><th>Type</th><th>Pièce</th><th class="num">Largeur</th><th class="num">Hauteur</th><th class="num">Allège</th><th>Mur</th></tr>${j.map((r) => `<tr><td><b>${r.ref}</b></td><td>${r.kind}</td><td>${esc(r.room)}</td><td class="num">${nf(r.w)}</td><td class="num">${nf(r.h)}</td><td class="num">${r.kind === 'Fenêtre' ? nf(r.sill) : '–'}</td><td>${r.where}</td></tr>`).join('')}</table>` : '' })()}
     <h2>Finitions</h2>
     <div class="settings">
       <label>Couches de peinture<input data-s="coats" type="number" min="1" value="${s.coats}"></label>

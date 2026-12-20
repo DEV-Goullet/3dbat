@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
-import type { Project, Surface } from './types'
+import type { Project } from './types'
 import { eqDef, netDef } from './types'
-import { endpoints, center, axisX } from './geometry'
+import { center, axisX } from './geometry'
 import { buildScene } from './view3d'
+import { wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel } from './arch'
+import { furnCorners, furnDef } from './furniture'
 
 export function download(name: string, content: string | Blob, mime = 'text/plain') {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mime })
@@ -33,31 +35,60 @@ export function exportDXF(p: Project) {
   const w = (...l: (string | number)[]) => out.push(...l.map(String))
   // DXF : y vers le haut, on inverse z
   const Y = (z: number) => -z
-  const layers = ['MURS', 'PORTES', 'FENETRES', 'OUVERTURES', 'COTES', 'PIECES', 'ELECTRICITE', 'PLOMBERIE']
+  const layers = ['MURS', 'PORTES', 'FENETRES', 'OUVERTURES', 'COTES', 'PIECES', 'ELECTRICITE', 'PLOMBERIE', 'MOBILIER', 'COUPES']
   w('0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', 6, '0', 'ENDSEC')
   w('0', 'SECTION', '2', 'TABLES', '0', 'TABLE', '2', 'LAYER', '70', layers.length)
-  const colors = [7, 30, 4, 3, 1, 8, 2, 5]
+  const colors = [7, 30, 4, 3, 1, 8, 2, 5, 9, 6]
   layers.forEach((l, k) => w('0', 'LAYER', '2', l, '70', 0, '62', colors[k], '6', 'CONTINUOUS'))
   w('0', 'ENDTAB', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES')
   const line = (layer: string, a: { x: number; z: number }, b: { x: number; z: number }) =>
     w('0', 'LINE', '8', layer, '10', a.x.toFixed(4), '20', Y(a.z).toFixed(4), '30', 0, '11', b.x.toFixed(4), '21', Y(b.z).toFixed(4), '31', 0)
   const text = (layer: string, x: number, z: number, h: number, s: string) =>
     w('0', 'TEXT', '8', layer, '10', x.toFixed(4), '20', Y(z).toFixed(4), '30', 0, '40', h, '1', s)
-  const seg = (layer: string, s: Surface) => { const [a, b] = endpoints(s); line(layer, a, b) }
-  for (const r of p.rooms) {
-    r.walls.forEach((s) => {
-      seg('MURS', s)
-      const [a, b] = endpoints(s)
-      text('COTES', (a.x + b.x) / 2, (a.z + b.z) / 2, 0.12, `${s.width.toFixed(2)} m`)
-    })
-    r.doors.forEach((s) => seg('PORTES', s))
-    r.windows.forEach((s) => seg('FENETRES', s))
-    r.openings.forEach((s) => seg('OUVERTURES', s))
-    if (r.walls.length) {
-      const cx = r.walls.reduce((a, s) => a + center(s).x, 0) / r.walls.length
-      const cz = r.walls.reduce((a, s) => a + center(s).z, 0) / r.walls.length
-      text('PIECES', cx, cz, 0.2, r.name)
+  const poly = (layer: string, q: { x: number; z: number }[]) => {
+    // POLYLINE fermée au format R12, lue par tous les logiciels
+    w('0', 'POLYLINE', '8', layer, '66', 1, '70', 1, '10', 0, '20', 0, '30', 0)
+    for (const v of q) w('0', 'VERTEX', '8', layer, '10', v.x.toFixed(4), '20', Y(v.z).toFixed(4), '30', 0)
+    w('0', 'SEQEND', '8', layer)
+  }
+  const deg = (a: number) => ((a * 180) / Math.PI + 360) % 360
+  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+    const q = segQuad(pc, sg.s0, sg.s1)
+    if (sg.kind === 'wall') { poly('MURS', q); continue }
+    const op = sg.op!
+    const jamb = (s0: number, layer: string) => line(layer, at(pc, s0, pc.off0), at(pc, s0, pc.off1))
+    if (sg.kind === 'window') {
+      jamb(sg.s0, 'FENETRES'); jamb(sg.s1, 'FENETRES')
+      for (const k of [0, 0.38, 0.62, 1]) { const off = pc.off0 + (pc.off1 - pc.off0) * k; line('FENETRES', at(pc, sg.s0, off), at(pc, sg.s1, off)) }
+    } else if (sg.kind === 'door') {
+      jamb(sg.s0, 'PORTES'); jamb(sg.s1, 'PORTES')
+      const props = p.openingProps?.[op.id] ?? {}
+      const intoInside = op.inside !== !!props.out
+      const offSide = intoInside ? pc.off0 : pc.off1, dir = intoInside ? -1 : 1
+      const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1
+      const H = at(pc, hs, offSide), J = at(pc, os, offSide), wd = sg.s1 - sg.s0
+      const E = { x: H.x + pc.n.x * dir * wd, z: H.z + pc.n.z * dir * wd }
+      line('PORTES', H, E)
+      const aE = deg(Math.atan2(Y(E.z) - Y(H.z), E.x - H.x)), aJ = deg(Math.atan2(Y(J.z) - Y(H.z), J.x - H.x))
+      const ccw = (aJ - aE + 360) % 360 <= 180
+      w('0', 'ARC', '8', 'PORTES', '10', H.x.toFixed(4), '20', Y(H.z).toFixed(4), '30', 0, '40', wd.toFixed(4), '50', (ccw ? aE : aJ).toFixed(3), '51', (ccw ? aJ : aE).toFixed(3))
+    } else {
+      jamb(sg.s0, 'OUVERTURES'); jamb(sg.s1, 'OUVERTURES')
     }
+  }
+  for (const f of wallFrames(p)) text('COTES', (f.a.x + f.b.x) / 2 - f.n.x * 0.3, (f.a.z + f.b.z) / 2 - f.n.z * 0.3, 0.1, `${f.L.toFixed(2)}`)
+  for (const r of p.rooms) {
+    const c = roomLabelPoint(r)
+    text('PIECES', c.x, c.z, 0.2, r.name)
+  }
+  for (const f of p.furniture ?? []) {
+    poly('MOBILIER', furnCorners(f))
+    text('MOBILIER', f.x, f.z, 0.08, f.label || furnDef(f.type).label)
+  }
+  for (const sc of p.sections ?? []) {
+    line('COUPES', sc.a, sc.b)
+    text('COUPES', sc.a.x, sc.a.z, 0.2, sc.name)
+    text('COUPES', sc.b.x, sc.b.z, 0.2, sc.name)
   }
   for (const e of p.equipments ?? []) {
     const layer = e.layer === 'elec' ? 'ELECTRICITE' : 'PLOMBERIE'
@@ -115,26 +146,44 @@ export function exportIFC(p: Project) {
   add(`IFCRELAGGREGATES(${guid()},${owner},$,$,${site},(${bld}))`)
   add(`IFCRELAGGREGATES(${guid()},${owner},$,$,${bld},(${storey}))`)
 
-  const floorY = Math.min(0, ...p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2)))
+  void center; void axisX
   const elements: string[] = []
-  // IFC : z vers le haut. RoomPlan (x, y haut, z) -> IFC (x, -z, y)
-  const box = (s: Surface, entity: string, name: string, thick: number) => {
-    const c = center(s), a = axisX(s)
-    const placementPt = pt(c.x, -c.z, c.y - s.height / 2 - floorY)
-    const ax = add(`IFCAXIS2PLACEMENT3D(${placementPt},${zDir},${dir(a.x, -a.z, 0)})`)
+  // IFC : z vers le haut. Plan (x, z vers le bas) -> IFC (x, -z), hauteur depuis le sol fini
+  const boxAt = (entity: string, name: string, cx: number, cz: number, ux: number, uz: number, len: number, thick: number, z0: number, h: number) => {
+    if (len < 0.005 || thick < 0.005 || h < 0.005) return
+    const placementPt = pt(cx, -cz, z0)
+    const ax = add(`IFCAXIS2PLACEMENT3D(${placementPt},${zDir},${dir(ux, -uz, 0)})`)
     const pl = add(`IFCLOCALPLACEMENT(${stPl},${ax})`)
-    const prof = add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${add('IFCCARTESIANPOINT((0.,0.))')},$)`)},${s.width.toFixed(4)},${thick.toFixed(4)})`)
-    const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${origin},$,$)`)},${zDir},${s.height.toFixed(4)})`)
+    const prof = add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${add('IFCCARTESIANPOINT((0.,0.))')},$)`)},${len.toFixed(4)},${thick.toFixed(4)})`)
+    const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${origin},$,$)`)},${zDir},${h.toFixed(4)})`)
     const rep = add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`)
     const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`)
-    const extra = entity === 'IFCWALL' ? '.STANDARD.' : entity === 'IFCDOOR' ? `${s.height.toFixed(4)},${s.width.toFixed(4)},.DOOR.,$,$` : `${s.height.toFixed(4)},${s.width.toFixed(4)},.WINDOW.,$,$`
+    const extra = entity === 'IFCWALL' ? '.STANDARD.' : entity === 'IFCDOOR' ? `${h.toFixed(4)},${len.toFixed(4)},.DOOR.,$,$` : entity === 'IFCWINDOW' ? `${h.toFixed(4)},${len.toFixed(4)},.WINDOW.,$,$` : '$'
     elements.push(add(`${entity}(${guid()},${owner},${str(name)},$,$,${pl},${shape},$,${extra})`))
   }
-  for (const r of p.rooms) {
-    r.walls.forEach((s, i) => box(s, 'IFCWALL', `${r.name} - Mur ${i + 1}`, 0.1))
-    r.doors.forEach((s, i) => box(s, 'IFCDOOR', `${r.name} - Porte ${i + 1}`, 0.12))
-    r.windows.forEach((s, i) => box(s, 'IFCWINDOW', `${r.name} - Fenetre ${i + 1}`, 0.12))
+  let k = 0
+  for (const pc of wallPieces(p)) {
+    const room = p.rooms[pc.roomIdx]?.name ?? 'Mur'
+    k++
+    for (const sg of pc.segs) {
+      const c = at(pc, (sg.s0 + sg.s1) / 2, (pc.off0 + pc.off1) / 2)
+      const L = sg.s1 - sg.s0, T = pc.off1 - pc.off0
+      const wname = `${room} - Mur ${k}${pc.ext ? '' : ' (cloison)'}`
+      if (sg.kind === 'wall') { boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, pc.h); continue }
+      const op = sg.op!
+      const y0 = Math.max(0, op.y0), y1 = Math.min(pc.h, op.y1)
+      boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, y1, pc.h - y1)
+      if (sg.kind === 'window') {
+        boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, y0)
+        boxAt('IFCWINDOW', `${room} - Fenetre`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.08, T), y0, y1 - y0)
+      } else if (sg.kind === 'door') boxAt('IFCDOOR', `${room} - Porte`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
+    }
   }
+  for (const f of p.furniture ?? []) {
+    const th = (f.rot * Math.PI) / 180
+    boxAt('IFCFURNITURE', f.label || furnDef(f.type).label, f.x, f.z, Math.cos(th), Math.sin(th), f.w, f.d, f.y ?? 0, f.h)
+  }
+  void floorLevel
   add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},${owner},$,$,(${elements.join(',')}),${storey})`)
 
   const now = new Date().toISOString().slice(0, 19)

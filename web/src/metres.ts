@@ -1,6 +1,7 @@
 import type { Project, Room, Network, Equipment } from './types'
 import { defaultSettings, netDef } from './types'
 import { polygonArea, polylineLength, ceilingHeight } from './geometry'
+import { wallPieces } from './arch'
 
 export interface RoomMetrics {
   floorArea: number | null
@@ -152,3 +153,49 @@ export function technicalBom(p: Project): { elec: BomLine[]; plumb: BomLine[] } 
 }
 
 export { netDef }
+
+// ---- Gros œuvre, cloisons et menuiseries (d'après les murs épais) ----
+
+
+export interface JoineryRow { ref: string; kind: string; room: string; w: number; h: number; sill: number; where: string }
+
+export function joinery(p: Project): JoineryRow[] {
+  const seen = new Set<string>()
+  const rows: JoineryRow[] = []
+  const count: Record<string, number> = { door: 0, window: 0, opening: 0 }
+  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+    if (!sg.op || seen.has(sg.op.id)) continue
+    seen.add(sg.op.id)
+    const room = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((s) => s.id === sg.op!.id))
+    const k = sg.kind as 'door' | 'window' | 'opening'
+    count[k]++
+    rows.push({
+      ref: `${k === 'door' ? 'P' : k === 'window' ? 'F' : 'B'}${count[k]}`,
+      kind: k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : 'Baie libre',
+      room: room?.name ?? '',
+      w: sg.s1 - sg.s0, h: sg.op.y1 - sg.op.y0, sill: Math.max(0, sg.op.y0),
+      where: pc.ext ? 'extérieur' : 'cloison',
+    })
+  }
+  return rows
+}
+
+export function structureBom(p: Project): BomLine[] {
+  let partition = 0, partitionT = 0, ext = 0, extT = 0
+  for (const pc of wallPieces(p)) {
+    let a = (pc.s1 - pc.s0) * pc.h
+    for (const sg of pc.segs) if (sg.op) a -= (sg.s1 - sg.s0) * Math.max(0, Math.min(pc.h, sg.op.y1) - Math.max(0, sg.op.y0))
+    if (pc.ext) { ext += a; extT = Math.max(extT, pc.t) } else { partition += a; partitionT = Math.max(partitionT, pc.t) }
+  }
+  const j = joinery(p)
+  const lines: BomLine[] = []
+  if (partition) lines.push({ item: 'Cloisons entre pièces (une face)', qty: partition, unit: 'm²', note: `épaisseur jusqu'à ${Math.round(partitionT * 100)} cm, ouvertures déduites` })
+  if (partition) lines.push({ item: 'Plaques de plâtre cloisons (2 faces)', qty: partition * 2 * 1.1, unit: 'm²', note: 'chute 10 %' })
+  if (ext) lines.push({ item: 'Murs extérieurs (face intérieure, doublage)', qty: ext, unit: 'm²', note: `épaisseur ${Math.round(extT * 100)} cm, ouvertures déduites` })
+  const n = (k: string, where?: string) => j.filter((r) => r.kind === k && (!where || r.where === where)).length
+  if (n('Porte', 'cloison')) lines.push({ item: 'Portes intérieures', qty: n('Porte', 'cloison'), unit: 'u' })
+  if (n('Porte', 'extérieur')) lines.push({ item: 'Portes donnant sur l\'extérieur ou le palier', qty: n('Porte', 'extérieur'), unit: 'u' })
+  if (n('Fenêtre')) lines.push({ item: 'Fenêtres', qty: n('Fenêtre'), unit: 'u', note: 'détail dans le tableau des menuiseries' })
+  if ((p.furniture ?? []).length) lines.push({ item: 'Mobilier et équipements posés', qty: (p.furniture ?? []).length, unit: 'u' })
+  return lines
+}
