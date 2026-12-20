@@ -1165,7 +1165,8 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const save = (redraw3d = false) => {
     saveWallInfo(p, wallId, info.layers.length || info.notes || info.issues?.length || info.state || (info.bearing && info.bearing !== 'unknown') ? info : null)
     persist()
-    if (redraw3d) { viewer?.show(p, false); editor.render() }
+    if (redraw3d) editor.render()
+    if (viewer && tab === 'view3d') viewer.show(p, false)
     renderWallSheet(host, wallId, onClose)
   }
   const presets = WALL_PRESETS.filter((x) => x.ext === ext).concat(WALL_PRESETS.filter((x) => x.ext !== ext))
@@ -1185,7 +1186,8 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
       <div class="ws-sec"><h5>Structure</h5><div class="ws-seg" data-k="bearing">${(['yes', 'no', 'unknown'] as const).map((k) => `<button data-v="${k}" class="${(info.bearing ?? 'unknown') === k ? 'on' : ''}">${BEARING_LABEL[k]}</button>`).join('')}</div>
         ${info.bearing === 'yes' ? '<p class="ws-note">Mur porteur : toute ouverture demande une étude de structure et un linteau ou une poutre.</p>' : ''}</div>
       <div class="ws-sec"><h5>État</h5><div class="ws-seg" data-k="state">${(['good', 'fair', 'bad'] as const).map((k) => `<button data-v="${k}" class="${info.state === k ? 'on ' + k : ''}">${STATE_LABEL[k]}</button>`).join('')}</div>
-        <div class="ws-chips">${WALL_ISSUES.map((x) => `<button data-v="${esc(x)}" class="${info.issues?.includes(x) ? 'on' : ''}">${esc(x)}</button>`).join('')}</div></div>
+        <div class="ws-chips">${WALL_ISSUES.map((x) => `<button data-v="${esc(x)}" class="${info.issues?.includes(x) ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
+        ${info.issues?.length ? `<p class="ws-ok">${ic('receipt', 14)} Traitement repris dans le devis (lot Préparation)</p>` : ''}</div>
       <div class="ws-sec"><h5>Notes</h5><textarea class="ws-notes" rows="3" placeholder="Ex. : sondage fait le 12/03, gaine électrique à 1,10 m, ancien conduit de cheminée…">${esc(info.notes ?? '')}</textarea></div>
       ${saved?.updatedAt ? `<p class="ws-meta">Modifié le ${new Date(saved.updatedAt).toLocaleDateString('fr-FR')}${wallTwins(p, wallId).length ? ' · enregistré aussi pour la pièce voisine' : ''}</p>` : ''}
     </div>`

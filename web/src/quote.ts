@@ -2,6 +2,7 @@
 import type { Project, Room } from './types'
 import { roomMetrics, networkLength } from './metres'
 import { ic } from './icons'
+import { wallTwins } from './wallinfo'
 
 export type FloorKind = 'none' | 'laminate' | 'parquet' | 'tile' | 'vinyl'
 export type TileKind = 'none' | 'half' | 'full'
@@ -53,6 +54,11 @@ export const CATALOG: Record<string, Ouvrage> = {
   'prep.protect': { lot: 'prep', label: 'Protection des sols et des accès, nettoyage de fin de chantier', unit: 'm²', price: 4, perDay: 120 },
   'demo.floor': { lot: 'prep', label: "Dépose de l'ancien revêtement de sol et évacuation", unit: 'm²', price: 12, perDay: 40 },
   'demo.wallpaper': { lot: 'prep', label: 'Décollage du papier peint', unit: 'm²', price: 8, perDay: 45 },
+  'wall.diag': { lot: 'prep', label: 'Diagnostic plomb et amiante avant travaux', unit: 'u', price: 290 },
+  'wall.crack': { lot: 'prep', label: 'Traitement des fissures (ouverture, bande, enduit)', unit: 'm²', price: 35, perDay: 20 },
+  'wall.damp': { lot: 'prep', label: 'Traitement de l\u2019humidité (recherche de cause, traitement, enduit)', unit: 'm²', price: 75, perDay: 10 },
+  'wall.mold': { lot: 'prep', label: 'Traitement anti-moisissures et salpêtre', unit: 'm²', price: 16, perDay: 40 },
+  'wall.render': { lot: 'prep', label: 'Reprise d\u2019enduit et rebouchage', unit: 'm²', price: 30, perDay: 25 },
   'demo.joinery': { lot: 'prep', label: 'Dépose des menuiseries remplacées', unit: 'u', price: 60, perDay: 6 },
   'elec.circuit': { lot: 'elec', label: 'Création de circuit (câble, gaine ICTA, protection au tableau)', unit: 'u', price: 140, perDay: 3 },
   'elec.socket': { lot: 'elec', label: 'Prise de courant 16 A encastrée', unit: 'u', price: 75, perDay: 10 },
@@ -214,6 +220,23 @@ export function quoteLines(p: Project): QLine[] {
     if (w.doors) for (const d of r.doors) if (!doorSeen.has(d.id)) { doorSeen.add(d.id); add('join.door', 1, r.name); add('demo.joinery', 1, r.name) }
     if (w.windows && r.windows.length) { add('join.window', r.windows.length, r.name); add('demo.joinery', r.windows.length, r.name) }
   }
+  // problèmes relevés sur les fiches de murs (cloisons communes comptées une fois)
+  const seenWall = new Set<string>()
+  let diag = false
+  for (const r of p.rooms) for (const wl of r.walls) {
+    const info = p.wallInfo?.[wl.id]
+    if (!info?.issues?.length || seenWall.has(wl.id)) continue
+    seenWall.add(wl.id)
+    wallTwins(p, wl.id).forEach((t) => seenWall.add(t))
+    const area = wl.width * wl.height
+    const has = (x: string) => info.issues!.includes(x)
+    if (has('Fissure')) add('wall.crack', area * 0.3, r.name)
+    if (has('Humidité')) add('wall.damp', area * 0.4, r.name)
+    if (has('Moisissure') || has('Salpêtre')) add('wall.mold', area, r.name)
+    if (has('Enduit qui se décolle') || has('Trous / chocs')) add('wall.render', area * 0.5, r.name)
+    if (has('Plomb possible (avant 1949)') || has('Amiante possible (avant 1997)')) diag = true
+  }
+  if (diag) add('wall.diag', 1)
   const eq = p.equipments ?? []
   const count = (t: string) => eq.filter((e) => e.type === t).length
   for (const t of ['socket', 'socket_double', 'socket_32a', 'switch', 'rj45', 'appliance', 'panel']) add(`elec.${t}`, count(t))

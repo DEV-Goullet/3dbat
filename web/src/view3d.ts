@@ -12,6 +12,7 @@ import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
+import { wallTwins } from './wallinfo'
 
 /** Réseaux en 3D : tracés ramenés dans l'épaisseur des murs, descentes vers les équipements. */
 function buildNetworks(p: Project): THREE.Group[] {
@@ -280,6 +281,25 @@ const SOURCE_SHAPES: Record<string, { w: number; h: number; d: number; dy: numbe
   water_in: { w: 0.3, h: 0.25, d: 0.15, dy: 0, color: '#e3f2fd', label: "Arrivée d'eau" },
   water_heater: { w: 0.5, h: 1.2, d: 0.5, dy: 0, color: '#fafafa', label: 'Ballon ECS', round: true },
   drain_out: { w: 0.4, h: 0.12, d: 0.4, dy: 0, color: '#9e9e9e', label: 'Sortie égout' },
+}
+
+/** Pastilles d'alerte sur les murs dont la fiche signale un problème (fissure, humidité…). */
+function issueTags(p: Project) {
+  const g = new THREE.Group()
+  g.name = 'issues'
+  const seen = new Set<string>()
+  for (const f of wallFrames(p)) {
+    const info = p.wallInfo?.[f.w.id]
+    if (seen.has(f.w.id) || !(info?.issues?.length || info?.state === 'bad')) continue
+    seen.add(f.w.id)
+    wallTwins(p, f.w.id).forEach((t) => seen.add(t))
+    const list = info.issues?.length ? info.issues : ['Dégradé']
+    const text = '⚠ ' + list.slice(0, 2).join(', ') + (list.length > 2 ? ` +${list.length - 2}` : '')
+    const sp = sourceTag(text, '#B93A32')
+    sp.position.set(f.a.x + f.u.x * f.L / 2 - f.n.x * 0.12, Math.min(1.6, f.h - 0.3), f.a.z + f.u.z * f.L / 2 - f.n.z * 0.12)
+    g.add(sp)
+  }
+  return g
 }
 
 /** Étiquette lisible au-dessus d'un départ de réseau (suit la visibilité du calque). */
@@ -724,6 +744,7 @@ export class Viewer3D {
       this.before.visible = false
       this.scene.add(this.before)
     }
+    this.content.add(issueTags(p))
     this.applyLayers()
     this.scene.add(this.content)
     this.hiSaved.clear()
