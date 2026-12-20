@@ -45,17 +45,7 @@ struct Plan2DView: View {
             // Mobilier repéré par le scan : contour en pointillé, à part du bâti
             for room in rooms {
                 for o in room.objects {
-                    let t = o.transform
-                    guard t.count == 16 else { continue }
-                    var ux = CGFloat(t[0]), uz = CGFloat(t[2])
-                    let l = max(hypot(ux, uz), 0.0001); ux /= l; uz /= l
-                    let c = CGPoint(x: CGFloat(t[12]), y: CGFloat(t[14]))
-                    let hw = CGFloat(o.width) / 2, hd = CGFloat(o.depth) / 2
-                    let corners = [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)].map { (a, b) in
-                        tr(CGPoint(x: c.x + ux * a - uz * b, y: c.y + uz * a + ux * b))
-                    }
-                    var path = Path()
-                    path.move(to: corners[0]); corners.dropFirst().forEach { path.addLine(to: $0) }; path.closeSubpath()
+                    guard let path = objectOutline(o, tr) else { continue }
                     ctx.fill(path, with: .color(Theme.sun.opacity(0.12)))
                     ctx.stroke(path, with: .color(Theme.sun.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                 }
@@ -125,4 +115,26 @@ struct Plan2DView: View {
             }
         }
     }
+}
+
+/// Contour d'un meuble vu de dessus.
+private func objectOutline(_ o: ObjectData, _ tr: (CGPoint) -> CGPoint) -> Path? {
+    let t = o.transform
+    guard t.count == 16 else { return nil }
+    let rx = CGFloat(t[0]), rz = CGFloat(t[2])
+    let l: CGFloat = max(hypot(rx, rz), 0.0001)
+    let ux: CGFloat = rx / l, uz: CGFloat = rz / l
+    let cx = CGFloat(t[12]), cz = CGFloat(t[14])
+    let hw = CGFloat(o.width) / 2, hd = CGFloat(o.depth) / 2
+    let offsets: [(CGFloat, CGFloat)] = [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
+    var pts: [CGPoint] = []
+    for (a, b) in offsets {
+        let x: CGFloat = cx + ux * a - uz * b
+        let y: CGFloat = cz + uz * a + ux * b
+        pts.append(tr(CGPoint(x: x, y: y)))
+    }
+    var path = Path()
+    path.addLines(pts)
+    path.closeSubpath()
+    return path
 }
