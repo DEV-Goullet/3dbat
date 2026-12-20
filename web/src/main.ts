@@ -297,6 +297,40 @@ function openDemo() {
   addProject(demoProject())
 }
 $('#demoBtn').addEventListener('click', openDemo)
+
+// Bouton « Ajouter » sur le plan (surtout utile sur téléphone, où les outils sont sous le plan)
+$('#addFab').addEventListener('click', () => {
+  const back = document.createElement('div')
+  back.className = 'ne-back'
+  const groups = [...new Set(FURNITURE.map((f) => f.group))]
+  back.innerHTML = `<div class="ne-sheet add-sheet" role="dialog"><div class="ne-head"><h3>${ic('plus')} Ajouter</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div>
+    <div class="ne-body">
+      <div class="ne-step">Sur un mur</div>
+      <div class="add-grid">
+        <button data-add="opening" data-cat="window">${ic('window', 22)}Fenêtre</button>
+        <button data-add="opening" data-cat="door">${ic('door', 22)}Porte</button>
+        <button data-add="opening" data-cat="opening">${ic('bay', 22)}Baie libre</button>
+        <button data-add="niche">${ic('niche', 22)}Niche</button>
+      </div>
+      <div class="ne-step">Une pièce</div>
+      <div class="add-grid"><button data-add="room">${ic('square', 22)}Dessiner une pièce</button></div>
+      ${groups.map((g) => `<div class="ne-step">${esc(g)}</div><div class="add-grid">${FURNITURE.filter((f) => f.group === g).map((f) => `<button data-add="furniture" data-type="${f.type}">${furnThumb(f.type)}${esc(f.label)}</button>`).join('')}</div>`).join('')}
+    </div></div>`
+  const close = () => back.remove()
+  back.querySelector('.ne-x')!.addEventListener('click', close)
+  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  back.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((b) => b.addEventListener('click', () => {
+    document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')?.click()
+    const k = b.dataset.add!
+    if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening' })
+    else if (k === 'furniture') editor.setTool({ kind: 'furniture', type: b.dataset.type! })
+    else editor.setTool({ kind: k as 'room' | 'niche' })
+    renderTools()
+    updateHint()
+    close()
+  }))
+  document.body.append(back)
+})
 $('#newBtn').addEventListener('click', () => {
   const name = prompt('Nom du projet ?', 'Mon projet')
   if (name === null) return
@@ -477,13 +511,13 @@ function updateHint() {
         : t.kind === 'section'
           ? 'Cliquez le début puis la fin de la ligne de coupe. Les flèches montrent le sens du regard.'
           : t.kind === 'opening'
-            ? 'Cliquez sur un mur pour y poser l\'ouverture, puis réglez ses dimensions à gauche.'
+            ? 'Cliquez sur un mur pour y poser l\'ouverture, puis réglez ses dimensions dans la fiche qui s\'ouvre.'
             : t.kind === 'measure'
               ? 'Cliquez deux points pour mesurer (les coins de murs sont aimantés). Échap pour effacer.'
             : t.kind === 'furniture'
               ? `Cliquez pour poser : ${furnDef(t.type).label}. Il se plaque contre le mur proche (Maj pour le poser librement).`
               : ''
-  h.textContent = msg
+  h.textContent = matchMedia('(pointer: coarse)').matches ? msg.replace(/Cliquez sur/g, 'Touchez').replace(/Cliquez/g, 'Touchez').replace(/cliquez/g, 'touchez').replace(/Recliquez/g, 'Retouchez').replace(/double-cliquez ou Entrée/g, 'touchez deux fois').replace(/Double-clic ou Entrée/g, 'Touchez deux fois') : msg
   h.classList.toggle('show', !!msg)
 }
 
