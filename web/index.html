@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="icon" href="./favicon.svg" />
+  <title>3DBat</title>
+</head>
+<body>
+  <header class="top">
+    <strong class="logo">3DBat</strong>
+    <select id="projectSelect" title="Projet"></select>
+    <label class="btn">Importer un scan<input id="importInput" type="file" accept=".json,application/json" hidden /></label>
+    <button id="demoBtn" class="btn ghost">Projet de démo</button>
+    <span class="spacer"></span>
+    <nav class="tabs">
+      <button data-tab="plan" class="active">Plan</button>
+      <button data-tab="view3d">3D</button>
+      <button data-tab="metres">Métrés</button>
+      <button data-tab="export">Exports</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-plan" class="tab active">
+      <aside class="tools">
+        <div class="layer-switch">
+          <button data-layer="archi" class="active">Plan</button>
+          <button data-layer="elec">Électricité</button>
+          <button data-layer="plumb">Plomberie</button>
+        </div>
+        <div id="toolList"></div>
+        <div id="inspector" class="inspector"></div>
+      </aside>
+      <div class="plan-wrap">
+        <div id="planHost" class="plan-host"></div>
+        <div class="plan-ctrl">
+          <button id="zoomIn">+</button><button id="zoomOut">−</button><button id="fitBtn">Ajuster</button>
+        </div>
+        <div id="hint" class="hint"></div>
+      </div>
+    </section>
+    <section id="tab-view3d" class="tab"><div id="view3dHost" class="view3d"></div></section>
+    <section id="tab-metres" class="tab"><div id="metres" class="doc"></div></section>
+    <section id="tab-export" class="tab"><div id="exports" class="doc"></div></section>
+    <div id="empty" class="empty">
+      <h2>Aucun projet</h2>
+      <p>Dans l'app iPhone, ouvrez un projet et touchez « Envoyer vers la WebApp ». Importez ensuite ici le fichier <code>.bat3d.json</code>.</p>
+      <p>Pour essayer tout de suite, ouvrez le projet de démo.</p>
+    </div>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
