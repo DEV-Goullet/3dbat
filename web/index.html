@@ -5,23 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="icon" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet" />
+  <meta name="theme-color" content="#7dd3fc" />
   <title>3DBat</title>
 </head>
 <body>
   <header class="top">
-    <strong class="logo">3DBat</strong>
+    <strong class="logo"><img src="./favicon.svg" alt="" />3DBat</strong>
     <select id="projectSelect" title="Projet"></select>
-    <label class="btn">Importer un scan<input id="importInput" type="file" accept=".json,application/json" hidden /></label>
-    <button id="demoBtn" class="btn ghost">Projet de démo</button>
-    <button id="deleteBtn" class="btn ghost" title="Supprimer le projet affiché">Supprimer</button>
+    <label class="btn">📥 Importer un scan<input id="importInput" type="file" accept=".json,application/json" hidden /></label>
+    <button id="demoBtn" class="btn ghost">🏡 Démo</button>
+    <button id="deleteBtn" class="btn ghost" title="Supprimer le projet affiché">🗑️</button>
     <span class="spacer"></span>
     <span id="syncState" class="sync"></span>
     <button id="loginBtn" class="btn ghost">Se connecter</button>
     <nav class="tabs">
-      <button data-tab="plan" class="active">Plan</button>
-      <button data-tab="view3d">3D</button>
-      <button data-tab="metres">Métrés</button>
-      <button data-tab="export">Exports</button>
+      <button data-tab="plan" class="active">📐 Plan</button>
+      <button data-tab="view3d">🧊 3D</button>
+      <button data-tab="metres">🧮 Métrés</button>
+      <button data-tab="export">📦 Exports</button>
     </nav>
   </header>
 
@@ -29,9 +33,9 @@
     <section id="tab-plan" class="tab active">
       <aside class="tools">
         <div class="layer-switch">
-          <button data-layer="archi" class="active">Plan</button>
-          <button data-layer="elec">Électricité</button>
-          <button data-layer="plumb">Plomberie</button>
+          <button data-layer="archi" class="active">🏠 Plan</button>
+          <button data-layer="elec">⚡ Élec</button>
+          <button data-layer="plumb">💧 Eau</button>
         </div>
         <div id="toolList"></div>
         <div id="inspector" class="inspector"></div>
@@ -48,9 +52,18 @@
     <section id="tab-metres" class="tab"><div id="metres" class="doc"></div></section>
     <section id="tab-export" class="tab"><div id="exports" class="doc"></div></section>
     <div id="empty" class="empty">
-      <h2>Aucun projet</h2>
-      <p>Dans l'app iPhone, ouvrez un projet et touchez « Envoyer vers la WebApp ». Importez ensuite ici le fichier <code>.bat3d.json</code>.</p>
-      <p>Pour essayer tout de suite, ouvrez le projet de démo.</p>
+      <div class="hero">🏡</div>
+      <h2>Bienvenue sur 3DBat</h2>
+      <p class="note">Préparez vos travaux en trois étapes, sans être un pro.</p>
+      <div class="steps">
+        <div class="step"><b>📱</b>Scannez vos pièces avec l'app sur l'iPhone</div>
+        <div class="step"><b>⚡💧</b>Placez prises, points d'eau et tracez les réseaux</div>
+        <div class="step"><b>🧮</b>Récupérez les métrés et la liste du matériel</div>
+      </div>
+      <div class="cta">
+        <label class="btn big-sun">📥 Importer un scan<input id="importInput2" type="file" accept=".json,application/json" hidden /></label>
+        <button id="demoBtn2" class="big-leaf">🏡 Essayer avec la démo</button>
+      </div>
     </div>
   </main>
   <script type="module" src="/src/main.ts"></script>

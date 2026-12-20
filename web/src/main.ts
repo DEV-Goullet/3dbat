@@ -120,7 +120,8 @@ function addProject(p: Project) {
 
 $('#projectSelect').addEventListener('change', (e) => openProject((e.target as HTMLSelectElement).value))
 $('#demoBtn').addEventListener('click', () => addProject(demoProject()))
-$<HTMLInputElement>('#importInput').addEventListener('change', async (e) => {
+$('#demoBtn2').addEventListener('click', () => addProject(demoProject()))
+const onImport = async (e: Event) => {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -130,7 +131,9 @@ $<HTMLInputElement>('#importInput').addEventListener('change', async (e) => {
   } catch (err) {
     alert((err as Error).message)
   }
-})
+}
+$<HTMLInputElement>('#importInput').addEventListener('change', onImport)
+$<HTMLInputElement>('#importInput2').addEventListener('change', onImport)
 
 // ---------- Onglets ----------
 
@@ -172,7 +175,7 @@ function renderTools() {
   const host = $('#toolList')
   const t = editor.tool
   const active = (kind: string, type?: string) => (t.kind === kind && (!type || (t as { type?: string }).type === type) ? 'active' : '')
-  let html = `<button class="tool ${active('select')}" data-kind="select">↖ Sélectionner / déplacer</button>`
+  let html = `<button class="tool ${active('select')}" data-kind="select"><span class="sym" style="border-color:#0c4a6e;color:#0c4a6e">✋</span>Déplacer, sélectionner</button>`
   if (layer === 'archi') {
     html += `<p class="note">Le plan vient du scan de l'iPhone. Choisissez le calque Électricité ou Plomberie pour placer des équipements et tracer des réseaux.</p>`
   } else {
@@ -304,13 +307,13 @@ function renderExports() {
   const host = $('#exports')
   if (!p) { host.innerHTML = ''; return }
   const items = [
-    { id: 'ifc', title: 'IFC (SketchUp Pro, BIM)', text: 'Murs, portes et fenêtres reconnus comme tels. Dans SketchUp Pro : Fichier > Importer > IFC.' },
-    { id: 'obj', title: 'OBJ (SketchUp, Blender)', text: 'Modèle 3D simple en volumes. Dans SketchUp : Fichier > Importer > OBJ.' },
-    { id: 'dxf', title: 'DXF (plan 2D)', text: 'Plan coté par calques (murs, ouvertures, électricité, plomberie). AutoCAD, LibreCAD, SketchUp Pro.' },
-    { id: 'pdf', title: 'PDF (plan)', text: "Ouvre la fenêtre d'impression sur le plan : choisissez « Enregistrer au format PDF »." },
-    { id: 'json', title: 'Sauvegarde du projet', text: 'Fichier .bat3d.json avec le scan et vos calques, à réimporter plus tard.' },
+    { id: 'ifc', ico: '🏗️', title: 'IFC (SketchUp Pro, BIM)', text: 'Murs, portes et fenêtres reconnus comme tels. Dans SketchUp Pro : Fichier > Importer > IFC.' },
+    { id: 'obj', ico: '🧊', title: 'OBJ (SketchUp, Blender)', text: 'Modèle 3D simple en volumes. Dans SketchUp : Fichier > Importer > OBJ.' },
+    { id: 'dxf', ico: '📐', title: 'DXF (plan 2D)', text: 'Plan coté par calques (murs, ouvertures, électricité, plomberie). AutoCAD, LibreCAD, SketchUp Pro.' },
+    { id: 'pdf', ico: '🖨️', title: 'PDF (plan)', text: "Ouvre la fenêtre d'impression sur le plan : choisissez « Enregistrer au format PDF »." },
+    { id: 'json', ico: '💾', title: 'Sauvegarde du projet', text: 'Fichier .bat3d.json avec le scan et vos calques, à réimporter plus tard.' },
   ]
-  host.innerHTML = `<h2>Exports</h2><div class="cards">${items.map((i) => `<div class="card"><h3>${i.title}</h3><p>${i.text}</p><button data-x="${i.id}">Télécharger</button></div>`).join('')}</div>`
+  host.innerHTML = `<h2>Exporter mon projet</h2><div class="cards">${items.map((i) => `<div class="card"><div class="ico">${i.ico}</div><h3>${i.title}</h3><p>${i.text}</p><button data-x="${i.id}">Télécharger</button></div>`).join('')}</div>`
   host.querySelectorAll<HTMLButtonElement>('[data-x]').forEach((b) =>
     b.addEventListener('click', () => {
       const n = safeName(p)

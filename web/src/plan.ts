@@ -225,10 +225,10 @@ export class PlanEditor {
     const gFloor = el('g', {}, this.svg)
     for (const r of p.rooms) for (const f of r.floors) {
       if (!f.polygon || f.polygon.length < 3) continue
-      el('polygon', { points: f.polygon.map((c) => `${c[0]},${c[2]}`).join(' '), fill: '#e3f2fd', stroke: 'none' }, gFloor)
+      el('polygon', { points: f.polygon.map((c) => `${c[0]},${c[2]}`).join(' '), fill: '#e0f2fe', stroke: 'none' }, gFloor)
     }
     // Murs
-    const gWalls = el('g', { stroke: '#222', 'stroke-linecap': 'square' }, this.svg)
+    const gWalls = el('g', { stroke: '#5b3a1a', 'stroke-linecap': 'round' }, this.svg)
     for (const r of p.rooms) for (const w of r.walls) {
       const [a, b] = endpoints(w)
       el('line', { x1: a.x, y1: a.z, x2: b.x, y2: b.z, 'stroke-width': 0.12 }, gWalls)
@@ -246,7 +246,7 @@ export class PlanEditor {
       el('rect', { x: -o.width / 2, y: -o.depth / 2, width: o.width, height: o.depth, fill: 'none', stroke: '#9e9e9e', 'stroke-width': 0.02, 'stroke-dasharray': '0.05 0.05', transform: `translate(${cx} ${cz}) rotate(${ang})` }, this.svg)
     }
     // Cotes
-    const gDim = el('g', { fill: '#d32f2f', 'font-size': fs, 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, this.svg)
+    const gDim = el('g', { fill: '#e11d48', 'font-weight': 700, 'font-size': fs, 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, this.svg)
     for (const r of p.rooms) {
       const c = roomCenter(r)
       for (const w of r.walls) {
@@ -262,10 +262,10 @@ export class PlanEditor {
         t.textContent = fmtM(w.width)
       }
       const m = roomMetrics(r)
-      const t = el('text', { x: c.x, y: c.z, 'font-size': fs * 1.2, fill: '#455a64', 'text-anchor': 'middle', 'font-weight': 600 }, this.svg)
+      const t = el('text', { x: c.x, y: c.z, 'font-size': fs * 1.2, fill: '#0c4a6e', 'text-anchor': 'middle', 'font-weight': 800 }, this.svg)
       t.textContent = r.name
       if (m.floorArea) {
-        const t2 = el('text', { x: c.x, y: c.z + fs * 1.4, 'font-size': fs, fill: '#607d8b', 'text-anchor': 'middle' }, this.svg)
+        const t2 = el('text', { x: c.x, y: c.z + fs * 1.4, 'font-size': fs, fill: '#0369a1', 'text-anchor': 'middle' }, this.svg)
         t2.textContent = `${fmtM(m.floorArea)} m²`
       }
     }

@@ -16,11 +16,11 @@ export function surfaceMesh(s: Surface, mat: THREE.Material, thickness = WALL_T)
 
 export function buildScene(p: Project, opts: { tech: boolean } = { tech: true }) {
   const group = new THREE.Group()
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.9 })
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xfffdf7, roughness: 0.9 })
   const doorMat = new THREE.MeshStandardMaterial({ color: 0xfb8c00 })
   const winMat = new THREE.MeshStandardMaterial({ color: 0x4dd0e1, transparent: true, opacity: 0.5 })
   const openMat = new THREE.MeshStandardMaterial({ color: 0x66bb6a, transparent: true, opacity: 0.4 })
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0xd7ccc8, side: THREE.DoubleSide })
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0xbae6fd, side: THREE.DoubleSide })
   const objMat = new THREE.MeshStandardMaterial({ color: 0x90a4ae, transparent: true, opacity: 0.6 })
   for (const r of p.rooms) {
     r.walls.forEach((w) => group.add(surfaceMesh(w, wallMat)))
@@ -72,7 +72,7 @@ export class Viewer3D {
 
   constructor(private host: HTMLElement) {
     host.appendChild(this.renderer.domElement)
-    this.scene.background = new THREE.Color(0xf5f5f5)
+    this.scene.background = new THREE.Color(0xfffbeb)
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2))
     const d = new THREE.DirectionalLight(0xffffff, 1.5)
     d.position.set(5, 10, 7)
