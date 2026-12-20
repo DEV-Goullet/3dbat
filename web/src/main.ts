@@ -765,10 +765,39 @@ function setAfterUI(on: boolean) {
 }
 function showAfter(on: boolean) {
   $<HTMLButtonElement>('.tabs button[data-tab="view3d"]').click()
-  v3().setAfter(on)
-  setAfterUI(on)
+  setCompare(on)
 }
-$('#v3dAfter').addEventListener('click', () => { if (!viewer) return; v3().setAfter(!v3().after); setAfterUI(v3().after) })
+$('#v3dAfter').addEventListener('click', () => { if (!viewer) return; if (v3().split != null) setCompare(false); v3().setAfter(!v3().after); setAfterUI(v3().after) })
+
+// Comparaison : avant à gauche, après à droite, séparateur à glisser
+function setCompare(on: boolean) {
+  const host = $('#view3dHost')
+  host.querySelector('.v3d-split')?.remove()
+  v3().setCompare(on)
+  $('#v3dCompare').classList.toggle('active', on)
+  if (!on) { setAfterUI(v3().after); return }
+  $('#v3dAfter').classList.remove('active')
+  $('#v3dBadge').hidden = true
+  const el = document.createElement('div')
+  el.className = 'v3d-split'
+  el.innerHTML = `<span class="lb l">Avant</span><span class="lb r">Après</span><div class="bar"><div class="knob">${ic('flip', 18)}</div></div>`
+  host.append(el)
+  const bar = el.querySelector('.bar') as HTMLElement
+  const place = () => { bar.style.left = `${(v3().split ?? 0.5) * 100}%` }
+  place()
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation()
+    bar.setPointerCapture(e.pointerId)
+    const move = (ev: PointerEvent) => {
+      const r = host.getBoundingClientRect()
+      v3().split = Math.min(0.97, Math.max(0.03, (ev.clientX - r.left) / r.width))
+      place()
+    }
+    bar.addEventListener('pointermove', move)
+    bar.addEventListener('pointerup', () => bar.removeEventListener('pointermove', move), { once: true })
+  })
+}
+$('#v3dCompare').addEventListener('click', () => { if (!viewer) return; setCompare(v3().split == null) })
 let lidarOn = false
 $('#v3dLidar').addEventListener('click', async (e) => {
   const p = current(), b = e.currentTarget as HTMLElement

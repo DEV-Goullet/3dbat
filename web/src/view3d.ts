@@ -346,7 +346,7 @@ export class Viewer3D {
       if (this.mode === 'walk') this.stepWalk(dt)
       else this.controls.update()
       if (this.dims && ++this.dimTick % 3 === 0) this.layoutDims()
-      this.renderer.render(this.scene, this.camera)
+      this.draw()
       this.labels.render(this.scene, this.camera)
     })
     this.setupDimPick()
@@ -369,7 +369,14 @@ export class Viewer3D {
     this.clearDims()
     if (refit && this.dimSel) { this.dimSel = null; this.onDimSelect(null) }
     if (!p) return
-    this.content = buildScene(p, { tech: true, after: this.after })
+    if (this.before) { this.scene.remove(this.before); this.before = null }
+    this.content = buildScene(p, { tech: true, after: this.after || this.split != null })
+    if (this.split != null) {
+      this.before = buildScene(p, { tech: true, after: false })
+      this.before.visible = false
+      for (const n of ['tech', 'furn']) { const g = this.before.getObjectByName(n); if (g) g.visible = n === 'tech' ? this.showTech : this.showFurn }
+      this.scene.add(this.before)
+    }
     const tech = this.content.getObjectByName('tech')
     if (tech) tech.visible = this.showTech
     const fg = this.content?.getObjectByName('furn')
@@ -424,14 +431,12 @@ export class Viewer3D {
   showFurn = true
   setFurn(on: boolean) {
     this.showFurn = on
-    const f = this.content?.getObjectByName('furn')
-    if (f) f.visible = on
+    for (const c of [this.content, this.before]) { const f = c?.getObjectByName('furn'); if (f) f.visible = on }
   }
 
   setTech(on: boolean) {
     this.showTech = on
-    const t = this.content?.getObjectByName('tech')
-    if (t) t.visible = on
+    for (const c of [this.content, this.before]) { const t = c?.getObjectByName('tech'); if (t) t.visible = on }
   }
 
   setDims(on: boolean) {
@@ -452,8 +457,32 @@ export class Viewer3D {
     this.renderer.clippingPlanes = planes
   }
 
+  /** Rendu simple, ou écran partagé avant (gauche) / après (droite) en mode comparaison. */
+  private draw() {
+    if (this.split == null || !this.before || !this.content) { this.renderer.render(this.scene, this.camera); return }
+    const w = this.host.clientWidth, h = this.host.clientHeight
+    const x = Math.round(w * this.split)
+    const r = this.renderer
+    r.setScissorTest(true)
+    this.before.visible = true; this.content.visible = false
+    r.setScissor(0, 0, x, h); r.setViewport(0, 0, w, h)
+    r.render(this.scene, this.camera)
+    this.before.visible = false; this.content.visible = true
+    r.setScissor(x, 0, w - x, h)
+    r.render(this.scene, this.camera)
+    r.setScissorTest(false)
+  }
+
+  /** Comparaison avant / après : position du séparateur (0 à 1), ou null pour l'arrêter. */
+  split: number | null = null
+  private before: THREE.Group | null = null
+  setCompare(on: boolean) {
+    this.split = on ? 0.5 : null
+    if (this.project) this.show(this.project, false)
+  }
+
   screenshot() {
-    this.renderer.render(this.scene, this.camera)
+    this.draw()
     return this.renderer.domElement.toDataURL('image/png')
   }
 

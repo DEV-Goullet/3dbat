@@ -214,6 +214,13 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .v3d-badge { position: absolute; right: 28px; bottom: 28px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 650; box-shadow: var(--sh-2); pointer-events: none; }
 .v3d-badge.before { background: rgba(255,255,255,.92); color: var(--ink-2); border: 1px solid var(--line); }
 .v3d-badge.after { background: linear-gradient(180deg, var(--cu-500), var(--cu-600)); color: #fff; }
+.v3d-split { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.v3d-split .lb { position: absolute; bottom: 18px; padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 650; box-shadow: var(--sh-2); }
+.v3d-split .lb.l { left: 18px; background: rgba(255,255,255,.92); color: var(--ink-2); }
+.v3d-split .lb.r { right: 18px; background: linear-gradient(180deg, var(--cu-500), var(--cu-600)); color: #fff; }
+.v3d-split .bar { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; pointer-events: auto; cursor: ew-resize; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.v3d-split .bar::before { content: ''; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15), 0 0 8px rgba(0,0,0,.2); }
+.v3d-split .knob { position: relative; width: 38px; height: 38px; border-radius: 50%; background: #fff; color: var(--p-700); display: flex; align-items: center; justify-content: center; box-shadow: var(--sh-2); }
 .qw-color { width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid rgba(0,0,0,.08); }
 .qw-color.active { border-color: var(--p-700); box-shadow: 0 0 0 2px #fff inset; }
 .qw-cn { margin: 0 0 0 4px; font-size: 12px; }
@@ -445,6 +452,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .plan-ctrl button { width: 34px; height: 34px; }
   .view3d { margin: 8px; }
   .v3d-badge { top: 14px; bottom: auto; right: 14px; }
+  .v3d-split .lb { bottom: auto; top: 14px; }
   .v3d-bar { top: auto; bottom: 14px; left: 14px; right: 14px; transform: none; max-width: none; justify-content: flex-start; }
   .v3d-bar button { font-size: 12.5px; padding: 0 9px; }
   .cut-panel { top: auto; right: 14px; left: 14px; bottom: 70px; width: auto; }
