@@ -7,8 +7,17 @@ import { ceilingHeight } from './geometry'
 import { wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
+import { worksOf, wallColorOf, TILE_H } from './quote'
+import { finishTexture } from './finish'
 
 const fm = (v: number) => v.toFixed(2).replace('.', ',')
+
+/** UV des faces latérales d'une boîte en mètres (textures à l'échelle). */
+function worldUv(geo: THREE.BoxGeometry, w: number, h: number) {
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute
+  for (let i = 16; i < 24; i++) uv.setXY(i, uv.getX(i) * w, uv.getY(i) * h)
+  uv.needsUpdate = true
+}
 
 function floorColor(name: string) {
   if (/bain|eau|douche|wc|toilette/i.test(name)) return '#dbeafe'
@@ -17,13 +26,15 @@ function floorColor(name: string) {
   return '#efcfa6'
 }
 
-export function buildScene(p: Project, opts: { tech: boolean } = { tech: true }) {
+export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } = { tech: true }) {
   const group = new THREE.Group()
+  const after = !!opts.after
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f4, roughness: 0.92, side: THREE.DoubleSide })
   const capMat = new THREE.MeshStandardMaterial({ color: 0x2b3836, roughness: 0.9 })
   const mats = [wallMat, wallMat, capMat, wallMat, wallMat, wallMat]
   const doorMat = new THREE.MeshStandardMaterial({ color: 0xc9a27e, roughness: 0.6 })
   const frameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
+  const newDoorMat = new THREE.MeshStandardMaterial({ color: 0xf4f3ef, roughness: 0.35 })
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x9cc9d0, transparent: true, opacity: 0.35, roughness: 0.05 })
   const sillMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.6 })
   const wallMeshes: THREE.Mesh[] = []
@@ -31,6 +42,38 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
   const nicheMat = new THREE.MeshStandardMaterial({ color: 0xe7e0d4, roughness: 0.95 })
   const nicheMats = [nicheMat, nicheMat, nicheMat, nicheMat, nicheMat, nicheMat]
   const cutsOf = new Map<WallPiece, NicheCut[]>()
+
+  // ---- Après travaux : couleur de peinture et faïence de chaque côté des murs ----
+  const polys = p.rooms.map((r) => roomPoly(r))
+  const roomAt = (x: number, z: number) => polys.findIndex((pl) => !!pl && pointInPoly({ x, z }, pl))
+  const sideRooms = new Map<WallPiece, [number, number]>()
+  const sidesOf = (pc: WallPiece): [number, number] => {
+    let sr = sideRooms.get(pc)
+    if (!sr) {
+      const mid = at(pc, (pc.s0 + pc.s1) / 2, pc.off1 + 0.12)
+      sr = [pc.roomIdx, roomAt(mid.x, mid.z)]
+      sideRooms.set(pc, sr)
+    }
+    return sr
+  }
+  const paintMats = new Map<string, THREE.Material>()
+  const paintMat = (color: string) => {
+    let m = paintMats.get(color)
+    if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: 0.9 }); paintMats.set(color, m) }
+    return m
+  }
+  const tileMat = new THREE.MeshStandardMaterial({ map: finishTexture('tile.wall'), roughness: 0.35 })
+  const tileH = (ri: number, h: number) => {
+    if (ri < 0) return 0
+    const t = worksOf(p, p.rooms[ri]).tiling
+    return t === 'full' ? h : t === 'half' ? TILE_H : 0
+  }
+  const faceMat = (ri: number, tiled: boolean): THREE.Material => {
+    if (ri < 0) return wallMat
+    if (tiled) return tileMat
+    const w = worksOf(p, p.rooms[ri])
+    return w.paintWalls ? paintMat(wallColorOf(p.rooms[ri], w)) : wallMat
+  }
   const boxOn = (pc: WallPiece, s0: number, s1: number, y0: number, y1: number, m: THREE.Material | THREE.Material[], off0 = pc.off0, off1 = pc.off1, isWall = false, cuts?: NicheCut[]): THREE.Mesh | null => {
     if (s1 - s0 < 0.002 || y1 - y0 < 0.002 || off1 - off0 < 0.002) return null
     if (isWall) {
@@ -49,7 +92,22 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
         return null
       }
     }
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(s1 - s0, y1 - y0, off1 - off0), m)
+    if (after && isWall && m === mats) {
+      const [rin, rout] = sidesOf(pc)
+      const tIn = tileH(rin, pc.h), tOut = tileH(rout, pc.h)
+      for (const th of [tIn, tOut]) if (th > y0 + 0.005 && th < y1 - 0.005) {
+        boxOn(pc, s0, s1, y0, th, m, off0, off1, true, [])
+        boxOn(pc, s0, s1, th, y1, m, off0, off1, true, [])
+        return null
+      }
+      const inner = faceMat(rin, tIn >= y1 - 0.005), outer = faceMat(rout, tOut >= y1 - 0.005)
+      // face locale +z orientée comme (-u.z, u.x) ; n pointe vers l'extérieur de la pièce
+      const plusZOut = -pc.u.z * pc.n.x + pc.u.x * pc.n.z > 0
+      m = [wallMat, wallMat, capMat, wallMat, plusZOut ? outer : inner, plusZOut ? inner : outer]
+    }
+    const geo = new THREE.BoxGeometry(s1 - s0, y1 - y0, off1 - off0)
+    if (after) worldUv(geo, s1 - s0, y1 - y0)
+    const mesh = new THREE.Mesh(geo, m)
     const c = at(pc, (s0 + s1) / 2, (off0 + off1) / 2)
     mesh.position.set(c.x, (y0 + y1) / 2, c.z)
     mesh.rotation.y = Math.atan2(-pc.u.z, pc.u.x)
@@ -94,7 +152,8 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
         const w = sg.s1 - sg.s0
         const H0 = at(pc, hinge + toward * 0.03, offSide)
         const dv = { x: pc.n.x * dir, z: pc.n.z * dir }
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, y1 - 0.02, 0.04), doorMat)
+        const newDoor = after && [pc.roomIdx, sidesOf(pc)[1]].some((ri) => ri >= 0 && worksOf(p, p.rooms[ri]).doors)
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, y1 - 0.02, 0.04), newDoor ? newDoorMat : doorMat)
         leaf.position.set(H0.x + dv.x * (w - 0.06) / 2 + pc.u.x * toward * 0.02, (y1 - 0.02) / 2 + 0.01, H0.z + dv.z * (w - 0.06) / 2 + pc.u.z * toward * 0.02)
         leaf.rotation.y = Math.atan2(-dv.z, dv.x)
         leaf.castShadow = true
@@ -115,7 +174,11 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
     const shape = new THREE.Shape(poly.map((c) => new THREE.Vector2(c[0], c[2])))
     const geo = new THREE.ShapeGeometry(shape)
     geo.rotateX(Math.PI / 2)
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: floorColor(r.name), side: THREE.DoubleSide, roughness: 0.85 }))
+    const fk = after ? worksOf(p, r).floor : 'none'
+    const fmat = fk && fk !== 'none'
+      ? new THREE.MeshStandardMaterial({ map: finishTexture(`floor.${fk}`), side: THREE.DoubleSide, roughness: fk === 'tile' ? 0.4 : 0.6 })
+      : new THREE.MeshStandardMaterial({ color: floorColor(r.name), side: THREE.DoubleSide, roughness: 0.85 })
+    const mesh = new THREE.Mesh(geo, fmat)
     mesh.position.y = 0.001
     mesh.receiveShadow = true
     group.add(mesh)
@@ -147,7 +210,7 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
   // corniches : profil en deux gradins le long de chaque mur
   const corniceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 })
   for (const f of wallFrames(p)) {
-    const c = p.rooms[f.i].cornice
+    const c = p.rooms[f.i].cornice ?? (after && worksOf(p, p.rooms[f.i]).cornice ? { h: 0.08, d: 0.06 } : null)
     if (!c || c.h <= 0 || c.d <= 0) continue
     const nIn = { x: -f.n.x, z: -f.n.z }
     for (const [hh, dd] of [[c.h, c.d * 0.45], [c.h * 0.45, c.d]]) {
@@ -305,7 +368,7 @@ export class Viewer3D {
     this.clearDims()
     if (refit && this.dimSel) { this.dimSel = null; this.onDimSelect(null) }
     if (!p) return
-    this.content = buildScene(p)
+    this.content = buildScene(p, { tech: true, after: this.after })
     const tech = this.content.getObjectByName('tech')
     if (tech) tech.visible = this.showTech
     const fg = this.content?.getObjectByName('furn')
@@ -349,6 +412,12 @@ export class Viewer3D {
     if (this.lidar) this.scene.remove(this.lidar)
     this.lidar = obj
     if (obj) this.scene.add(obj)
+  }
+
+  after = false
+  setAfter(on: boolean) {
+    this.after = on
+    if (this.project) this.show(this.project, false)
   }
 
   showFurn = true

@@ -211,6 +211,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .lbl3d.sel { outline: 2px solid var(--cu-500); outline-offset: 1px; }
 .v3d-bar { position: absolute; top: 28px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; background: rgba(255,255,255,.92); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); padding: 4px; border-radius: 12px; border: 1px solid var(--line); box-shadow: var(--sh-2); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: calc(100% - 48px); z-index: 3; }
 .v3d-bar::-webkit-scrollbar { display: none; }
+.v3d-badge { position: absolute; right: 28px; bottom: 28px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 650; box-shadow: var(--sh-2); pointer-events: none; }
+.v3d-badge.before { background: rgba(255,255,255,.92); color: var(--ink-2); border: 1px solid var(--line); }
+.v3d-badge.after { background: linear-gradient(180deg, var(--cu-500), var(--cu-600)); color: #fff; }
+.qw-color { width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid rgba(0,0,0,.08); }
+.qw-color.active { border-color: var(--p-700); box-shadow: 0 0 0 2px #fff inset; }
+.qw-cn { margin: 0 0 0 4px; font-size: 12px; }
 .v3d-bar button { font-size: 13px; min-height: 34px; padding: 0 11px; border: 0; background: transparent; color: var(--ink-2); flex: none; border-radius: 8px; }
 .v3d-bar button .ic { width: 16px; height: 16px; }
 .v3d-bar button:hover { background: var(--p-50); color: var(--p-700); }
@@ -438,6 +444,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .plan-ctrl { right: 14px; top: 14px; }
   .plan-ctrl button { width: 34px; height: 34px; }
   .view3d { margin: 8px; }
+  .v3d-badge { top: 14px; bottom: auto; right: 14px; }
   .v3d-bar { top: auto; bottom: 14px; left: 14px; right: 14px; transform: none; max-width: none; justify-content: flex-start; }
   .v3d-bar button { font-size: 12.5px; padding: 0 9px; }
   .cut-panel { top: auto; right: 14px; left: 14px; bottom: 70px; width: auto; }

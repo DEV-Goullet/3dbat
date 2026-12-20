@@ -17,6 +17,8 @@ export interface RoomWorks {
   tiling?: TileKind
   doors?: boolean
   windows?: boolean
+  /** couleur de peinture des murs (vue 3D après travaux) */
+  wallColor?: string
 }
 
 export interface QuoteExtra { id: string; lot: string; label: string; qty: number; unit: string; price: number }
@@ -46,9 +48,9 @@ interface Ouvrage { lot: string; label: string; unit: string; price: number; per
 
 /** Prix indicatifs HT, fourniture et pose (France, 2026). Modifiables dans le devis. */
 export const CATALOG: Record<string, Ouvrage> = {
-  'prep.protect': { lot: 'prep', label: 'Protection des sols et des accès, nettoyage de fin de chantier', unit: 'm²', price: 4, perDay: 60 },
-  'demo.floor': { lot: 'prep', label: "Dépose de l'ancien revêtement de sol et évacuation", unit: 'm²', price: 12, perDay: 30 },
-  'demo.wallpaper': { lot: 'prep', label: 'Décollage du papier peint', unit: 'm²', price: 8, perDay: 35 },
+  'prep.protect': { lot: 'prep', label: 'Protection des sols et des accès, nettoyage de fin de chantier', unit: 'm²', price: 4, perDay: 120 },
+  'demo.floor': { lot: 'prep', label: "Dépose de l'ancien revêtement de sol et évacuation", unit: 'm²', price: 12, perDay: 40 },
+  'demo.wallpaper': { lot: 'prep', label: 'Décollage du papier peint', unit: 'm²', price: 8, perDay: 45 },
   'demo.joinery': { lot: 'prep', label: 'Dépose des menuiseries remplacées', unit: 'u', price: 60, perDay: 6 },
   'elec.circuit': { lot: 'elec', label: 'Création de circuit (câble, gaine ICTA, protection au tableau)', unit: 'u', price: 140, perDay: 3 },
   'elec.socket': { lot: 'elec', label: 'Prise de courant 16 A encastrée', unit: 'u', price: 75, perDay: 10 },
@@ -102,6 +104,24 @@ export const FLOORS: { id: FloorKind; label: string }[] = [
 ]
 
 const WET = /bain|douche|wc|toilet|cuisine|kitchen|bathroom|eau/i
+
+/** Hauteur de la faïence « mi-hauteur » (m) */
+export const TILE_H = 1.2
+
+export const PALETTE: { c: string; label: string }[] = [
+  { c: '#F2EEE6', label: 'Blanc cassé' }, { c: '#DED3C3', label: 'Grège' }, { c: '#C9D3C0', label: 'Vert sauge' },
+  { c: '#C8D9DF', label: 'Bleu brume' }, { c: '#E8C7B3', label: 'Terracotta clair' }, { c: '#E9DDB4', label: 'Jaune paille' },
+  { c: '#B9B9C8', label: 'Gris lavande' }, { c: '#8FA3A8', label: 'Bleu orage' },
+]
+
+export function wallColorOf(r: Room, w: RoomWorks): string {
+  if (w.wallColor) return w.wallColor
+  if (/bain|douche|eau|bathroom/i.test(r.name)) return '#C8D9DF'
+  if (/chambre|bedroom/i.test(r.name)) return '#C9D3C0'
+  if (/cuisine|kitchen/i.test(r.name)) return '#E8C7B3'
+  if (/séjour|sejour|salon|living/i.test(r.name)) return '#DED3C3'
+  return '#F2EEE6'
+}
 
 export function defaultWorks(r: Room): RoomWorks {
   return { paintWalls: true, paintCeiling: true, floor: 'none', skirting: false, cornice: !!r.cornice, tiling: 'none' }
@@ -157,7 +177,7 @@ export function quoteLines(p: Project): QLine[] {
     const floor = m.floorArea ?? 0
     const wallIds = new Set(r.walls.map((x) => x.id))
     const niche = (p.niches ?? []).filter((n) => wallIds.has(n.wallId)).reduce((a, n) => a + 2 * n.d * (n.w + n.h), 0)
-    const tileArea = w.tiling === 'full' ? m.wallNet : w.tiling === 'half' ? m.wallNet * 0.5 : 0
+    const tileArea = w.tiling === 'full' ? m.wallNet : w.tiling === 'half' ? m.wallNet * Math.min(1, TILE_H / (m.height || 2.5)) : 0
     const paintArea = Math.max(0, m.wallNet + niche - tileArea)
     if (hasWorks(w)) add('prep.protect', floor, r.name)
     if (w.removeFloor) add('demo.floor', floor, r.name)
@@ -234,8 +254,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 // ---------- Écran ----------
 
-export function renderQuote(host: HTMLElement, p: Project, save: () => void) {
-  const rerender = () => { save(); renderQuote(host, p, save) }
+export function renderQuote(host: HTMLElement, p: Project, save: () => void, open3d?: () => void) {
+  const rerender = () => { save(); renderQuote(host, p, save, open3d) }
   p.quote ??= {}
   const q = p.quote
   const lines = quoteLines(p)
@@ -251,6 +271,7 @@ export function renderQuote(host: HTMLElement, p: Project, save: () => void) {
         <div class="qw-presets">${PRESETS.map((pr) => `<button class="btn ghost sm" data-preset="${pr.id}" title="${pr.hint}">${pr.label}</button>`).join('')}</div></div>
       <div class="qw-g"><span class="qw-l">${ic('roller', 15)} Peinture</span>
         ${chip(!!w.paintWalls, 'data-w="paintWalls"', 'Murs')}${chip(!!w.paintCeiling, 'data-w="paintCeiling"', 'Plafond')}${chip(!!w.wallpaper, 'data-w="wallpaper"', 'Décoller le papier peint')}${chip(!!w.cornice, 'data-w="cornice"', 'Corniche')}</div>
+      ${w.paintWalls ? `<div class="qw-g"><span class="qw-l">Teinte des murs</span>${PALETTE.map((x) => `<button class="qw-color${wallColorOf(r, w) === x.c ? ' active' : ''}" data-color="${x.c}" title="${x.label}" style="background:${x.c}"></button>`).join('')}<span class="note qw-cn">${PALETTE.find((x) => x.c === wallColorOf(r, w))?.label ?? ''}</span></div>` : ''}
       <div class="qw-g"><span class="qw-l">${ic('layers', 15)} Sol</span>
         ${FLOORS.map((f) => chip((w.floor ?? 'none') === f.id, `data-floor="${f.id}"`, f.label)).join('')}
         ${w.floor && w.floor !== 'none' ? chip(!!w.removeFloor, 'data-w="removeFloor"', "Déposer l'ancien") + chip(!!w.skirting, 'data-w="skirting"', 'Plinthes') : ''}</div>
@@ -282,7 +303,7 @@ export function renderQuote(host: HTMLElement, p: Project, save: () => void) {
     <div class="q-wrap">
       <div class="q-main">
         <div class="q-step"><span>1</span><div><h2>Assistant travaux</h2><p class="note">Pour chaque pièce, touchez les travaux à faire. Les quantités sont calculées d'après le plan.</p></div></div>
-        <div class="qw-all"><span>Toutes les pièces :</span>${PRESETS.map((pr) => `<button class="btn secondary sm" data-presetall="${pr.id}">${pr.label} <small>${pr.hint}</small></button>`).join('')}</div>
+        <div class="qw-all"><button class="btn primary sm" id="q3d">${ic('cube', 15)}Voir avant / après en 3D</button><span>Toutes les pièces :</span>${PRESETS.map((pr) => `<button class="btn secondary sm" data-presetall="${pr.id}">${pr.label} <small>${pr.hint}</small></button>`).join('')}</div>
         ${roomCards || '<p class="note">Aucune pièce dans ce projet.</p>'}
         <div class="q-step"><span>2</span><div><h2>Chiffrage</h2><p class="note">Prix indicatifs HT, fourniture et pose. Touchez un prix ou une quantité pour l'ajuster : vos prix sont retenus pour les prochains devis. Électricité et plomberie suivent les calques du plan.</p></div></div>
         ${lotBlocks}
@@ -330,12 +351,14 @@ export function renderQuote(host: HTMLElement, p: Project, save: () => void) {
     const rid = card.dataset.room!
     card.querySelectorAll<HTMLButtonElement>('[data-w]').forEach((b) => b.addEventListener('click', () => setWorks(rid, (w) => { const k = b.dataset.w as keyof RoomWorks; (w as Record<string, unknown>)[k] = !w[k]; return w })))
     card.querySelectorAll<HTMLButtonElement>('[data-floor]').forEach((b) => b.addEventListener('click', () => setWorks(rid, (w) => ({ ...w, floor: b.dataset.floor as FloorKind, ...(b.dataset.floor === 'none' ? { removeFloor: false, skirting: false } : w.floor === 'none' || !w.floor ? { removeFloor: true } : {}) }))))
+    card.querySelectorAll<HTMLButtonElement>('[data-color]').forEach((b) => b.addEventListener('click', () => setWorks(rid, (w) => ({ ...w, wallColor: b.dataset.color }))))
     card.querySelectorAll<HTMLButtonElement>('[data-tile]').forEach((b) => b.addEventListener('click', () => setWorks(rid, (w) => ({ ...w, tiling: b.dataset.tile as TileKind }))))
     card.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) => b.addEventListener('click', () => {
       const pr = PRESETS.find((x) => x.id === b.dataset.preset)!
       setWorks(rid, () => pr.works(p.rooms.find((x) => x.id === rid)!))
     }))
   })
+  host.querySelector<HTMLButtonElement>('#q3d')?.addEventListener('click', () => open3d?.())
   host.querySelectorAll<HTMLButtonElement>('[data-presetall]').forEach((b) => b.addEventListener('click', () => {
     const pr = PRESETS.find((x) => x.id === b.dataset.presetall)!
     p.works = Object.fromEntries(p.rooms.map((r) => [r.id, pr.works(r)]))
@@ -390,7 +413,7 @@ export function renderQuote(host: HTMLElement, p: Project, save: () => void) {
   }))
   host.querySelectorAll<HTMLButtonElement>('[data-tva]').forEach((b) => b.addEventListener('click', () => { q.tva = +b.dataset.tva!; rerender() }))
   host.querySelector<HTMLInputElement>('#qPlan')!.addEventListener('change', (e) => { q.planning = (e.target as HTMLInputElement).checked; save() })
-  host.querySelector<HTMLButtonElement>('#qCompany')!.addEventListener('click', () => openCompany(() => renderQuote(host, p, save)))
+  host.querySelector<HTMLButtonElement>('#qCompany')!.addEventListener('click', () => openCompany(() => renderQuote(host, p, save, open3d)))
   host.querySelectorAll<HTMLButtonElement>('#qPdf, [data-pdf]').forEach((b) => b.addEventListener('click', () => {
     if (!q.number) { q.number = defaultNumber(); save() }
     printQuote(p)

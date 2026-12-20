@@ -349,7 +349,7 @@ function refreshTab() {
   }
   if (tab === 'sections') renderSections()
   if (tab === 'metres') renderMetres()
-  if (tab === 'quote') { if (p) renderQuote($('#quote'), p, persist); else $('#quote').innerHTML = '' }
+  if (tab === 'quote') { if (p) renderQuote($('#quote'), p, persist, () => showAfter(true)); else $('#quote').innerHTML = '' }
   if (tab === 'export') renderExports()
 }
 
@@ -752,6 +752,19 @@ $('#v3dDims').addEventListener('click', (e) => {
 $('#v3dFurn').addEventListener('click', (e) => { if (!viewer) return; v3().setFurn(!v3().showFurn); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showFurn) })
 $('#furnBtn').addEventListener('click', (e) => { editor.showFurniture = !editor.showFurniture; (e.currentTarget as HTMLElement).classList.toggle('off', !editor.showFurniture); (e.currentTarget as HTMLElement).innerHTML = ic(editor.showFurniture ? 'eye' : 'eyeOff'); editor.render() })
 $('#v3dTech').addEventListener('click', (e) => { if (!viewer) return; v3().setTech(!v3().showTech); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showTech) })
+function setAfterUI(on: boolean) {
+  $('#v3dAfter').classList.toggle('active', on)
+  const b = $('#v3dBadge')
+  b.hidden = false
+  b.className = 'v3d-badge ' + (on ? 'after' : 'before')
+  b.innerHTML = on ? `${ic('sparkles', 15)} Après travaux` : 'Avant travaux'
+}
+function showAfter(on: boolean) {
+  $<HTMLButtonElement>('.tabs button[data-tab="view3d"]').click()
+  v3().setAfter(on)
+  setAfterUI(on)
+}
+$('#v3dAfter').addEventListener('click', () => { if (!viewer) return; v3().setAfter(!v3().after); setAfterUI(v3().after) })
 let lidarOn = false
 $('#v3dLidar').addEventListener('click', async (e) => {
   const p = current(), b = e.currentTarget as HTMLElement
