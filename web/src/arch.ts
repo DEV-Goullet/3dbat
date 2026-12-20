@@ -189,8 +189,8 @@ export function wallPieces(p: Project): WallPiece[] {
     }
     if (f.L > cur + 0.02) ext.push([cur, f.L])
 
-    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number) => {
-      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h: f.h, t: off1 - off0, segs: [] }
+    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number, h = f.h) => {
+      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h, t: off1 - off0, segs: [] }
       // prolongement aux angles saillants pour fermer le coin
       if (isExt) {
         const r = p.rooms[f.i]
@@ -259,7 +259,7 @@ export function wallPieces(p: Project): WallPiece[] {
       if (!sh.own) continue
       const t = tOf(f.w.id) ?? tOf(sh.other.w.id) ?? Math.max(s.wallInt ?? 0.1, sh.g)
       const c = sh.g / 2
-      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g)
+      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g, Math.max(f.h, sh.other.h))
     }
   })
   cacheKey = key

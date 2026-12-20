@@ -1,22 +1,22 @@
 import './style.css'
-import type { Project, LayerKind, Settings } from './types'
+import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings } from './types'
 import { loadProjects, saveProjects, validateProject } from './store'
-import { demoProject } from './demo'
+import { demoProject, DEMO_ID, isStaleDemo } from './demo'
 import { PlanEditor } from './plan'
 import { Viewer3D } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, ensureFurniture } from './furniture'
-import { autoSections, sectionSvg, printSheets, standardSheets, fm } from './drawing'
-import { wallPieces, settingsOf } from './arch'
+import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
+import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 
-let projects: Project[] = loadProjects()
+let projects: Project[] = loadProjects().filter((p) => !isStaleDemo(p))
 projects.forEach(ensureFurniture)
 let currentId: string | null = localStorage.getItem('bat3d.current')
 let tab = 'plan'
@@ -93,7 +93,9 @@ function setSyncState(text: string) { $('#syncState').textContent = text }
 async function syncAll() {
   try {
     setSyncState('Synchronisation…')
-    const remote = await cloud.fetchProjects()
+    let remote = await cloud.fetchProjects()
+    for (const r of remote.filter(isStaleDemo)) cloud.removeProject(r.id).catch(() => {})
+    remote = remote.filter((r) => !isStaleDemo(r))
     for (const r of remote) {
       const i = projects.findIndex((x) => x.id === r.id)
       ensureFurniture(r)
@@ -119,7 +121,7 @@ async function syncAll() {
 
 cloud.onUser((u) => {
   const btn = $<HTMLButtonElement>('#loginBtn')
-  btn.textContent = u ? 'Déconnexion' : 'Se connecter'
+  btn.innerHTML = u ? '👤<span class="lbl"> Déconnexion</span>' : '👤<span class="lbl"> Se connecter</span>'
   btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Connexion Google pour retrouver vos projets partout'
   if (u) syncAll()
   else setSyncState('Local (non connecté)')
@@ -173,7 +175,11 @@ function addProject(p: Project) {
 }
 
 $('#projectSelect').addEventListener('change', (e) => openProject((e.target as HTMLSelectElement).value))
-$('#demoBtn').addEventListener('click', () => addProject(demoProject()))
+function openDemo() {
+  if (projects.some((x) => x.id === DEMO_ID)) { openProject(DEMO_ID); return }
+  addProject(demoProject())
+}
+$('#demoBtn').addEventListener('click', openDemo)
 $('#newBtn').addEventListener('click', () => {
   const name = prompt('Nom du projet ?', 'Mon projet')
   if (name === null) return
@@ -182,7 +188,7 @@ $('#newBtn').addEventListener('click', () => {
   editor.setTool({ kind: 'room' })
   renderTools()
 })
-$('#demoBtn2').addEventListener('click', () => addProject(demoProject()))
+$('#demoBtn2').addEventListener('click', openDemo)
 const onImport = async (e: Event) => {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
@@ -422,8 +428,10 @@ function renderInspector() {
     host.innerHTML = `<h4>🧱 Mur de « ${esc(wallRoom.name)} »</h4>
       <p>Longueur intérieure : <b>${fm(w.width)} m</b><br>Hauteur : ${fm(w.height)} m<br>${ext ? 'Mur extérieur' : 'Cloison entre deux pièces'}</p>
       <label>Épaisseur (cm)<input id="wT" type="number" min="3" max="100" value="${cm(own ?? def)}"></label>
-      ${own != null ? '<button id="wReset">Revenir à l\'épaisseur par défaut</button>' : `<p class="note">Épaisseur par défaut (${cm(def)} cm), modifiable ici pour ce mur seul.</p>`}`
+      ${own != null ? '<button id="wReset">Revenir à l\'épaisseur par défaut</button>' : `<p class="note">Épaisseur par défaut (${cm(def)} cm), modifiable ici pour ce mur seul.</p>`}
+      <button id="wElev" class="big-leaf wide">👀 Voir l'élévation de ce mur</button>`
     del = false
+    host.querySelector<HTMLButtonElement>('#wElev')!.onclick = () => { selectedSection = 'elev:' + id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
     num('#wT', (v) => { p.wallThickness = { ...(p.wallThickness ?? {}), [id]: Math.max(0.03, v / 100) } })
     const rb = host.querySelector<HTMLButtonElement>('#wReset')
     if (rb) rb.onclick = () => { if (p.wallThickness) delete p.wallThickness[id]; persist(); editor.render(); renderInspector() }
@@ -477,7 +485,9 @@ $('#v3dTop').addEventListener('click', () => {
 })
 $('#v3dDims').addEventListener('click', (e) => { if (!viewer) return; v3().setDims(!v3().showDims); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showDims) })
 $('#v3dTech').addEventListener('click', (e) => { if (!viewer) return; v3().setTech(!v3().showTech); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showTech) })
-$('#v3dCut').addEventListener('click', (e) => { const on = $('#cutPanel').classList.toggle('show'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
+$('#v3dCut').addEventListener('click', (e) => { const on = $('#cutPanel').classList.toggle('show'); $('#cutPanel').classList.remove('folded'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
+$('#cutFold').addEventListener('click', () => $('#cutPanel').classList.toggle('folded'))
+$('#cutClose').addEventListener('click', () => { $('#cutPanel').classList.remove('show'); $('#v3dCut').classList.remove('active') })
 $('#v3dShot').addEventListener('click', () => {
   const p = current()
   if (!viewer || !p) return
@@ -506,19 +516,53 @@ $('#cutFlip').addEventListener('click', () => { cutFlip = !cutFlip; applyCut() }
 
 let selectedSection: string | null = null
 
+function keyPlanSvg(p: Project, hi?: { a: { x: number; z: number }; b: { x: number; z: number }; n: { x: number; z: number } }, secLine?: { a: { x: number; z: number }; b: { x: number; z: number } }) {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
+  const polys = p.rooms.map((r) => roomPoly(r)).filter(Boolean) as number[][][]
+  for (const q of polys) for (const c of q) { x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]); z0 = Math.min(z0, c[2]); z1 = Math.max(z1, c[2]) }
+  if (!isFinite(x0)) return ''
+  const pad = 1
+  let body = polys.map((q) => `<polygon points="${q.map((c) => `${c[0]},${c[2]}`).join(' ')}" fill="#fffdf7" stroke="#5c4a3d" stroke-width="0.12"/>`).join('')
+  if (hi) {
+    const m = { x: (hi.a.x + hi.b.x) / 2, z: (hi.a.z + hi.b.z) / 2 }
+    const e = { x: m.x - hi.n.x * 1.1, z: m.z - hi.n.z * 1.1 }
+    body += `<line x1="${hi.a.x}" y1="${hi.a.z}" x2="${hi.b.x}" y2="${hi.b.z}" stroke="#e11d48" stroke-width="0.35" stroke-linecap="round"/><circle cx="${e.x}" cy="${e.z}" r="0.35" fill="#e11d48"/><line x1="${e.x}" y1="${e.z}" x2="${m.x - hi.n.x * 0.3}" y2="${m.z - hi.n.z * 0.3}" stroke="#e11d48" stroke-width="0.15"/>`
+  }
+  if (secLine) body += `<line x1="${secLine.a.x}" y1="${secLine.a.z}" x2="${secLine.b.x}" y2="${secLine.b.z}" stroke="#7c3aed" stroke-width="0.2" stroke-dasharray="0.6 0.3"/>`
+  return `<svg class="keyplan" viewBox="${x0 - pad} ${z0 - pad} ${x1 - x0 + 2 * pad} ${z1 - z0 + 2 * pad}">${body}</svg>`
+}
+
 function renderSections() {
   const p = current()
   const list = $('#secList'), host = $('#secHost')
   if (!p) { list.innerHTML = ''; host.innerHTML = ''; return }
+  if (!(p.sections ?? []).length && p.rooms.length) { p.sections = autoSections(p); persist() }
   const secs = p.sections ?? []
-  if (!secs.find((x) => x.id === selectedSection)) selectedSection = secs[0]?.id ?? null
-  list.innerHTML = `<div class="group-title">Coupes et façades</div>
-    ${secs.map((x) => `<button class="tool ${x.id === selectedSection ? 'active' : ''}" data-sec="${x.id}"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">${x.kind === 'facade' ? '🏠' : esc(x.name)}</span>${x.kind === 'facade' ? esc(x.name) : `Coupe ${esc(x.name)}-${esc(x.name)}`}</button>`).join('')}
-    ${secs.length ? '' : '<p class="note">Aucune coupe pour l\'instant.</p>'}
-    <button id="autoSec" class="big-leaf wide">✨ Coupes et façades auto</button>
-    <p class="note">Pour une coupe sur mesure : onglet Plan, outil « Ligne de coupe ». Les flèches donnent le sens du regard.</p>
-    ${selectedSection ? '<button id="secPrint" class="wide">🖨️ Imprimer à l\'échelle</button><button id="secDel" class="danger wide">Supprimer</button>' : ''}`
-  list.querySelectorAll<HTMLButtonElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => { selectedSection = b.dataset.sec!; renderSections() }))
+  const frames = wallFrames(p)
+  const isElev = selectedSection?.startsWith('elev:')
+  const elevFrame = isElev ? frames.find((f) => f.w.id === selectedSection!.slice(5)) : undefined
+  if (!elevFrame && !secs.find((x) => x.id === selectedSection)) selectedSection = secs[0]?.id ?? (frames[0] ? 'elev:' + frames[0].w.id : null)
+  const cuts = secs.filter((x) => x.kind !== 'facade'), facs = secs.filter((x) => x.kind === 'facade')
+  const btn = (x: Section) => `<button class="tool ${x.id === selectedSection ? 'active' : ''}" data-sec="${x.id}"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">${x.kind === 'facade' ? '🏠' : esc(x.name)}</span>${x.kind === 'facade' ? esc(x.name) : `Coupe ${esc(x.name)}-${esc(x.name)}`}</button>`
+  const curRoom = elevFrame?.i
+  const elevs = p.rooms.map((r, i) => {
+    const fr = frames.filter((f) => f.i === i)
+    if (!fr.length) return ''
+    return `<details class="elev-room" ${i === curRoom ? 'open' : ''}><summary>${esc(r.name)} <span class="note">${fr.length} murs</span></summary><div class="elev-walls">${fr.map((f) => {
+      const t = elevationTitle(p, f).split(', mur ')[1] ?? ''
+      const n = r.doors.concat(r.windows, r.openings).filter((o) => o.parentId === f.w.id).length
+      return `<button class="chip ${'elev:' + f.w.id === selectedSection ? 'active' : ''}" data-sec="elev:${f.w.id}">${esc(t)}${n ? ` <b>${n}</b>` : ''}</button>`
+    }).join('')}</div></details>`
+  }).join('')
+  list.innerHTML = `<div class="group-title">Élévations intérieures</div>
+    <p class="note">Chaque mur vu de face, avec portes, fenêtres, prises et cotes de hauteur.</p>
+    ${elevs || '<p class="note">Dessinez des pièces pour voir leurs murs.</p>'}
+    <div class="group-title">Façades</div>${facs.map(btn).join('') || '<p class="note">Aucune façade.</p>'}
+    <div class="group-title">Coupes</div>${cuts.map(btn).join('') || '<p class="note">Aucune coupe.</p>'}
+    <button id="autoSec" class="wide">✨ Recalculer coupes et façades</button>
+    <p class="note">Coupe sur mesure : onglet Plan, outil « Ligne de coupe ».</p>
+    ${selectedSection ? `<button id="secPrint" class="wide">🖨️ Imprimer à l'échelle</button>${isElev ? '' : '<button id="secDel" class="danger wide">Supprimer</button>'}` : ''}`
+  list.querySelectorAll<HTMLButtonElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => { selectedSection = b.dataset.sec!; renderSections(); if (window.innerWidth <= 760) host.scrollIntoView({ behavior: 'smooth' }) }))
   $('#autoSec').onclick = () => {
     const auto = autoSections(p)
     const keep = (p.sections ?? []).filter((x) => x.kind !== 'facade' && !['A', 'B'].includes(x.name))
@@ -526,15 +570,23 @@ function renderSections() {
     selectedSection = auto[0]?.id ?? null
     persist(); renderSections()
   }
-  const sec = secs.find((x) => x.id === selectedSection)
+  const ab = archBounds(p)
+  const fs = Math.min(0.3, Math.max(0.13, Math.max(ab.maxX - ab.minX, ab.maxZ - ab.minZ) / 75))
   const pb = list.querySelector<HTMLButtonElement>('#secPrint')
-  if (pb && sec) pb.onclick = () => printSheets(p, [{ title: sec.kind === 'facade' ? sec.name : `Coupe ${sec.name}-${sec.name}`, kind: 'section', build: (fs) => sectionSvg(p, sec, fs, true) }], 'A4')
+  if (elevFrame) {
+    const title = elevationTitle(p, elevFrame)
+    if (pb) pb.onclick = () => printSheets(p, [{ title: `Élévation : ${title}`, kind: 'section', build: (z) => wallElevationSvg(p, elevFrame.w.id, z, true) }], 'A4')
+    const r = wallElevationSvg(p, elevFrame.w.id, Math.min(0.25, Math.max(0.1, Math.max(elevFrame.L, elevFrame.h * 1.3) / 32)))
+    host.innerHTML = `<div class="sec-head"><div class="sec-title">Élévation : ${esc(title)}</div>${keyPlanSvg(p, elevFrame)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
+    return
+  }
+  const sec = secs.find((x) => x.id === selectedSection)
+  if (pb && sec) pb.onclick = () => printSheets(p, [{ title: sec.kind === 'facade' ? sec.name : `Coupe ${sec.name}-${sec.name}`, kind: 'section', build: (z) => sectionSvg(p, sec, z, true) }], 'A4')
   const db = list.querySelector<HTMLButtonElement>('#secDel')
   if (db && sec) db.onclick = () => { p.sections = secs.filter((x) => x.id !== sec.id); persist(); renderSections() }
-  if (!sec) { host.innerHTML = '<div class="sec-empty">✂️<br>Choisissez ou créez une coupe</div>'; return }
-  const fs = 0.13
+  if (!sec) { host.innerHTML = '<div class="sec-empty">✂️<br>Choisissez une vue</div>'; return }
   const r = sectionSvg(p, sec, fs)
-  host.innerHTML = `<div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
+  host.innerHTML = `<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
 }
 
 // ---------- Métrés ----------
@@ -608,14 +660,14 @@ function renderExports() {
   host.innerHTML = `<h2>Plans à l'échelle</h2>
     <div class="card print-card"><div class="ico">🖨️</div><h3>Dossier de plans (PDF)</h3>
       <p>Plans cotés à l'échelle (1:50, 1:100…) avec cartouche, flèche du nord et légende. Dans la fenêtre d'impression, choisissez « Enregistrer au format PDF ».</p>
-      <div class="chks">${opt('pPlan', 'Plan coté')}${opt('pFurn', 'avec mobilier')}${opt('pElec', 'Plan électricité', !!p.equipments?.some((e) => e.layer === 'elec'))}${opt('pPlumb', 'Plan plomberie', !!p.equipments?.some((e) => e.layer === 'plumb'))}${opt('pSec', 'Coupes')}${opt('pFac', 'Façades')}</div>
+      <div class="chks">${opt('pPlan', 'Plan coté')}${opt('pFurn', 'avec mobilier')}${opt('pElec', 'Plan électricité', !!p.equipments?.some((e) => e.layer === 'elec'))}${opt('pPlumb', 'Plan plomberie', !!p.equipments?.some((e) => e.layer === 'plumb'))}${opt('pSec', 'Coupes')}${opt('pFac', 'Façades')}${opt('pElv', 'Élévations des murs', false)}</div>
       <div class="row"><select id="pPaper"><option value="A3">A3 paysage</option><option value="A4">A4 paysage</option></select><button id="pGo">Créer le PDF</button></div>
     </div>
     <h2>Exporter mon projet</h2><div class="cards">${items.map((i) => `<div class="card"><div class="ico">${i.ico}</div><h3>${i.title}</h3><p>${i.text}</p><button data-x="${i.id}">Télécharger</button></div>`).join('')}</div>`
   $('#pGo').onclick = () => {
     const c = (id: string) => $<HTMLInputElement>(id).checked
     if ((c('#pSec') || c('#pFac')) && !(p.sections ?? []).length) { p.sections = autoSections(p); persist() }
-    const sheets = standardSheets(p, { plan: c('#pPlan'), furniture: c('#pFurn'), elec: c('#pElec'), plumb: c('#pPlumb'), sections: c('#pSec'), facades: c('#pFac') })
+    const sheets = standardSheets(p, { plan: c('#pPlan'), furniture: c('#pFurn'), elec: c('#pElec'), plumb: c('#pPlumb'), sections: c('#pSec'), facades: c('#pFac'), elevations: c('#pElv') })
     if (!sheets.length) { alert('Cochez au moins une planche.'); return }
     printSheets(p, sheets, $<HTMLSelectElement>('#pPaper').value as 'A3' | 'A4')
   }

@@ -1,16 +1,20 @@
-import type { Project, Room } from './types'
+import type { Project, Room, Equipment, Furniture } from './types'
 import { makeSurface, type P2 } from './geometry'
+import { furnDef } from './furniture'
 
-function room(name: string, corners: P2[], h: number, doors: [number, number, number][], windows: [number, number, number][]): Room {
+// [indice du mur, position le long du mur (m), largeur, hauteur?, allège?]
+type Op = [number, number, number, number?, number?]
+
+function room(name: string, pts: [number, number][], h: number, o: { doors?: Op[]; windows?: Op[]; openings?: Op[] } = {}): Room {
+  const corners: P2[] = pts.map(([x, z]) => ({ x, z }))
   const walls = corners.map((a, i) => makeSurface('wall', a, corners[(i + 1) % corners.length], h))
-  // [indice du mur, position le long du mur (m), largeur]
-  const onWall = (cat: 'door' | 'window', [wi, pos, w]: [number, number, number], hh: number, bottom: number) => {
+  const onWall = (cat: 'door' | 'window' | 'opening', [wi, pos, w, hh, bottom]: Op, dh: number, db: number) => {
     const a = corners[wi], b = corners[(wi + 1) % corners.length]
     const L = Math.hypot(b.x - a.x, b.z - a.z)
     const u = { x: (b.x - a.x) / L, z: (b.z - a.z) / L }
     const p1 = { x: a.x + u.x * pos, z: a.z + u.z * pos }
     const p2 = { x: p1.x + u.x * w, z: p1.z + u.z * w }
-    const s = makeSurface(cat, p1, p2, hh, bottom)
+    const s = makeSurface(cat, p1, p2, hh ?? dh, bottom ?? db)
     s.parentId = walls[wi].id
     return s
   }
@@ -18,9 +22,9 @@ function room(name: string, corners: P2[], h: number, doors: [number, number, nu
     id: crypto.randomUUID(),
     name,
     walls,
-    doors: doors.map((d) => onWall('door', d, 2.04, 0)),
-    windows: windows.map((w) => onWall('window', w, 1.25, 0.95)),
-    openings: [],
+    doors: (o.doors ?? []).map((d) => onWall('door', d, 2.04, 0)),
+    windows: (o.windows ?? []).map((w) => onWall('window', w, 1.25, 0.95)),
+    openings: (o.openings ?? []).map((w) => onWall('opening', w, 2.1, 0)),
     floors: [{
       id: crypto.randomUUID(), category: 'floor', width: 0, height: 0, depth: 0,
       transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
@@ -30,19 +34,107 @@ function room(name: string, corners: P2[], h: number, doors: [number, number, nu
   }
 }
 
+/** Identifiant fixe : le bouton Démo rouvre toujours le même projet. */
+export const DEMO_ID = 'demo-loft-v1'
+export const OLD_DEMO_NAME = 'Démo : appartement 2 pièces'
+
 export function demoProject(): Project {
+  const f = (type: string, x: number, z: number, rot = 0, o: Partial<Furniture> = {}): Furniture => {
+    const d = furnDef(type)
+    return { id: crypto.randomUUID(), type, x, z, w: d.w, d: d.d, h: d.h, rot, y: d.y, ...o }
+  }
+  const e = (layer: 'elec' | 'plumb', type: string, x: number, z: number, h: number): Equipment => ({ id: crypto.randomUUID(), layer, type, x, z, h })
+  const rooms: Room[] = [
+    // Séjour en L, double hauteur 5 m, mezzanine au-dessus du coin repas
+    room('Séjour', [[0, 0], [7, 0], [7, 4.5], [3.5, 4.5], [3.5, 7], [0, 7]], 5.0, {
+      windows: [[0, 1.0, 1.8, 3.6, 0.6], [0, 4.2, 1.8, 3.6, 0.6], [4, 1.0, 1.2], [5, 0.6, 1.2, 1.2, 3.1]],
+      doors: [[1, 3.62, 0.8]],
+      openings: [[2, 0.6, 2.4, 2.2, 0]],
+    }),
+    room('Cuisine', [[3.5, 4.5], [7, 4.5], [7, 7], [3.5, 7]], 2.5, { windows: [[2, 1.2, 1.2, 1.05, 1.15]] }),
+    room('Entrée', [[7, 4.8], [8.8, 4.8], [8.8, 7], [7, 7]], 2.5, { doors: [[0, 0.5, 0.83], [2, 0.4, 0.93, 2.15]] }),
+    room('Couloir', [[7, 3.6], [16, 3.6], [16, 4.8], [7, 4.8]], 2.5, {
+      doors: [[0, 1.8, 0.83], [0, 4.6, 0.83], [0, 7.4, 0.83], [2, 0.9, 0.8], [2, 3.4, 0.83], [2, 6.25, 0.73]],
+    }),
+    room('Chambre 1', [[7, 0], [10, 0], [10, 3.6], [7, 3.6]], 2.5, { windows: [[0, 0.9, 1.2]] }),
+    room('Chambre 2', [[10, 0], [13, 0], [13, 3.6], [10, 3.6]], 2.5, { windows: [[0, 0.9, 1.2]] }),
+    room('Bureau', [[13, 0], [16, 0], [16, 3.6], [13, 3.6]], 2.5, { windows: [[0, 0.9, 1.2], [1, 1.2, 1.0]] }),
+    room('WC', [[8.8, 4.8], [10, 4.8], [10, 7], [8.8, 7]], 2.5),
+    room('Salle de bain', [[10, 4.8], [13.5, 4.8], [13.5, 7], [10, 7]], 2.5, { windows: [[2, 1.2, 0.6, 0.6, 1.5]] }),
+    room('Buanderie', [[13.5, 4.8], [16, 4.8], [16, 7], [13.5, 7]], 2.5, { windows: [[1, 0.8, 0.6, 0.6, 1.5]] }),
+  ]
+  const furniture: Furniture[] = [
+    f('mezzanine', 1.75, 5.75, 180),
+    f('stairs', 0.45, 2.9, 0),
+    f('tv_unit', 3.5, 0.23, 0, { w: 1.3 }),
+    f('rug', 3.5, 1.75, 0, { w: 2.2, d: 1.6 }),
+    f('coffee_table', 3.5, 1.65),
+    f('sofa', 3.5, 2.75, 180),
+    f('armchair', 5.4, 1.7, 90),
+    f('plant', 6.55, 4.0),
+    f('dining_table', 1.95, 5.85),
+    f('bookshelf', 0.18, 5.8, -90),
+    f('desk', 1.75, 6.68, 180, { y: 2.8 }),
+    f('chair', 1.75, 6.05, 0, { y: 2.8 }),
+    f('armchair', 0.6, 5.2, -90, { y: 2.8 }),
+    f('plant', 3.1, 6.6, 0, { y: 2.8 }),
+    f('counter', 4.1, 6.69, 180, { w: 1.0 }),
+    f('kitchen_sink', 5.2, 6.69, 180),
+    f('cooktop_unit', 6.1, 6.69, 180),
+    f('fridge', 6.67, 5.0, 90),
+    f('island', 5.0, 5.45),
+    f('wardrobe', 7.95, 6.68, 180, { w: 1.0 }),
+    f('bed_double', 8.05, 1.5, -90),
+    f('nightstand', 7.22, 0.45, -90),
+    f('nightstand', 7.22, 2.55, -90),
+    f('wardrobe', 9.7, 2.2, 90),
+    f('bed_single', 11.03, 1.4, -90),
+    f('desk', 12.7, 2.2, 90),
+    f('desk', 14.5, 0.3),
+    f('chair', 14.5, 0.85, 180),
+    f('bookshelf', 13.18, 2.0, -90),
+    f('wc', 9.4, 6.67, 180),
+    f('bathtub', 11.0, 6.62, 180),
+    f('washbasin', 12.85, 6.76, 180),
+    f('shower', 13.05, 5.25, 90),
+    f('washer', 14.2, 6.7, 180),
+    f('washer', 14.85, 6.7, 180, { label: 'Sèche-linge' }),
+  ]
+  const equipments: Equipment[] = [
+    // Séjour
+    e('elec', 'socket_double', 3.0, 0.06, 0.3), e('elec', 'rj45', 4.0, 0.06, 0.3), e('elec', 'socket', 0.06, 0.6, 0.3),
+    e('elec', 'socket', 6.94, 1.8, 0.3), e('elec', 'switch', 6.94, 3.3, 1.1), e('elec', 'light_ceiling', 4.5, 2.2, 5.0),
+    e('elec', 'light_wall', 0.06, 4.0, 1.8), e('elec', 'socket', 0.06, 6.4, 3.0), e('elec', 'light_ceiling', 1.75, 5.75, 2.6),
+    // Cuisine
+    e('elec', 'socket_double', 4.0, 6.94, 1.1), e('elec', 'socket_32a', 6.1, 6.94, 0.3), e('elec', 'socket_double', 6.6, 6.94, 1.1),
+    e('elec', 'appliance', 6.94, 5.0, 0.3), e('plumb', 'sink', 5.2, 6.94, 0.6), e('plumb', 'dishwasher', 4.5, 6.94, 0.6),
+    e('elec', 'light_ceiling', 5.2, 5.6, 2.5),
+    // Entrée et couloir
+    e('elec', 'panel', 8.74, 5.6, 1.3), e('elec', 'switch', 8.4, 6.94, 1.1), e('elec', 'light_ceiling', 11.5, 4.2, 2.5),
+    // Chambres et bureau
+    e('elec', 'socket', 7.06, 0.2, 0.3), e('elec', 'socket', 7.06, 2.9, 0.3), e('elec', 'switch', 9.75, 3.54, 1.1), e('elec', 'light_ceiling', 8.5, 1.8, 2.5),
+    e('elec', 'socket', 10.06, 0.6, 0.3), e('elec', 'socket_double', 12.94, 2.2, 0.3), e('elec', 'switch', 12.55, 3.54, 1.1),
+    e('elec', 'socket_double', 14.0, 0.06, 0.3), e('elec', 'rj45', 15.2, 0.06, 0.3), e('elec', 'switch', 15.35, 3.54, 1.1),
+    // Pièces d'eau
+    e('plumb', 'wc', 9.4, 6.94, 0.2), e('plumb', 'bathtub', 11.0, 6.94, 0.2), e('plumb', 'basin', 12.85, 6.94, 0.6),
+    e('plumb', 'shower', 13.44, 5.25, 0.1), e('elec', 'socket', 12.2, 6.94, 1.1), e('plumb', 'washer', 14.2, 6.94, 0.6),
+    e('plumb', 'water_heater', 15.94, 5.3, 1.0), e('elec', 'socket', 14.85, 6.94, 0.6),
+  ]
   return {
     format: 'bat3d',
     version: 1,
-    id: crypto.randomUUID(),
-    name: 'Démo : appartement 2 pièces',
+    id: DEMO_ID,
+    name: 'Démo : loft 5 pièces avec mezzanine',
     createdAt: new Date().toISOString(),
-    rooms: [
-      room('Séjour', [{ x: 0, z: 0 }, { x: 5.2, z: 0 }, { x: 5.2, z: 4.1 }, { x: 0, z: 4.1 }], 2.5, [[1, 1.2, 0.83]], [[0, 1.5, 1.4], [3, 1.0, 1.2]]),
-      room('Chambre', [{ x: 5.2, z: 0 }, { x: 8.6, z: 0 }, { x: 8.6, z: 3.4 }, { x: 5.2, z: 3.4 }], 2.5, [], [[0, 1.0, 1.2]]),
-      room('Salle d\'eau', [{ x: 5.2, z: 3.4 }, { x: 8.6, z: 3.4 }, { x: 8.6, z: 5.6 }, { x: 5.2, z: 5.6 }], 2.5, [[3, 0.6, 0.73]], []),
-    ],
-    equipments: [],
+    rooms,
+    equipments,
     networks: [],
+    furniture,
+    sections: [],
   }
+}
+
+/** Ancienne démo jamais modifiée : à nettoyer. */
+export function isStaleDemo(p: Project) {
+  return p.name === OLD_DEMO_NAME && !(p.equipments?.length) && !(p.networks?.length) && !(p.furniture?.length)
 }

@@ -1,8 +1,8 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
 import type { Project, Section, LayerKind } from './types'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, type WallPiece } from './arch'
-import { furniturePlanSvg, furnCorners } from './furniture'
+import { wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, type WallPiece, type WallFrame } from './arch'
+import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
 
@@ -370,6 +370,11 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
     const isCut = !!clipLine(a, u, q)
     const y0 = f.y ?? 0
     const depth = isCut ? 0 : ds.reduce((x, y) => x + Math.max(0, y), 0) / ds.length
+    grow(s0, s1, y0 + f.h)
+    if (f.type === 'mezzanine') {
+      seen.push({ depth, svg: R(s0, s1, y0, y0 + 0.2, isCut ? `fill="${poche}" stroke="${lineC}" stroke-width="${n3(sw * 2)}"` : `fill="${pr ? '#ddd' : '#e7d3bf'}" stroke="${lineC}" stroke-width="${n3(sw)}"`) + R(s0, s1, y0 + 0.2, y0 + 1.2, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.8)}"`) })
+      continue
+    }
     seen.push({ depth, svg: R(s0, s1, y0, y0 + Math.max(0.02, f.h), `fill="${pr ? '#fff' : '#f1f5f9'}" stroke="${lineC}" stroke-width="${n3(isCut ? sw * 1.6 : sw * 0.8)}" rx="0.02"`) })
   }
 
@@ -411,7 +416,8 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
   if (hasCut) {
     const st = `fill="${poche}" stroke="${lineC}" stroke-width="${n3(sw * 2)}"`
     out.push(R(c0, c1, -0.2, 0, st))
-    out.push(R(c0, c1, H, H + 0.2, st))
+    if (roomIv.length) for (const r of roomIv) out.push(R(r.s0 - 0.25, r.s1 + 0.25, r.h, r.h + 0.2, st))
+    else out.push(R(c0, c1, H, H + 0.2, st))
   }
   out.push(...cut)
   for (const r of roomIv) out.push(`<text x="${n3((r.s0 + r.s1) / 2)}" y="${n3(Y(1.35))}" font-size="${n3(fs * 0.95)}" font-weight="800" text-anchor="middle" fill="${pr ? '#000' : '#0c4a6e'}">${esc(r.name)}</text>`)
@@ -420,7 +426,8 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
   const dc = pr ? '#000' : '#e11d48'
   const V = (s: number, h: number): P2 => ({ x: s, z: Y(h) })
   const lx = sMin - fs * 1.5
-  out.push(dimSvg(V(sMin, 0), V(sMin, H), { x: -1, z: 0 }, fs * 2.2, fs, dc, hasCut ? `HSP ${fm(H)}` : fm(H), fs * 0.3))
+  out.push(dimSvg(V(sMin, 0), V(sMin, H), { x: -1, z: 0 }, fs * 2.2, fs, dc, fm(H), fs * 0.3))
+  for (const r of roomIv) out.push(`<text x="${n3((r.s0 + r.s1) / 2)}" y="${n3(Y(1.35) + fs * 1.2)}" font-size="${n3(fs * 0.7)}" text-anchor="middle" fill="${dc}">HSP ${fm(r.h)}</text>`)
   for (const w of cutWin) {
     if (w.y0 > 0.05) out.push(dimSvg(V(w.x1, 0), V(w.x1, w.y0), { x: 1, z: 0 }, fs * 1.4, fs, dc, undefined, fs * 0.2))
     out.push(dimSvg(V(w.x1, w.y0), V(w.x1, w.y1), { x: 1, z: 0 }, fs * 1.4, fs, dc, undefined, fs * 0.2))
@@ -442,6 +449,121 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
   const pad = fs * 4.5
   const box = { x: sMin - pad - fs * 2, y: Y(H + 0.2) - pad, w: sMax - sMin + 2 * pad + fs * 6, h: H + 0.4 + 2 * pad + fs * 2 }
   return { body: out.join(''), box }
+}
+
+// ---------------- Élévations intérieures des murs ----------------
+
+export function wallOrient(f: WallFrame) {
+  const n = f.n
+  if (Math.abs(n.z) >= Math.abs(n.x)) return n.z < 0 ? 'nord' : 'sud'
+  return n.x > 0 ? 'est' : 'ouest'
+}
+
+export function elevationTitle(p: Project, f: WallFrame) {
+  const frames = wallFrames(p).filter((g) => g.i === f.i)
+  const same = frames.filter((g) => wallOrient(g) === wallOrient(f))
+  const k = same.length > 1 ? ` ${same.indexOf(f) + 1}` : ''
+  return `${p.rooms[f.i]?.name ?? ''}, mur ${wallOrient(f)}${k}`
+}
+
+export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = false): { body: string; box: Box } {
+  const f = wallFrames(p).find((g) => g.w.id === wallId)
+  if (!f) return { body: '', box: { x: 0, y: 0, w: 1, h: 1 } }
+  const fy = floorLevel(p)
+  const right = { x: -f.n.z, z: f.n.x }
+  const mirror = f.u.x * right.x + f.u.z * right.z < 0
+  const X = (s: number) => (mirror ? f.L - s : s)
+  const Y = (h: number) => -h
+  const H = f.h, L = f.L
+  const lineC = pr ? '#000' : '#1c1410', dc = pr ? '#000' : '#e11d48'
+  const sw = fs * 0.05
+  const R = (s0: number, s1: number, y0: number, y1: number, extra: string) => {
+    const x0 = Math.min(X(s0), X(s1)), x1 = Math.max(X(s0), X(s1))
+    return `<rect x="${n3(x0)}" y="${n3(Y(y1))}" width="${n3(x1 - x0)}" height="${n3(y1 - y0)}" ${extra}/>`
+  }
+  const out: string[] = []
+  out.push(`<line x1="${n3(-0.6)}" y1="0" x2="${n3(L + 0.6)}" y2="0" stroke="${lineC}" stroke-width="${n3(sw * 3)}"/>`)
+  out.push(R(-0.2, 0, -0.2, H + 0.2, `fill="${pr ? '#4b4b4b' : '#5c4a3d'}"`), R(L, L + 0.2, -0.2, H + 0.2, `fill="${pr ? '#4b4b4b' : '#5c4a3d'}"`))
+  out.push(R(-0.2, L + 0.2, H, H + 0.2, `fill="${pr ? '#4b4b4b' : '#5c4a3d'}"`), R(-0.2, L + 0.2, -0.2, 0, `fill="${pr ? '#4b4b4b' : '#5c4a3d'}"`))
+  out.push(R(0, L, 0, H, `fill="${pr ? '#fff' : '#fffdf7'}" stroke="${lineC}" stroke-width="${n3(sw)}"`))
+  const t = 0.7
+  // mobilier contre ce mur
+  for (const fu of p.furniture ?? []) {
+    const q = furnCorners(fu)
+    const ds = q.map((c) => (c.x - f.a.x) * -f.n.x + (c.z - f.a.z) * -f.n.z)
+    if (Math.min(...ds) > 0.6 || Math.max(...ds) < -0.05) continue
+    const ss = q.map((c) => (c.x - f.a.x) * f.u.x + (c.z - f.a.z) * f.u.z)
+    const s0 = Math.max(0, Math.min(...ss)), s1 = Math.min(L, Math.max(...ss))
+    if (s1 - s0 < 0.05) continue
+    const y0 = fu.y ?? 0
+    out.push(R(s0, s1, y0, y0 + (fu.type === 'mezzanine' ? 0.2 : fu.h), `fill="${pr ? '#f4f4f4' : '#e0f2fe'}" fill-opacity="0.85" stroke="${lineC}" stroke-width="${n3(sw * 0.8)}" stroke-dasharray="${n3(fs * 0.3)} ${n3(fs * 0.15)}"`))
+    const txt = fu.label || furnDef(fu.type).label
+    out.push(`<text x="${n3((X(s0) + X(s1)) / 2)}" y="${n3(Y(y0 + Math.min(fu.h, 0.9) / 2))}" font-size="${n3(fs * 0.6)}" text-anchor="middle" dominant-baseline="central" fill="${pr ? '#333' : '#0369a1'}">${esc(txt)}</text>`)
+  }
+  // ouvertures portées par ce mur (de ce côté ou de la pièce voisine)
+  const ops: { s0: number; s1: number; y0: number; y1: number; kind: string }[] = []
+  for (const r of p.rooms) for (const o of [...r.doors, ...r.windows, ...r.openings]) {
+    const ax = { x: o.transform[0], z: o.transform[2] }
+    const al = Math.hypot(ax.x, ax.z) || 1
+    if (Math.abs((ax.x * f.u.x + ax.z * f.u.z) / al) < 0.98) continue
+    const c = { x: o.transform[12], z: o.transform[14] }
+    const d = (c.x - f.a.x) * f.n.x + (c.z - f.a.z) * f.n.z
+    if (d < -0.3 || d > t) continue
+    const sc = (c.x - f.a.x) * f.u.x + (c.z - f.a.z) * f.u.z
+    const s0 = Math.max(0, sc - o.width / 2), s1 = Math.min(L, sc + o.width / 2)
+    if (s1 - s0 < 0.05) continue
+    const y0 = o.transform[13] - o.height / 2 - fy
+    if (ops.some((x) => Math.min(x.s1, s1) - Math.max(x.s0, s0) > 0.5 * (s1 - s0))) continue
+    ops.push({ s0, s1, y0: Math.max(0, y0), y1: Math.min(H, y0 + o.height), kind: o.category })
+  }
+  for (const o of ops) {
+    if (o.kind === 'window') {
+      out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#fff' : '#cffafe'}" stroke="${lineC}" stroke-width="${n3(sw * 1.4)}"`))
+      out.push(R(o.s0 + 0.05, o.s1 - 0.05, o.y0 + 0.05, o.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`))
+      const xm = (X(o.s0) + X(o.s1)) / 2
+      out.push(`<line x1="${n3(xm)}" y1="${n3(Y(o.y0 + 0.05))}" x2="${n3(xm)}" y2="${n3(Y(o.y1 - 0.05))}" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"/>`)
+    } else if (o.kind === 'door') {
+      out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#fff' : '#ffedd5'}" stroke="${lineC}" stroke-width="${n3(sw * 1.4)}"`))
+      out.push(R(o.s0 + 0.05, o.s1 - 0.05, 0, o.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`))
+      out.push(`<circle cx="${n3(X(o.s0 + (o.s1 - o.s0) * 0.85))}" cy="${n3(Y(1.0))}" r="0.025" fill="${lineC}"/>`)
+    } else {
+      out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#fff' : '#f0fdf4'}" stroke="${lineC}" stroke-width="${n3(sw)}" stroke-dasharray="${n3(fs * 0.3)} ${n3(fs * 0.2)}"`))
+    }
+  }
+  // équipements électriques et plomberie posés sur ce mur
+  const eqs: { s: number; h: number }[] = []
+  for (const e of p.equipments ?? []) {
+    if (e.type === 'light_ceiling') continue
+    const d = (e.x - f.a.x) * f.n.x + (e.z - f.a.z) * f.n.z
+    const s0 = (e.x - f.a.x) * f.u.x + (e.z - f.a.z) * f.u.z
+    if (Math.abs(d) > 0.3 || s0 < -0.05 || s0 > L + 0.05) continue
+    const def = eqDef(e.type)
+    const r = fs * 0.6
+    const col = def?.color ?? '#000'
+    const x = X(s0), y = Y(e.h)
+    out.push(e.layer === 'elec'
+      ? `<circle cx="${n3(x)}" cy="${n3(y)}" r="${n3(r)}" fill="#fff" stroke="${col}" stroke-width="${n3(fs * 0.1)}"/>`
+      : `<rect x="${n3(x - r)}" y="${n3(y - r)}" width="${n3(2 * r)}" height="${n3(2 * r)}" rx="${n3(r * 0.3)}" fill="#fff" stroke="${col}" stroke-width="${n3(fs * 0.1)}"/>`)
+    out.push(`<text x="${n3(x)}" y="${n3(y)}" font-size="${n3(fs * 0.5)}" text-anchor="middle" dominant-baseline="central" font-weight="700" fill="${col}">${esc(def?.symbol ?? '?')}</text>`)
+    out.push(dimSvg({ x: x + r * 1.4, z: 0 }, { x: x + r * 1.4, z: y }, { x: 1, z: 0 }, 0.001, fs * 0.8, col, fm(e.h), 0))
+    eqs.push({ s: s0, h: e.h })
+  }
+  // cotes
+  const brk = [0, L, ...ops.flatMap((o) => [o.s0, o.s1]), ...eqs.map((e) => e.s)].map((v) => X(v)).sort((a, b) => a - b)
+  const uq = brk.filter((v, k) => k === 0 || v - brk[k - 1] > 0.015)
+  if (uq.length > 2) for (let k = 1; k < uq.length; k++) out.push(dimSvg({ x: uq[k - 1], z: 0.2 }, { x: uq[k], z: 0.2 }, { x: 0, z: 1 }, fs * 1.8, fs, dc, undefined, fs * 0.2))
+  out.push(dimSvg({ x: 0, z: 0.2 }, { x: L, z: 0.2 }, { x: 0, z: 1 }, uq.length > 2 ? fs * 3.6 : fs * 1.8, fs, dc, undefined, fs * 0.2))
+  out.push(dimSvg({ x: -0.2, z: 0 }, { x: -0.2, z: Y(H) }, { x: -1, z: 0 }, fs * 1.8, fs, dc, `HSP ${fm(H)}`, fs * 0.2))
+  for (const o of ops) {
+    const xr = Math.max(X(o.s0), X(o.s1))
+    if (o.y0 > 0.05) out.push(dimSvg({ x: xr, z: 0 }, { x: xr, z: Y(o.y0) }, { x: 1, z: 0 }, fs * 1.1, fs * 0.85, dc, undefined, fs * 0.15))
+    out.push(dimSvg({ x: xr, z: Y(o.y0) }, { x: xr, z: Y(o.y1) }, { x: 1, z: 0 }, fs * 1.1, fs * 0.85, dc, undefined, fs * 0.15))
+  }
+  // repère des côtés
+  const ends = mirror ? [f.b, f.a] : [f.a, f.b]
+  void ends
+  const pad = fs * 3
+  return { body: out.join(''), box: { x: -0.2 - pad - fs * 2, y: Y(H + 0.2) - pad, w: L + 0.4 + 2 * pad + fs * 3, h: H + 0.4 + 2 * pad + fs * 4 } }
 }
 
 /** Coupes et façades proposées automatiquement autour du bâti. */
@@ -515,7 +637,7 @@ export function printSheets(p: Project, sheets: Sheet[], paper: 'A4' | 'A3') {
   setTimeout(() => window.print(), 150)
 }
 
-export function standardSheets(p: Project, opts: { plan: boolean; furniture: boolean; elec: boolean; plumb: boolean; sections: boolean; facades: boolean }): Sheet[] {
+export function standardSheets(p: Project, opts: { plan: boolean; furniture: boolean; elec: boolean; plumb: boolean; sections: boolean; facades: boolean; elevations?: boolean }): Sheet[] {
   const out: Sheet[] = []
   if (opts.plan) out.push({ title: 'Plan du niveau, coté', kind: 'plan', build: (fs) => ({ body: planSvg(p, { fs, print: true, furniture: opts.furniture, sections: true }), box: planBox(p, fs) }) })
   if (opts.elec) out.push({ title: 'Plan électricité', kind: 'plan', legend: techLegendHtml(p, 'elec'), build: (fs) => ({ body: planSvg(p, { fs, print: true, furniture: false, dims: false, sections: false, tech: 'elec' }), box: planBox(p, fs) }) })
@@ -524,5 +646,6 @@ export function standardSheets(p: Project, opts: { plan: boolean; furniture: boo
     const isF = s.kind === 'facade'
     if ((isF && opts.facades) || (!isF && opts.sections)) out.push({ title: isF ? s.name : `Coupe ${s.name}-${s.name}`, kind: 'section', build: (fs) => sectionSvg(p, s, fs, true) })
   }
+  if (opts.elevations) for (const f of wallFrames(p)) out.push({ title: `Élévation : ${elevationTitle(p, f)}`, kind: 'section', build: (fs) => wallElevationSvg(p, f.w.id, fs, true) })
   return out
 }

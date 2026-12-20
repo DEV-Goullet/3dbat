@@ -34,6 +34,7 @@ export const FURNITURE: FurnDef[] = [
   { type: 'washbasin', label: 'Meuble vasque', icon: '🪥', group: 'Salle de bain', w: 0.8, d: 0.47, h: 0.85 },
   { type: 'washer', label: 'Lave-linge', icon: '🫧', group: 'Salle de bain', w: 0.6, d: 0.6, h: 0.85 },
   { type: 'stairs', label: 'Escalier droit', icon: '🪜', group: 'Divers', w: 0.9, d: 3.2, h: 2.6 },
+  { type: 'mezzanine', label: 'Mezzanine', icon: '🪵', group: 'Divers', w: 3.5, d: 2.5, h: 1.2, y: 2.6, solid: false },
   { type: 'box', label: 'Bloc libre', icon: '📦', group: 'Divers', w: 1.0, d: 0.6, h: 0.9 },
 ]
 
@@ -178,6 +179,14 @@ export function furniturePlanSvg(f: Furniture, o: { sel?: boolean; ids?: boolean
       s += L(0, -z0 - 0.1, 0, z0 + 0.15) + `<path d="M ${n2(-0.08)} ${n2(z0 + 0.3)} L 0 ${n2(z0 + 0.15)} L ${n2(0.08)} ${n2(z0 + 0.3)}" fill="none"/>`
       break
     }
+    case 'mezzanine': {
+      const da = 'stroke-dasharray="0.15 0.08"'
+      s += R(x0, z0, W, D, `fill="${o.print ? 'none' : '#fde68a'}" fill-opacity="0.25" ${da}`) + L(x0, z0, -x0, -z0, da) + L(-x0, z0, x0, -z0, da)
+      s += L(x0, -z0 - 0.05, -x0, -z0 - 0.05, `stroke-width="${n2(sw * 2.5)}"`)
+      const fz = Math.min(0.3, W * 0.08)
+      s += `<text x="0" y="${n2(z0 + D * 0.3)}" font-size="${n2(fz)}" text-anchor="middle" dominant-baseline="central" fill="${st}" stroke="none" font-weight="700" transform="rotate(${n2(Math.abs(((f.rot % 360) + 360) % 360 - 180) < 90 ? 180 : 0)} 0 ${n2(z0 + D * 0.3)})">Mezzanine +${(f.y ?? 2.6).toFixed(2).replace('.', ',')}</text>`
+      break
+    }
     default: s += R(x0, z0, W, D, `fill="${tint('#f1f5f9')}"`) + L(x0, z0, -x0, -z0) + L(-x0, z0, x0, -z0)
   }
   const selStyle = o.sel ? `<rect x="${n2(x0 - 0.04)}" y="${n2(z0 - 0.04)}" width="${n2(W + 0.08)}" height="${n2(D + 0.08)}" fill="none" stroke="#10b981" stroke-width="${n2(sw * 3)}" stroke-dasharray="${n2(sw * 6)} ${n2(sw * 4)}" rx="0.04"/>` : ''
@@ -319,6 +328,18 @@ export function furnitureObject(f: Furniture): THREE.Group {
     case 'stairs': {
       const n = Math.max(3, Math.round(D / 0.26)), rise = H / n
       for (let i = 0; i < n; i++) box(W, rise * (i + 1), D / n, 0, 0, -D / 2 + (D / n) * (i + 0.5), '#e0b083')
+      break
+    }
+    case 'mezzanine': {
+      const y0 = f.y ?? 2.6
+      box(W, 0.2, D, 0, 0, 0, '#c08a5b')
+      box(W - 0.02, 0.01, D - 0.02, 0, 0.2, 0, '#e0b083')
+      for (const sx of [-1, 1]) box(0.12, y0, 0.12, sx * (W / 2 - 0.08), -y0, D / 2 - 0.08, '#78350f')
+      box(W, 0.06, 0.2, 0, -0.06, D / 2 - 0.1, '#78350f')
+      const n = Math.max(2, Math.round(W / 0.9))
+      for (let i = 0; i <= n; i++) box(0.04, 1.0, 0.04, -W / 2 + 0.02 + ((W - 0.04) * i) / n, 0.2, D / 2 - 0.03, '#334155')
+      box(W, 0.04, 0.06, 0, 1.18, D / 2 - 0.03, '#334155')
+      box(W, 0.85, 0.01, 0, 0.3, D / 2 - 0.03, '#bae6fd', { opacity: 0.3, rough: 0.1 })
       break
     }
     default: box(W, H, D, 0, 0, 0, '#cbd5e1')

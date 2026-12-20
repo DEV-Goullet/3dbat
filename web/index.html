@@ -15,19 +15,19 @@
   <header class="top">
     <strong class="logo"><img src="./favicon.svg" alt="" />3DBat</strong>
     <select id="projectSelect" title="Projet"></select>
-    <label class="btn">📥 Importer un scan<input id="importInput" type="file" accept=".json,application/json" hidden /></label>
-    <button id="newBtn" class="btn ghost" title="Nouveau projet vide, à dessiner">➕ Nouveau</button>
-    <button id="demoBtn" class="btn ghost">🏡 Démo</button>
+    <label class="btn">📥<span class="lbl"> Importer un scan</span><input id="importInput" type="file" accept=".json,application/json" hidden /></label>
+    <button id="newBtn" class="btn ghost" title="Nouveau projet vide, à dessiner">➕<span class="lbl"> Nouveau</span></button>
+    <button id="demoBtn" class="btn ghost">🏡<span class="lbl"> Démo</span></button>
     <button id="deleteBtn" class="btn ghost" title="Supprimer le projet affiché">🗑️</button>
     <span class="spacer"></span>
     <span id="syncState" class="sync"></span>
-    <button id="loginBtn" class="btn ghost">Se connecter</button>
+    <button id="loginBtn" class="btn ghost">👤<span class="lbl"> Se connecter</span></button>
     <nav class="tabs">
-      <button data-tab="plan" class="active">📐 Plan</button>
-      <button data-tab="view3d">🧊 3D</button>
-      <button data-tab="sections">✂️ Coupes</button>
-      <button data-tab="metres">🧮 Métrés</button>
-      <button data-tab="export">📦 Exports</button>
+      <button data-tab="plan" class="active">📐<span class="lbl"> Plan</span></button>
+      <button data-tab="view3d">🧊<span class="lbl"> 3D</span></button>
+      <button data-tab="sections">✂️<span class="lbl"> Coupes &amp; élévations</span></button>
+      <button data-tab="metres">🧮<span class="lbl"> Métrés</span></button>
+      <button data-tab="export">📦<span class="lbl"> Exports</span></button>
     </nav>
   </header>
 
@@ -62,6 +62,8 @@
         <button id="v3dShot">📸 Image</button>
       </div>
       <div id="cutPanel" class="cut-panel">
+        <div class="cut-head"><button id="cutFold" class="cut-fold" title="Replier">✂️ Coupes <span class="chev">▾</span></button><button id="cutClose" class="cut-x" title="Fermer">×</button></div>
+        <div class="cut-body">
         <label><input type="checkbox" id="cutHOn" /> Coupe horizontale <span id="cutHVal"></span></label>
         <input type="range" id="cutH" min="0.2" max="3" step="0.05" value="1.2" />
         <label>Coupe verticale
@@ -69,6 +71,7 @@
           <button id="cutFlip" class="mini">↔️</button>
         </label>
         <input type="range" id="cutPos" min="0" max="1" step="0.01" value="0.5" />
+        </div>
       </div>
       <div id="walkHelp" class="walk-help">ZQSD ou flèches pour marcher, Maj pour courir, glisser pour regarder, molette pour reculer</div>
     </section>
@@ -88,7 +91,7 @@
         <div class="step"><b>🧮</b>Récupérez les métrés et la liste du matériel</div>
       </div>
       <div class="cta">
-        <label class="btn big-sun">📥 Importer un scan<input id="importInput2" type="file" accept=".json,application/json" hidden /></label>
+        <label class="btn big-sun">📥<span class="lbl"> Importer un scan</span><input id="importInput2" type="file" accept=".json,application/json" hidden /></label>
         <button id="demoBtn2" class="big-leaf">🏡 Essayer avec la démo</button>
       </div>
     </div>
