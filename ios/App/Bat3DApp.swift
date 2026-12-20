@@ -10,6 +10,8 @@ struct Bat3DApp: App {
                 .environmentObject(store)
                 .tint(Theme.leaf)
                 .fontDesign(.rounded)
+                .preferredColorScheme(.light)
+                .environment(\.locale, Locale(identifier: "fr_FR"))
         }
     }
 }

@@ -54,8 +54,11 @@ final class ProjectStore: ObservableObject {
 
     /// Crée un projet à partir d'une ou plusieurs pièces scannées.
     /// Plusieurs pièces sont fusionnées dans un même repère avec StructureBuilder.
-    func create(name: String, rooms: [CapturedRoom]) async -> Bat3DProject {
+    func create(name: String, result: ScanResult) async -> Bat3DProject {
+        let rooms = result.rooms
         var project = Bat3DProject(id: UUID(), name: name, createdAt: Date(), rooms: [], hasModel: false)
+        project.mesh = result.mesh
+        project.sections = rooms.flatMap { $0.sections.map(SectionData.init) }
         try? FileManager.default.createDirectory(at: folder(project), withIntermediateDirectories: true)
         var finalRooms = rooms
         if rooms.count > 1 {
@@ -76,7 +79,10 @@ final class ProjectStore: ObservableObject {
                 print("Export USDZ: \(error)")
             }
         }
-        project.rooms = finalRooms.enumerated().map { RoomData($0.element, name: "Pièce \($0.offset + 1)") }
+        project.rooms = finalRooms.enumerated().map { i, r in
+            let n = i < result.names.count && finalRooms.count == result.names.count ? result.names[i] : "Pièce \(i + 1)"
+            return RoomData(r, name: n)
+        }
         save(project)
         return project
     }

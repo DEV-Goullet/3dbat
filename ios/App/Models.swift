@@ -12,6 +12,25 @@ struct Bat3DProject: Codable, Identifiable, Hashable {
     var createdAt: Date
     var rooms: [RoomData]
     var hasModel: Bool
+    /// Zones reconnues par RoomPlan (cuisine, chambre…), pour nommer et découper les pièces
+    var sections: [SectionData]? = nil
+    /// Maillage LiDAR brut (niches, corniches), en coordonnées monde
+    var mesh: MeshData? = nil
+}
+
+struct SectionData: Codable, Hashable {
+    var label: String
+    var center: [Float]
+    var story: Int
+}
+
+struct MeshData: Codable, Hashable {
+    var vertexCount: Int
+    var triangleCount: Int
+    /// Float32 x, y, z en base64 (petit-boutiste)
+    var positions: String
+    /// UInt32 par triangle en base64
+    var indices: String
 }
 
 struct RoomData: Codable, Identifiable, Hashable {
@@ -45,6 +64,10 @@ struct ObjectData: Codable, Identifiable, Hashable {
     var height: Float
     var depth: Float
     var transform: [Float]
+}
+
+extension Bat3DProject {
+    var totalArea: Float { rooms.reduce(0) { $0 + ($1.metrics.floorArea ?? 0) } }
 }
 
 // MARK: - Conversion depuis RoomPlan
@@ -115,6 +138,32 @@ extension RoomData {
     }
 }
 
+extension SectionData {
+    init(_ s: CapturedRoom.Section) {
+        switch s.label {
+        case .bathroom: label = "bathroom"
+        case .bedroom: label = "bedroom"
+        case .diningRoom: label = "diningRoom"
+        case .kitchen: label = "kitchen"
+        case .livingRoom: label = "livingRoom"
+        default: label = "unidentified"
+        }
+        center = [s.center.x, s.center.y, s.center.z]
+        story = s.story
+    }
+
+    var frenchName: String {
+        switch label {
+        case "bathroom": return "Salle de bain"
+        case "bedroom": return "Chambre"
+        case "diningRoom": return "Salle à manger"
+        case "kitchen": return "Cuisine"
+        case "livingRoom": return "Séjour"
+        default: return "Pièce"
+        }
+    }
+}
+
 // MARK: - Géométrie et métrés
 
 extension SurfaceData {
@@ -168,6 +217,26 @@ extension RoomData {
         return RoomMetrics(floorArea: floor, wallGross: gross, openingsArea: open,
                            perimeter: perim, height: h, skirting: max(0, perim - doorWidth))
     }
+}
+
+/// Nom de pièce → émoji, pour des listes faciles à lire
+func roomEmoji(_ name: String) -> String {
+    let n = name.lowercased()
+    if n.contains("bain") || n.contains("douche") || n.contains("eau") { return "🛁" }
+    if n.contains("wc") || n.contains("toilette") { return "🚽" }
+    if n.contains("cuisine") { return "🍳" }
+    if n.contains("chambre") { return "🛏️" }
+    if n.contains("séjour") || n.contains("salon") || n.contains("manger") { return "🛋️" }
+    if n.contains("bureau") { return "💻" }
+    if n.contains("entrée") || n.contains("couloir") || n.contains("dégagement") { return "🚪" }
+    if n.contains("buanderie") || n.contains("cellier") { return "🧺" }
+    return "🏠"
+}
+
+let frenchLocale = Locale(identifier: "fr_FR")
+
+func frenchDate(_ d: Date) -> String {
+    d.formatted(.dateTime.day().month(.wide).hour().minute().locale(frenchLocale))
 }
 
 func fmt(_ v: Float, _ unit: String, digits: Int = 2) -> String {

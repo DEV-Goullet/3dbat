@@ -82,3 +82,32 @@ struct Card<Content: View>: View {
             .shadow(color: Theme.bark.opacity(0.08), radius: 10, y: 6)
     }
 }
+
+/// Petite pastille d'information.
+struct Pill: View {
+    let text: String
+    var color: Color = Theme.sand2
+    var body: some View {
+        Text(text)
+            .font(.caption.bold())
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(color, in: Capsule())
+            .foregroundStyle(Theme.bark)
+    }
+}
+
+/// Tuile de chiffre clé.
+struct StatTile: View {
+    let value: String
+    let label: String
+    var color: Color = Theme.sand2
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.title3.weight(.heavy)).foregroundStyle(Theme.bark).minimumScaleFactor(0.6).lineLimit(1)
+            Text(label).font(.caption.bold()).foregroundStyle(Theme.bark.opacity(0.65))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color, in: RoundedRectangle(cornerRadius: 18))
+    }
+}

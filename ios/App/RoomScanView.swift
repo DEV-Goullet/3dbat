@@ -1,20 +1,37 @@
 import SwiftUI
 import RoomPlan
+import ARKit
 
-/// Pilote RoomCaptureView. Plusieurs pièces peuvent être scannées à la suite
-/// sans couper la session AR, pour que StructureBuilder puisse les assembler.
+/// Pilote RoomCaptureView. Les pièces sont scannées une par une dans la même session AR
+/// (même repère), pour que StructureBuilder puisse les assembler. Entre deux pièces,
+/// un passage « détails » enregistre le maillage LiDAR brut (niches, corniches).
 final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDelegate {
-    enum Phase { case scanning, processing, reviewing }
+    enum Phase { case scanning, processing, reviewing, details }
 
     @Published var phase: Phase = .scanning
     @Published var rooms: [CapturedRoom] = []
+    @Published var names: [String] = []
     @Published var errorMessage: String?
+    @Published var meshTriangles = 0
+    @Published var tipIndex = 0
+
+    let arSession = ARSession()
+    private var meshAnchors: [UUID: ARMeshAnchor] = [:]
+    private var meshTimer: Timer?
+    private var tipTimer: Timer?
 
     lazy var captureView: RoomCaptureView = {
-        let v = RoomCaptureView(frame: .zero)
+        let v = RoomCaptureView(frame: .zero, arSession: arSession)
         v.delegate = self
         return v
     }()
+
+    static let tips = [
+        "Faites lentement le tour de la pièce, l'iPhone à hauteur de poitrine.",
+        "Visez aussi le haut des murs et le plafond.",
+        "Approchez-vous des fenêtres et des portes une seconde.",
+        "Une pièce à la fois : touchez « Terminer cette pièce » avant de changer de pièce.",
+    ]
 
     override init() { super.init() }
     required init?(coder: NSCoder) { super.init() }
@@ -24,15 +41,93 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
         errorMessage = nil
         captureView.captureSession.run(configuration: RoomCaptureSession.Configuration())
         phase = .scanning
+        tipIndex = 0
+        tipTimer?.invalidate()
+        tipTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.tipIndex = (self.tipIndex + 1) % Self.tips.count
+        }
     }
 
     func finishRoom() {
+        tipTimer?.invalidate()
         phase = .processing
         captureView.captureSession.stop(pauseARSession: false)
     }
 
     func cancel() {
+        tipTimer?.invalidate()
+        meshTimer?.invalidate()
         captureView.captureSession.stop()
+        arSession.pause()
+    }
+
+    /// Passage « détails » : relance la même session AR avec la reconstruction du maillage,
+    /// sans réinitialiser le suivi, donc dans le même repère que les pièces.
+    func startDetails() {
+        guard ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) else {
+            errorMessage = "Cet iPhone n'a pas de LiDAR."
+            return
+        }
+        let config = ARWorldTrackingConfiguration()
+        config.sceneReconstruction = .mesh
+        config.planeDetection = [.horizontal, .vertical]
+        arSession.run(config, options: [])
+        phase = .details
+        meshTimer?.invalidate()
+        meshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.collectMesh() }
+    }
+
+    func finishDetails() {
+        collectMesh()
+        meshTimer?.invalidate()
+        phase = .reviewing
+    }
+
+    private func collectMesh() {
+        guard let anchors = arSession.currentFrame?.anchors else { return }
+        for a in anchors { if let m = a as? ARMeshAnchor { meshAnchors[m.identifier] = m } }
+        meshTriangles = meshAnchors.values.reduce(0) { $0 + $1.geometry.faces.count }
+    }
+
+    /// Maillage fusionné en coordonnées monde, sommets regroupés sur une grille de 2 cm.
+    func exportMesh() -> MeshData? {
+        guard !meshAnchors.isEmpty else { return nil }
+        var positions: [Float] = []
+        var indices: [UInt32] = []
+        var grid: [SIMD3<Int32>: UInt32] = [:]
+        let cell: Float = 0.02
+        for anchor in meshAnchors.values {
+            let g = anchor.geometry
+            let vs = g.vertices
+            var local: [UInt32] = []
+            local.reserveCapacity(vs.count)
+            for i in 0..<vs.count {
+                let ptr = vs.buffer.contents().advanced(by: vs.offset + vs.stride * i)
+                let w = anchor.transform * SIMD4<Float>(ptr.load(as: Float.self), ptr.load(fromByteOffset: 4, as: Float.self), ptr.load(fromByteOffset: 8, as: Float.self), 1)
+                let key = SIMD3<Int32>(Int32((w.x / cell).rounded()), Int32((w.y / cell).rounded()), Int32((w.z / cell).rounded()))
+                if let idx = grid[key] { local.append(idx); continue }
+                let idx = UInt32(positions.count / 3)
+                positions.append(contentsOf: [w.x, w.y, w.z])
+                grid[key] = idx
+                local.append(idx)
+            }
+            let f = g.faces
+            guard f.indexCountPerPrimitive == 3 else { continue }
+            for t in 0..<f.count {
+                var tri: [UInt32] = []
+                for k in 0..<3 {
+                    let ptr = f.buffer.contents().advanced(by: (t * 3 + k) * f.bytesPerIndex)
+                    let i = f.bytesPerIndex == 4 ? Int(ptr.load(as: UInt32.self)) : Int(ptr.load(as: UInt16.self))
+                    if i < local.count { tri.append(local[i]) }
+                }
+                if tri.count == 3 && tri[0] != tri[1] && tri[1] != tri[2] && tri[0] != tri[2] { indices.append(contentsOf: tri) }
+            }
+        }
+        let pData = positions.withUnsafeBufferPointer { Data(buffer: $0) }
+        let iData = indices.withUnsafeBufferPointer { Data(buffer: $0) }
+        return MeshData(vertexCount: positions.count / 3, triangleCount: indices.count / 3,
+                        positions: pData.base64EncodedString(), indices: iData.base64EncodedString())
     }
 
     func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: Error?) -> Bool {
@@ -43,6 +138,8 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
         DispatchQueue.main.async {
             if let error { self.errorMessage = error.localizedDescription }
             self.rooms.append(processedResult)
+            let guess = processedResult.sections.first.map { SectionData($0).frenchName } ?? "Pièce"
+            self.names.append(guess == "Pièce" ? "Pièce \(self.rooms.count)" : guess)
             self.phase = .reviewing
         }
     }
@@ -54,34 +151,59 @@ struct RoomCaptureRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: RoomCaptureView, context: Context) {}
 }
 
+struct ScanResult {
+    var rooms: [CapturedRoom]
+    var names: [String]
+    var mesh: MeshData?
+}
+
 struct RoomScanView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = RoomScanController()
     @State private var saving = false
-    let onSave: ([CapturedRoom]) async -> Void
+    @State private var showHelp = true
+    let onSave: (ScanResult) async -> Void
+
+    private let presets = ["Séjour", "Cuisine", "Chambre", "Salle de bain", "WC", "Entrée", "Couloir", "Bureau", "Buanderie"]
 
     var body: some View {
         ZStack {
             RoomCaptureRepresentable(controller: controller)
                 .ignoresSafeArea()
 
-            VStack {
+            VStack(spacing: 12) {
                 HStack {
-                    Button("Annuler") {
+                    Button {
                         controller.cancel()
                         dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.headline.bold())
+                            .frame(width: 44, height: 44)
+                            .background(.white, in: Circle())
+                            .foregroundStyle(Theme.bark)
                     }
-                    .buttonStyle(.bordered)
                     Spacer()
-                    Text("Pièces : \(controller.rooms.count)")
-                        .padding(8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                    HStack(spacing: 6) {
+                        Text("🏠")
+                        Text(counterText).font(.subheadline.bold())
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.white, in: Capsule())
+                    .foregroundStyle(Theme.skyInk)
                 }
-                .padding()
+                .padding(.horizontal)
 
+                if controller.phase == .scanning {
+                    coach(icon: "lightbulb.fill", text: RoomScanController.tips[controller.tipIndex])
+                        .animation(.easeInOut, value: controller.tipIndex)
+                }
+                if controller.phase == .details {
+                    coach(icon: "sparkles", text: "Balayez lentement le haut des murs (corniches) et les renfoncements, à 1 m environ. \(controller.meshTriangles / 1000) k triangles.")
+                }
                 if let msg = controller.errorMessage {
-                    Text(msg).font(.footnote).padding(8)
-                        .background(.red.opacity(0.8), in: RoundedRectangle(cornerRadius: 8))
+                    Text(msg).font(.footnote.bold()).padding(10)
+                        .background(Theme.coral, in: RoundedRectangle(cornerRadius: 14))
                         .foregroundStyle(.white)
                 }
 
@@ -90,32 +212,140 @@ struct RoomScanView: View {
                 Group {
                     switch controller.phase {
                     case .scanning:
-                        Button("Terminer cette pièce") { controller.finishRoom() }
-                            .buttonStyle(.candySun)
-                    case .processing:
-                        ProgressView("Calcul de la pièce…")
-                            .padding()
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    case .reviewing:
-                        HStack(spacing: 16) {
-                            Button("Pièce suivante") { controller.startRoom() }
-                                .buttonStyle(.candySky)
-                            Button(saving ? "Enregistrement…" : "Enregistrer") {
-                                saving = true
-                                Task {
-                                    await onSave(controller.rooms)
-                                    dismiss()
-                                }
-                            }
-                            .buttonStyle(.candyLeaf)
-                            .disabled(saving || controller.rooms.isEmpty)
+                        Button { controller.finishRoom() } label: {
+                            Label("Terminer cette pièce", systemImage: "checkmark.circle.fill")
                         }
+                        .buttonStyle(.candySun)
+                    case .processing:
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Je dessine la pièce…").font(.headline)
+                        }
+                        .padding(18)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 22))
+                        .foregroundStyle(Theme.bark)
+                    case .details:
+                        Button { controller.finishDetails() } label: {
+                            Label("Détails terminés", systemImage: "checkmark.circle.fill")
+                        }
+                        .buttonStyle(.candyLeaf)
+                    case .reviewing:
+                        reviewCard
                     }
                 }
                 .controlSize(.large)
-                .padding(.bottom, 40)
+                .padding(.bottom, 30)
+                .padding(.horizontal)
             }
         }
         .onAppear { controller.startRoom() }
+        .sheet(isPresented: $showHelp) { ScanHelpSheet() }
+    }
+
+    private var counterText: String {
+        let n = controller.rooms.count
+        switch controller.phase {
+        case .scanning, .processing: return "Pièce \(n + 1) en cours"
+        default: return n <= 1 ? "\(n) pièce scannée" : "\(n) pièces scannées"
+        }
+    }
+
+    private func coach(icon: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(Theme.sunDeep)
+            Text(text).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 20))
+        .foregroundStyle(Theme.bark)
+        .padding(.horizontal)
+    }
+
+    private var reviewCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let i = controller.rooms.indices.last {
+                HStack {
+                    Text("✅").font(.title2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Pièce \(i + 1) enregistrée").font(.headline)
+                        Text("Comment s'appelle-t-elle ?").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                TextField("Nom de la pièce", text: Binding(get: { controller.names[i] }, set: { controller.names[i] = $0 }))
+                    .padding(10)
+                    .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(presets, id: \.self) { p in
+                            Button("\(roomEmoji(p)) \(p)") { controller.names[i] = p }
+                                .font(.subheadline.bold())
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(controller.names[i] == p ? Theme.sun : Theme.sand2, in: Capsule())
+                                .foregroundStyle(Theme.bark)
+                        }
+                    }
+                }
+            }
+            Button { controller.startDetails() } label: {
+                Label("Ajouter les détails (niches, corniches)", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.candySky)
+            HStack(spacing: 12) {
+                Button { controller.startRoom() } label: {
+                    Label("Pièce suivante", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.candySun)
+                Button {
+                    saving = true
+                    Task {
+                        await onSave(ScanResult(rooms: controller.rooms, names: controller.names, mesh: controller.exportMesh()))
+                        controller.cancel()
+                        dismiss()
+                    }
+                } label: {
+                    Label(saving ? "…" : "Terminer", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.candyLeaf)
+                .disabled(saving || controller.rooms.isEmpty)
+            }
+        }
+        .padding(16)
+        .background(.white, in: RoundedRectangle(cornerRadius: 26))
+        .foregroundStyle(Theme.bark)
+    }
+}
+
+/// Mode d'emploi du scan, montré au début.
+struct ScanHelpSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    private let steps: [(String, String, String)] = [
+        ("1", "Une pièce à la fois", "Placez-vous dans la pièce, faites-en lentement le tour, puis touchez « Terminer cette pièce »."),
+        ("2", "Nommez-la", "Choisissez son nom d'un toucher : Séjour, Chambre, Cuisine…"),
+        ("3", "Les détails si besoin", "« Ajouter les détails » enregistre les niches et les corniches que le scan simple ignore."),
+        ("4", "Pièce suivante", "Passez dans la pièce voisine sans couper : l'app les assemble toutes seules."),
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Comment scanner").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(Theme.skyInk)
+            ForEach(steps, id: \.0) { n, t, d in
+                HStack(alignment: .top, spacing: 14) {
+                    Text(n).font(.headline.weight(.heavy)).frame(width: 36, height: 36).background(Theme.sun, in: Circle()).foregroundStyle(Theme.bark)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(t).font(.headline).foregroundStyle(Theme.bark)
+                        Text(d).font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
+                    }
+                }
+            }
+            Spacer()
+            Button { dismiss() } label: { Text("C'est parti !").frame(maxWidth: .infinity) }
+                .buttonStyle(.candyLeaf)
+        }
+        .padding(24)
+        .background(Theme.sand.ignoresSafeArea())
+        .presentationDetents([.large])
     }
 }

@@ -43,7 +43,7 @@ struct ContentView: View {
                         Card {
                             HStack(spacing: 14) {
                                 Text("🏡").font(.system(size: 44))
-                                Text("Pas encore de projet. Touchez « Scanner » et promenez l'iPhone dans la pièce.")
+                                Text("Pas encore de projet. Touchez « Scanner » : l'app vous guide pièce par pièce.")
                                     .foregroundStyle(Theme.bark)
                             }
                         }
@@ -53,18 +53,20 @@ struct ContentView: View {
                         NavigationLink(value: p) {
                             Card {
                                 HStack(spacing: 14) {
-                                    Image(systemName: "house.fill")
-                                        .font(.title2)
-                                        .foregroundStyle(.white)
-                                        .frame(width: 50, height: 50)
-                                        .background(Theme.skyDeep, in: RoundedRectangle(cornerRadius: 16))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(p.name).font(.headline).foregroundStyle(Theme.bark)
-                                        Text("\(p.rooms.count) pièce(s) · \(p.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                                            .font(.caption).foregroundStyle(.secondary)
+                                    Text(p.rooms.count > 1 ? "🏡" : roomEmoji(p.rooms.first?.name ?? ""))
+                                        .font(.system(size: 30))
+                                        .frame(width: 56, height: 56)
+                                        .background(Theme.sand2, in: RoundedRectangle(cornerRadius: 18))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(p.name).font(.headline).foregroundStyle(Theme.bark).lineLimit(2)
+                                        HStack(spacing: 6) {
+                                            Pill(text: p.rooms.count <= 1 ? "\(p.rooms.count) pièce" : "\(p.rooms.count) pièces", color: Theme.sky.opacity(0.35))
+                                            Pill(text: fmt(p.totalArea, "m²", digits: 0), color: Theme.sun.opacity(0.35))
+                                            if p.mesh != nil { Pill(text: "✨ détails", color: Theme.leaf.opacity(0.25)) }
+                                        }
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right").foregroundStyle(Theme.bark.opacity(0.4))
                                 }
                             }
                         }
@@ -99,9 +101,9 @@ struct ContentView: View {
                 ProjectDetailView(project: p)
             }
             .fullScreenCover(isPresented: $scanning) {
-                RoomScanView { rooms in
-                    let name = "Scan du \(Date().formatted(date: .abbreviated, time: .shortened))"
-                    _ = await store.create(name: name, rooms: rooms)
+                RoomScanView { result in
+                    let name = "Scan du \(frenchDate(Date()))"
+                    _ = await store.create(name: name, result: result)
                 }
             }
             .fullScreenCover(isPresented: $measuring) {

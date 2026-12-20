@@ -62,26 +62,47 @@ struct Plan2DView: View {
                 }
             }
 
-            // Cotes
+            // Noms des pièces (prioritaires), puis cotes sans chevauchement
+            var placed: [CGRect] = []
+            func fits(_ r: CGRect) -> Bool {
+                guard r.minX >= 0, r.minY >= 0, r.maxX <= size.width, r.maxY <= size.height else { return false }
+                if placed.contains(where: { $0.insetBy(dx: -2, dy: -2).intersects(r) }) { return false }
+                placed.append(r)
+                return true
+            }
+            for room in rooms where !room.walls.isEmpty {
+                var c: CGPoint
+                if let poly = room.floors.compactMap({ $0.polygon }).first(where: { $0.count >= 3 }) {
+                    let pts = poly.map { tr(CGPoint(x: CGFloat($0[0]), y: CGFloat($0[2]))) }
+                    c = CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
+                } else {
+                    let pts = room.walls.map { tr(CGPoint(x: CGFloat($0.center.x), y: CGFloat($0.center.z))) }
+                    c = CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
+                }
+                let w = CGFloat(room.name.count) * 7 + 16
+                if fits(CGRect(x: c.x - w / 2, y: c.y - 10, width: w, height: 20)) {
+                    ctx.draw(Text(room.name).font(.caption.bold()).foregroundColor(Theme.skyInk), at: c)
+                }
+            }
             if showDimensions {
-                for w in walls {
+                for w in walls.sorted(by: { $0.width > $1.width }) where w.width >= 0.4 {
                     let (a, b) = w.endpoints2D
                     let pa = tr(a), pb = tr(b)
                     let mid = CGPoint(x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2)
                     let dx = pb.x - pa.x, dy = pb.y - pa.y
                     let len = max(sqrt(dx * dx + dy * dy), 0.001)
-                    let normal = CGPoint(x: -dy / len * 14, y: dx / len * 14)
-                    let label = Text(fmt(w.width, "m")).font(.system(size: 10, weight: .medium)).foregroundColor(Color(red: 0.88, green: 0.11, blue: 0.28))
-                    ctx.draw(label, at: CGPoint(x: mid.x + normal.x, y: mid.y + normal.y))
+                    if len < 34 { continue }
+                    let text = fmt(w.width, "m")
+                    let tw = CGFloat(text.count) * 5.6 + 6
+                    var done = false
+                    for side in [CGFloat(1), -1] where !done {
+                        let p = CGPoint(x: mid.x - dy / len * 11 * side, y: mid.y + dx / len * 11 * side)
+                        if fits(CGRect(x: p.x - tw / 2, y: p.y - 7, width: tw, height: 14)) {
+                            ctx.draw(Text(text).font(.system(size: 10, weight: .bold)).foregroundColor(Color(red: 0.88, green: 0.11, blue: 0.28)), at: p)
+                            done = true
+                        }
+                    }
                 }
-            }
-
-            // Noms des pièces
-            for room in rooms where !room.walls.isEmpty {
-                let pts = room.walls.map { tr(CGPoint(x: CGFloat($0.center.x), y: CGFloat($0.center.z))) }
-                let c = CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count),
-                                y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
-                ctx.draw(Text(room.name).font(.caption.bold()).foregroundColor(.secondary), at: c)
             }
         }
     }
