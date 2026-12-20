@@ -32,11 +32,19 @@ Chaque push sur `main` déclenche deux robots (`.github/workflows/`) :
 
 ## 3. Hosting
 
-Rien à faire dans la console. Le site par défaut `dbat-d2b5d.web.app` est publié par l'action Hosting. Le robot crée et publie aussi un second site à l'adresse lisible `x3dbat.web.app` (étape « Adresse lisible » de `web-deploy.yml`, nom choisi par le parent le 20/12/2026), puis ajoute ce domaine aux domaines autorisés de la connexion Google. Les projets non synchronisés restent propres à chaque adresse (stockage du navigateur) : se connecter avec Google pour les retrouver.
+Rien à faire dans la console. Trois sites dans le même projet Firebase, tous publiés par le robot (`.github/workflows/web-deploy.yml`) :
+
+- `x3dbat-test.web.app` : site d'essai (choix du parent du 20/12/2026). Chaque push sur `main` y est publié d'abord.
+- `x3dbat.web.app` : adresse lisible (nom choisi par le parent le 20/12/2026).
+- `dbat-d2b5d.web.app` : site par défaut, ancienne adresse, toujours à jour.
+
+Ordre de mise en ligne : construction, publication sur le site d'essai, contrôle visuel automatique sur ce site (`tools/qa/qa.mjs` : la démo parcourue sur ordinateur, tablette en paysage et en portrait, téléphone, en 2D et en 3D avec les calques ; échec en cas d'erreur JavaScript, de bouton introuvable, de réseau sans source, de tuyaux qui se croisent ou de meuble devant une porte), puis seulement si le contrôle est réussi, publication sur `x3dbat.web.app` et `dbat-d2b5d.web.app` et publication des règles. En cas d'échec, la version reste sur le site d'essai et le résumé de l'action dit pourquoi ; les captures sont dans l'artefact « captures-controle » de l'action. Contrôle en local : `cd web && npx vite preview`, puis `cd tools/qa && npm i && node qa.mjs http://localhost:4173 captures`.
+
+Le robot ajoute les domaines des trois sites aux domaines autorisés de la connexion Google. Les projets non synchronisés restent propres à chaque adresse (stockage du navigateur) : se connecter avec Google pour les retrouver.
 
 ## 4. Connexion Google
 
-Authentication > « Commencer » > Sign-in method > Google > Activer > choisir l'e-mail d'assistance > Enregistrer. Les domaines `dbat-d2b5d.web.app` et `dbat-d2b5d.firebaseapp.com` sont autorisés d'office, `x3dbat.web.app` est ajouté par le robot.
+Authentication > « Commencer » > Sign-in method > Google > Activer > choisir l'e-mail d'assistance > Enregistrer. Les domaines `dbat-d2b5d.web.app` et `dbat-d2b5d.firebaseapp.com` sont autorisés d'office, `x3dbat.web.app` et `x3dbat-test.web.app` sont ajoutés par le robot.
 
 ## 5. Base Firestore
 

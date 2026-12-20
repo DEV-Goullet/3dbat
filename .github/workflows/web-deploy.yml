@@ -3,7 +3,7 @@ name: WebApp (build et mise en ligne)
 on:
   push:
     branches: [main]
-    paths: ["web/**", ".github/workflows/web-deploy.yml", "firebase.json", ".firebaserc", "*.rules"]
+    paths: ["web/**", "tools/qa/**", ".github/workflows/web-deploy.yml", "firebase.json", ".firebaserc", "*.rules"]
   workflow_dispatch:
 
 permissions:
@@ -39,9 +39,75 @@ jobs:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: echo "has=$([ -n "$SA" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-  firebase:
+  # 1. Site d'essai : chaque version y est publiée d'abord
+  staging:
     needs: build
     if: needs.build.outputs.has_firebase == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Préparer les identifiants
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          echo "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "Compte de service du robot : \`$(jq -r .client_email "$RUNNER_TEMP/sa.json")\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publier sur le site d'essai
+        run: |
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          FB="npx -y firebase-tools@13"
+          SITE=x3dbat-test
+          if ! $FB hosting:sites:get "$SITE" --project dbat-d2b5d --non-interactive >/dev/null 2>&1; then
+            $FB hosting:sites:create "$SITE" --project dbat-d2b5d --non-interactive 2>&1 | tee site.log
+            $FB hosting:sites:get "$SITE" --project dbat-d2b5d --non-interactive >/dev/null 2>&1 || { echo "::error::Site $SITE indisponible : $(grep -i error site.log | tail -1)"; echo "Site d'essai $SITE.web.app NON créé (nom pris ?)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          fi
+          jq --arg s "$SITE" '.hosting.site = $s | del(.firestore) | del(.storage)' firebase.json > firebase.alt.json
+          $FB deploy --only hosting --config firebase.alt.json --project dbat-d2b5d --non-interactive
+          echo "Site d'essai : https://$SITE.web.app" >> "$GITHUB_STEP_SUMMARY"
+      - name: Domaines autorisés pour la connexion Google
+        continue-on-error: true
+        run: |
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" >/dev/null 2>&1
+          TOKEN=$(gcloud auth print-access-token)
+          URL="https://identitytoolkit.googleapis.com/admin/v2/projects/dbat-d2b5d/config"
+          CUR=$(curl -s -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" "$URL")
+          echo "$CUR" | jq -e '.authorizedDomains' >/dev/null || { echo "::error::Lecture des domaines autorisés refusée : $(echo "$CUR" | jq -r '.error.message')"; exit 1; }
+          BODY=$(echo "$CUR" | jq '{authorizedDomains: (.authorizedDomains | map(select(startswith("mon3dbat.") | not)) | . + ["x3dbat.web.app", "x3dbat.firebaseapp.com", "x3dbat-test.web.app", "x3dbat-test.firebaseapp.com"] | unique)}')
+          if [ "$(echo "$CUR" | jq -c '.authorizedDomains | sort')" = "$(echo "$BODY" | jq -c '.authorizedDomains | sort')" ]; then echo "Domaines déjà autorisés" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          R=$(curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" -H "Content-Type: application/json" "$URL?updateMask=authorizedDomains" -d "$BODY")
+          echo "$R" | jq -e '.authorizedDomains' >/dev/null && echo "Domaines autorisés pour la connexion Google : $(echo "$R" | jq -r '.authorizedDomains | join(", ")')" >> "$GITHUB_STEP_SUMMARY" || { echo "::error::Ajout des domaines refusé : $(echo "$R" | jq -r '.error.message')"; exit 1; }
+
+  # 2. Contrôle visuel automatique sur le site d'essai (ordinateur, tablette, téléphone)
+  qa:
+    needs: staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci || npm i
+        working-directory: tools/qa
+      - name: Parcourir le site d'essai
+        working-directory: tools/qa
+        run: |
+          sleep 20
+          node qa.mjs https://x3dbat-test.web.app shots 2>&1 | tee qa.log
+          test ${PIPESTATUS[0]} -eq 0 || { echo "Contrôle visuel ÉCHOUÉ : la version reste sur le site d'essai" >> "$GITHUB_STEP_SUMMARY"; sed 's/^/    /' qa.log >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          echo "Contrôle visuel réussi sur x3dbat-test.web.app" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-controle
+          path: tools/qa/shots
+
+  # 3. Mise en ligne : seulement si le contrôle est réussi
+  firebase:
+    needs: qa
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,38 +124,18 @@ jobs:
       - name: Préparer les identifiants
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          echo "$SA" > "$RUNNER_TEMP/sa.json"
-          echo "Compte de service du robot : \`$(jq -r .client_email "$RUNNER_TEMP/sa.json")\`" >> "$GITHUB_STEP_SUMMARY"
-      - name: Adresse lisible (second site Hosting)
-        continue-on-error: true
+        run: echo "$SA" > "$RUNNER_TEMP/sa.json"
+      - name: Adresse lisible x3dbat.web.app
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
           FB="npx -y firebase-tools@13"
           SITE=x3dbat
           if ! $FB hosting:sites:get "$SITE" --project dbat-d2b5d --non-interactive >/dev/null 2>&1; then
-            $FB hosting:sites:create "$SITE" --project dbat-d2b5d --non-interactive 2>&1 | tee site.log
-            $FB hosting:sites:get "$SITE" --project dbat-d2b5d --non-interactive >/dev/null 2>&1 || { echo "::error::Site $SITE indisponible : $(grep -i error site.log | tail -1)"; echo "Adresse $SITE.web.app NON créée (nom pris ?)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+            $FB hosting:sites:create "$SITE" --project dbat-d2b5d --non-interactive
           fi
-          # site créé par erreur avant le choix du nom
-          $FB hosting:sites:delete mon3dbat --project dbat-d2b5d --force --non-interactive >/dev/null 2>&1 || true
           jq --arg s "$SITE" '.hosting.site = $s | del(.firestore) | del(.storage)' firebase.json > firebase.alt.json
           $FB deploy --only hosting --config firebase.alt.json --project dbat-d2b5d --non-interactive
-          echo "Adresse lisible : https://$SITE.web.app" >> "$GITHUB_STEP_SUMMARY"
-          echo "SITE=$SITE" >> "$GITHUB_ENV"
-      - name: Domaine autorisé pour la connexion Google
-        if: env.SITE != ''
-        continue-on-error: true
-        run: |
-          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" >/dev/null 2>&1
-          TOKEN=$(gcloud auth print-access-token)
-          URL="https://identitytoolkit.googleapis.com/admin/v2/projects/dbat-d2b5d/config"
-          CUR=$(curl -s -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" "$URL")
-          echo "$CUR" | jq -e '.authorizedDomains' >/dev/null || { echo "::error::Lecture des domaines autorisés refusée : $(echo "$CUR" | jq -r '.error.message')"; echo "Domaine $SITE.web.app à autoriser à la main (Authentication > Paramètres > Domaines autorisés)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
-          BODY=$(echo "$CUR" | jq --arg a "$SITE.web.app" --arg b "$SITE.firebaseapp.com" '{authorizedDomains: (.authorizedDomains | map(select(startswith("mon3dbat.") | not)) | . + [$a, $b] | unique)}')
-          if [ "$(echo "$CUR" | jq -c '.authorizedDomains | sort')" = "$(echo "$BODY" | jq -c '.authorizedDomains | sort')" ]; then echo "Domaine $SITE.web.app déjà autorisé" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          R=$(curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" -H "Content-Type: application/json" "$URL?updateMask=authorizedDomains" -d "$BODY")
-          echo "$R" | jq -e '.authorizedDomains' >/dev/null && echo "Domaine $SITE.web.app autorisé pour la connexion Google" >> "$GITHUB_STEP_SUMMARY" || { echo "::error::Ajout du domaine refusé : $(echo "$R" | jq -r '.error.message')"; echo "Domaine $SITE.web.app à autoriser à la main (Authentication > Paramètres > Domaines autorisés)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          echo "En ligne : https://$SITE.web.app et https://dbat-d2b5d.web.app" >> "$GITHUB_STEP_SUMMARY"
       - name: Règles Firestore
         continue-on-error: true
         run: |
@@ -106,7 +152,7 @@ jobs:
           echo "Règles Storage publiées" >> "$GITHUB_STEP_SUMMARY"
 
   pages:
-    needs: build
+    needs: qa
     runs-on: ubuntu-latest
     continue-on-error: true
     environment:

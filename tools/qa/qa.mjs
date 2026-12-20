@@ -1,0 +1,70 @@
+// Contrôle visuel de la WebApp : parcourt la démo sur 4 tailles d'écran, enregistre les captures
+// et échoue en cas d'erreur JavaScript, de bouton introuvable, de réseau isolé, de tuyaux qui se
+// croisent ou de porte bloquée.
+// Usage : node qa.mjs <adresse> <dossier des captures> [desk,tab,tabp,phone]
+import puppeteer from 'puppeteer-core'
+import { mkdirSync } from 'node:fs'
+
+const base = (process.argv[2] ?? 'http://localhost:4173').replace(/\/$/, '')
+const out = process.argv[3] ?? 'qa-shots'
+const sizes = process.argv[4] ? process.argv[4].split(',') : ['desk', 'tab', 'tabp', 'phone']
+mkdirSync(out, { recursive: true })
+const chrome = process.env.CHROME_PATH ?? '/usr/bin/google-chrome'
+const b = await puppeteer.launch({ executablePath: chrome, args: ['--no-sandbox', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'] })
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const VP = {
+  desk: { width: 1440, height: 900 },
+  tab: { width: 1180, height: 820, isMobile: true, hasTouch: true },
+  tabp: { width: 820, height: 1180, isMobile: true, hasTouch: true },
+  phone: { width: 390, height: 844, isMobile: true, hasTouch: true },
+}
+const problems = []
+for (const s of sizes) {
+  const pg = await b.newPage()
+  pg.on('pageerror', (e) => problems.push(`${s} : erreur JavaScript : ${e.message}`))
+  await pg.setViewport(VP[s])
+  await pg.goto(base + '/?e2e', { waitUntil: 'networkidle0', timeout: 60000 })
+  await pg.evaluate(() => localStorage.clear())
+  await pg.reload({ waitUntil: 'networkidle0' })
+  const shot = async (n) => { await wait(600); await pg.screenshot({ path: `${out}/${s}-${n}.png` }) }
+  const click = async (sel) => {
+    const el = await pg.$(sel)
+    if (!el) { problems.push(`${s} : élément introuvable ${sel}`); return false }
+    await el.evaluate((e) => e.click())
+    return true
+  }
+  await shot('00-accueil')
+  await click('#demoBtn'); await wait(800)
+  if (s === 'desk') {
+    const r = await pg.evaluate(() => ({
+      clashes: window.__clashes(true).length,
+      blockers: window.__doorBlockers().length,
+      unconnected: window.__unconnected(),
+    }))
+    if (r.clashes) problems.push(`démo : ${r.clashes} croisement(s) de réseaux`)
+    if (r.blockers) problems.push(`démo : ${r.blockers} meuble(s) devant une porte`)
+    if (r.unconnected.length) problems.push(`démo : réseaux sans source : ${r.unconnected.join(', ')}`)
+  }
+  await shot('01-plan')
+  await click('.layer-switch button[data-layer="elec"]'); await shot('02-plan-elec')
+  await click('.layer-switch button[data-layer="plumb"]'); await shot('03-plan-eau')
+  await click('.layer-switch button[data-layer="archi"]')
+  await click('#furnBtn'); await click('#elecBtn'); await shot('04-plan-sans-mob-elec'); await click('#furnBtn'); await click('#elecBtn')
+  if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
+  await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
+  await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')
+  await click('#v3dXray'); await shot('12-3d-xray'); await click('#v3dFurn'); await shot('13-3d-xray-sansmob'); await click('#v3dFurn'); await click('#v3dXray')
+  await click('#v3dCut'); await shot('14-3d-coupe'); await click('#v3dCut')
+  await click('#v3dAfter'); await wait(1500); await shot('15-3d-apres'); await click('#v3dAfter')
+  await click('.tabs button[data-tab="sections"]'); await wait(800); await shot('20-coupes')
+  await click('.tabs button[data-tab="metres"]'); await shot('30-metres')
+  await click('.tabs button[data-tab="quote"]'); await shot('40-devis')
+  await click('.tabs button[data-tab="export"]'); await shot('50-exports')
+  await pg.close()
+}
+await b.close()
+if (problems.length) {
+  console.log('Contrôle échoué :\n- ' + problems.join('\n- '))
+  process.exit(1)
+}
+console.log(`Contrôle réussi : ${sizes.length} tailles d'écran, captures dans ${out}`)
