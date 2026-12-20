@@ -327,3 +327,31 @@ export function nichesOnPiece(p: Project, pc: WallPiece): NicheCut[] {
   }
   return out
 }
+
+// ---- Sens d'ouverture des portes ----
+
+const CIRCULATION = /couloir|dégagement|degagement|entrée|entree|hall|palier|circulation|corridor/i
+
+/** La porte s'ouvre-t-elle du côté de la face intérieure du tronçon (pièce pc.roomIdx) ? */
+export function doorIntoInside(p: Project, op: OpeningInfo, pc: WallPiece): boolean {
+  const props = p.openingProps?.[op.id]
+  if (props?.out !== undefined) return op.inside !== props.out
+  // Par défaut, une porte entre une circulation et une pièce s'ouvre dans la pièce.
+  if (!pc.ext) {
+    const a = p.rooms[pc.roomIdx]
+    const mid = at(pc, (op.s0 + op.s1) / 2, pc.off1 + 0.15)
+    const b = p.rooms.find((r, k) => { if (k === pc.roomIdx) return false; const pl = roomPoly(r); return !!pl && pointInPoly(mid, pl) })
+    if (a && b) {
+      const ca = CIRCULATION.test(a.name), cb = CIRCULATION.test(b.name)
+      if (ca && !cb) return false
+      if (cb && !ca) return true
+    }
+  }
+  return op.inside
+}
+
+/** Valeur « out » équivalente au sens actuel, pour l'inverser depuis l'inspecteur. */
+export function doorOutById(p: Project, id: string): boolean {
+  for (const pc of wallPieces(p)) for (const sg of pc.segs) if (sg.op?.id === id) return sg.op.inside !== doorIntoInside(p, sg.op, pc)
+  return !!p.openingProps?.[id]?.out
+}

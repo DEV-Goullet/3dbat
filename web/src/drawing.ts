@@ -1,7 +1,7 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
 import type { Project, Section, LayerKind } from './types'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
+import { doorIntoInside, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
@@ -130,7 +130,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
       }
     } else if (sg.kind === 'door') {
       const props = p.openingProps?.[op.id] ?? {}
-      const intoInside = op.inside !== !!props.out
+      const intoInside = doorIntoInside(p, op, pc)
       const offSide = intoInside ? pc.off0 : pc.off1
       const dir = intoInside ? -1 : 1
       const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1

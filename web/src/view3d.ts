@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import type { Project } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
-import { wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
+import { doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
@@ -144,7 +144,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
         boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
       } else if (sg.kind === 'door') {
         const props = p.openingProps?.[op.id] ?? {}
-        const intoInside = op.inside !== !!props.out
+        const intoInside = doorIntoInside(p, op, pc)
         const offSide = intoInside ? pc.off0 : pc.off1
         const dir = intoInside ? -1 : 1
         const hinge = props.hinge === 'end' ? sg.s1 : sg.s0

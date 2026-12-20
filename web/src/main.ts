@@ -18,7 +18,7 @@ import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
 import { renderQuote, settingsSync, mergeSettings } from './quote'
-import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
+import { doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -26,6 +26,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 let projects: Project[] = loadProjects().filter((p) => !isStaleDemo(p))
 projects.forEach(ensureFurniture)
+// Démo : la plante était posée devant la porte du séjour
+for (const p of projects) if (p.id === DEMO_ID) for (const f of p.furniture ?? []) if (f.type === 'plant' && Math.abs(f.x - 6.55) < 0.01 && Math.abs(f.z - 4.0) < 0.01) f.z = 0.45
 let currentId: string | null = localStorage.getItem('bat3d.current')
 let tab = 'plan'
 
@@ -672,7 +674,7 @@ function renderInspector() {
     const hb = host.querySelector<HTMLButtonElement>('#oHinge')
     if (hb) hb.onclick = () => { p.openingProps![id] = { ...props, hinge: props.hinge === 'end' ? 'start' : 'end' }; persist(); editor.render(); renderInspector() }
     const sb = host.querySelector<HTMLButtonElement>('#oSide')
-    if (sb) sb.onclick = () => { p.openingProps![id] = { ...props, out: !props.out }; persist(); editor.render(); renderInspector() }
+    if (sb) sb.onclick = () => { p.openingProps![id] = { ...props, out: !doorOutById(p, id) }; persist(); editor.render(); renderInspector() }
   } else { host.innerHTML = ''; return }
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
   const x = document.createElement('button')

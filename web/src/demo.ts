@@ -71,7 +71,7 @@ export function demoProject(): Project {
     f('coffee_table', 3.5, 1.65),
     f('sofa', 3.5, 2.75, 180),
     f('armchair', 5.4, 1.7, 90),
-    f('plant', 6.55, 4.0),
+    f('plant', 6.55, 0.45),
     f('dining_table', 1.95, 5.85),
     f('bookshelf', 0.18, 5.8, -90),
     f('desk', 1.75, 6.68, 180, { y: 2.8 }),

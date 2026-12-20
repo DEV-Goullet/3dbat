@@ -4,7 +4,7 @@ import type { Project } from './types'
 import { eqDef, netDef } from './types'
 import { center, axisX } from './geometry'
 import { buildScene } from './view3d'
-import { wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel } from './arch'
+import { doorIntoInside, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel } from './arch'
 import { furnCorners, furnDef } from './furniture'
 
 export function download(name: string, content: string | Blob, mime = 'text/plain') {
@@ -63,7 +63,7 @@ export function exportDXF(p: Project) {
     } else if (sg.kind === 'door') {
       jamb(sg.s0, 'PORTES'); jamb(sg.s1, 'PORTES')
       const props = p.openingProps?.[op.id] ?? {}
-      const intoInside = op.inside !== !!props.out
+      const intoInside = doorIntoInside(p, op, pc)
       const offSide = intoInside ? pc.off0 : pc.off1, dir = intoInside ? -1 : 1
       const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1
       const H = at(pc, hs, offSide), J = at(pc, os, offSide), wd = sg.s1 - sg.s0
