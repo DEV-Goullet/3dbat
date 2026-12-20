@@ -55,14 +55,22 @@ jobs:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           channelId: live
           projectId: dbat-d2b5d
-      - name: Règles de sécurité Firestore et Storage
-        continue-on-error: true
+      - name: Préparer les identifiants
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: echo "$SA" > "$RUNNER_TEMP/sa.json"
+      - name: Règles Firestore
+        continue-on-error: true
         run: |
-          echo "$SA" > "$RUNNER_TEMP/sa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          npx -y firebase-tools@13 deploy --only firestore:rules,storage --project dbat-d2b5d --non-interactive
+          npx -y firebase-tools@13 deploy --only firestore:rules --project dbat-d2b5d --non-interactive 2>&1 | tee fs.log
+          test ${PIPESTATUS[0]} -eq 0 || { echo "::error::Firestore : $(grep -i error fs.log | tail -1)"; exit 1; }
+      - name: Règles Storage
+        continue-on-error: true
+        run: |
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx -y firebase-tools@13 deploy --only storage --project dbat-d2b5d --non-interactive 2>&1 | tee st.log
+          test ${PIPESTATUS[0]} -eq 0 || { echo "::error::Storage : $(grep -i error st.log | tail -1)"; exit 1; }
 
   pages:
     needs: build
