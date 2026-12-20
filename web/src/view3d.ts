@@ -659,6 +659,7 @@ export class Viewer3D {
   onDimSelect: (label: string | null) => void = () => {}
   onWallPick: (wallId: string | null) => void = () => {}
   onPhotoPick: (id: string) => void = () => {}
+  onRoomPick: (roomId: string | null) => void = () => {}
   private pickPhoto(cx: number, cy: number): string | null {
     const g = this.content?.getObjectByName('photos')
     if (!g || !g.visible || !g.children.length) return null
@@ -948,6 +949,14 @@ export class Viewer3D {
       const ph = this.pickPhoto(e.clientX, e.clientY)
       if (ph) { this.onPhotoPick(ph); return }
       const hit = this.pickAt(e.clientX, e.clientY)
+      // après travaux : toucher une pièce ouvre ses finitions
+      if (this.after && this.split == null) {
+        const p = this.project
+        const rid = !hit || !p ? null : hit.kind === 'room' ? hit.id : hit.kind === 'wall' ? this.roomOfWall(hit.id) ?? null
+          : p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((o) => o.id === hit.id))?.id ?? null
+        this.onRoomPick(rid)
+        return
+      }
       if (this.dims) this.selectDim(hit)
       // toucher un mur ouvre sa fiche (composition, état)
       const wall = hit?.kind === 'wall' ? hit.id : null

@@ -656,3 +656,21 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .visit figcaption { display: flex; gap: 2.5mm; padding: 2mm 3mm; align-items: flex-start; }
 .visit .v-num { flex: none; width: 6mm; height: 6mm; border-radius: 50%; background: #1D8494; color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; font-size: 8pt; }
 .visit .v-foot { margin-top: 6mm; font-size: 7.5pt; color: #777; }
+
+/* Finitions en 3D */
+.fs-total { display: flex; gap: 10px; align-items: stretch; padding: 12px 18px; background: var(--p-900); color: #fff; position: relative; flex-wrap: wrap; }
+.fs-total > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.fs-total span { font-size: 11.5px; opacity: .75; }
+.fs-total b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.fs-total em { flex-basis: 100%; font-style: normal; font-size: 12.5px; font-weight: 600; animation: toastIn .3s ease-out; }
+.fs-total em.up { color: #ffcc80; }
+.fs-total em.down { color: #a5d6a7; }
+.fs-tog { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink-2); min-height: 32px; cursor: pointer; }
+.fs-tog input { width: 18px; height: 18px; accent-color: var(--p-700); }
+.fs-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.fs-swatches button { width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); cursor: pointer; }
+.fs-swatches button.on { outline: 3px solid var(--p-600); outline-offset: 2px; }
+.fs-presets button { font-weight: 600; }
+.fs-quote { align-self: flex-start; margin-top: 12px; }
+.fs-pick button.on { background: var(--p-700); border-color: var(--p-700); color: #fff; font-weight: 600; }
+@media (min-width: 761px) { .v3d-badge { right: auto; left: 28px; } }

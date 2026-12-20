@@ -21,7 +21,8 @@ import { printVisit } from './visit'
 import { compressImage, savePhoto, getPhoto, deletePhoto, uploadMissingPhotos } from './photos'
 import { WALL_MATERIALS, WALL_PRESETS, WALL_ISSUES, BEARING_LABEL, STATE_LABEL, matOf, layersThickness, wallInfoOf, saveWallInfo, applyThickness, isExterior, wallTwins, wallSectionSvg, cmTxt, compositionText } from './wallinfo'
 import type { WallInfo } from './types'
-import { renderQuote, settingsSync, mergeSettings } from './quote'
+import { renderQuote, settingsSync, mergeSettings, worksOf, wallColorOf, PRESETS, FLOORS, PALETTE, totals, eur } from './quote'
+import type { RoomWorks } from './quote'
 import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -459,7 +460,7 @@ function refreshTab() {
   if (tab === 'view3d') {
     const first = !viewer
     viewer ??= new Viewer3D($('#view3dHost'))
-    if (first) { viewer.onWallPick = (id) => renderWallSheet($('#wallSheet'), id); viewer.onPhotoPick = (id) => { openPhotoViewer(id) } }
+    if (first) { viewer.onWallPick = (id) => renderWallSheet($('#wallSheet'), id); viewer.onPhotoPick = (id) => { openPhotoViewer(id) }; viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id) }
     ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
     const changedProj = first || viewerProject !== p?.id
     viewer.show(p, changedProj)
@@ -889,7 +890,8 @@ function setAfterUI(on: boolean) {
   const b = $('#v3dBadge')
   b.hidden = false
   b.className = 'v3d-badge ' + (on ? 'after' : 'before')
-  b.innerHTML = on ? `${ic('sparkles', 15)} Après travaux` : 'Avant travaux'
+  b.innerHTML = on ? `${ic('sparkles', 15)} Après travaux · touchez une pièce pour ses finitions` : 'Avant travaux'
+  if (!on && document.querySelector('#wallSheet.finish')) renderFinishSheet($('#wallSheet'), null)
 }
 function showAfter(on: boolean) {
   $<HTMLButtonElement>('.tabs button[data-tab="view3d"]').click()
@@ -1165,6 +1167,7 @@ function wallTitle(p: Project, wallId: string) {
 
 /** Fiche du mur dans un conteneur (panneau de la 3D ou fenêtre du plan). */
 function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () => void) {
+  host.classList.remove('finish')
   const p = current()
   if (!p || !wallId) { host.classList.remove('show'); host.innerHTML = ''; return }
   const { room, title, sub } = wallTitle(p, wallId)
@@ -1335,3 +1338,46 @@ async function openPhotoViewer(id: string) {
 }
 editor.onPhotoOpen = (id) => { openPhotoViewer(id) }
 editor.onPhotoPlaced = (id) => { openPhotoViewer(id).then(() => document.querySelector<HTMLInputElement>('.photo-cap')?.focus()) }
+
+// ---------- Finitions en 3D avec devis en direct ----------
+
+function renderFinishSheet(host: HTMLElement, roomId: string | null, delta?: number) {
+  const p = current()
+  const r = p?.rooms.find((x) => x.id === roomId)
+  host.classList.remove('finish')
+  if (!p || !r) { host.classList.remove('show'); host.innerHTML = ''; return }
+  viewer?.highlightWall(null)
+  const w: RoomWorks = { ...worksOf(p, r) }
+  const t = totals(p)
+  const without = totals({ ...p, works: { ...(p.works ?? {}), [r.id]: PRESETS.find((x) => x.id === 'none')!.works(r) } })
+  const roomHt = t.ht - without.ht
+  const color = wallColorOf(r, w)
+  const seg = (k: string, opts: { v: string; l: string }[], cur: string) => `<div class="ws-seg" data-k="${k}">${opts.map((o) => `<button data-v="${o.v}" class="${cur === o.v ? 'on' : ''}">${o.l}</button>`).join('')}</div>`
+  const tog = (k: keyof RoomWorks, label: string) => `<label class="fs-tog"><input type="checkbox" data-t="${k}" ${w[k] ? 'checked' : ''}><span>${label}</span></label>`
+  host.innerHTML = `<div class="ws-head"><div><h4>${ic('roller', 18)}Finitions · ${esc(r.name)}</h4><p>Chaque choix met à jour la 3D et le devis.</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
+    <div class="fs-total"><div><span>Total du devis TTC</span><b>${eur(t.ttc)}</b></div><div><span>Cette pièce HT</span><b>${eur(roomHt)}</b></div>${delta ? `<em class="${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '+' : '−'} ${eur(Math.abs(delta))} TTC</em>` : ''}</div>
+    <div class="ws-body">
+      <div class="ws-sec"><h5>En un geste</h5><div class="ws-chips fs-presets">${PRESETS.map((x) => `<button data-preset="${x.id}">${x.label}</button>`).join('')}</div></div>
+      <div class="ws-sec"><h5>Murs</h5>${tog('paintWalls', 'Peinture des murs')}
+        <div class="fs-swatches">${PALETTE.map((c) => `<button data-c="${c.c}" title="${c.label}" class="${c.c.toLowerCase() === color.toLowerCase() ? 'on' : ''}" style="background:${c.c}"></button>`).join('')}</div>
+        ${tog('wallpaper', 'Décoller le papier peint')}</div>
+      <div class="ws-sec"><h5>Sol</h5><div class="ws-chips fs-pick" data-k="floor">${FLOORS.map((f) => `<button data-v="${f.id}" class="${(w.floor ?? 'none') === f.id ? 'on' : ''}">${f.label}</button>`).join('')}</div>${tog('removeFloor', 'Déposer l\u2019ancien sol')}${tog('skirting', 'Plinthes neuves')}</div>
+      <div class="ws-sec"><h5>Faïence</h5>${seg('tiling', [{ v: 'none', l: 'Aucune' }, { v: 'half', l: 'Mi-hauteur' }, { v: 'full', l: 'Toute hauteur' }], w.tiling ?? 'none')}</div>
+      <div class="ws-sec"><h5>Plafond et menuiseries</h5>${tog('paintCeiling', 'Peinture du plafond')}${r.cornice ? tog('cornice', 'Peinture des corniches') : ''}${r.doors.length ? tog('doors', 'Portes neuves') : ''}${r.windows.length ? tog('windows', 'Fenêtres neuves') : ''}</div>
+      <button class="btn secondary fs-quote">${ic('receipt', 16)}Voir le devis détaillé</button>
+    </div>`
+  host.classList.add('show', 'finish')
+  const apply = (nw: RoomWorks) => {
+    const before = totals(p).ttc
+    p.works = { ...(p.works ?? {}), [r.id]: nw }
+    persist()
+    viewer?.show(p, false)
+    renderFinishSheet(host, r.id, totals(p).ttc - before)
+  }
+  host.querySelector<HTMLButtonElement>('.ws-x')!.onclick = () => renderFinishSheet(host, null)
+  host.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) => (b.onclick = () => { const pr = PRESETS.find((x) => x.id === b.dataset.preset)!; apply({ ...pr.works(r), wallColor: w.wallColor }) }))
+  host.querySelectorAll<HTMLInputElement>('[data-t]').forEach((i) => (i.onchange = () => apply({ ...w, [i.dataset.t!]: i.checked })))
+  host.querySelectorAll<HTMLButtonElement>('.fs-swatches button').forEach((b) => (b.onclick = () => apply({ ...w, wallColor: b.dataset.c, paintWalls: true })))
+  host.querySelectorAll<HTMLElement>('.ws-seg, .fs-pick').forEach((g) => g.querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => apply({ ...w, [g.dataset.k!]: b.dataset.v }))))
+  host.querySelector<HTMLButtonElement>('.fs-quote')!.onclick = () => $<HTMLButtonElement>('.tabs button[data-tab="quote"]').click()
+}
