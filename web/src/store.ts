@@ -15,5 +15,11 @@ export function validateProject(data: unknown): Project {
   if (!p || p.format !== 'bat3d' || !Array.isArray(p.rooms)) throw new Error("Ce fichier n'est pas un projet 3DBat (.bat3d.json)")
   p.equipments ??= []
   p.networks ??= []
+  // Anciennes versions de l'app iPhone : zones de RoomPlan rangées dans "sections" (conflit avec les lignes de coupe)
+  const raw = (p as unknown as { sections?: unknown[] }).sections
+  if (Array.isArray(raw) && raw.some((x) => x && typeof x === 'object' && 'center' in x && !('a' in x))) {
+    p.zones = [...(p.zones ?? []), ...(raw.filter((x) => x && typeof x === 'object' && 'center' in x) as NonNullable<Project['zones']>)]
+    p.sections = raw.filter((x) => !(x && typeof x === 'object' && 'center' in x)) as Project['sections']
+  }
   return p
 }

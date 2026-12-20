@@ -33,13 +33,19 @@ export interface BomLine { item: string; qty: number; unit: string; note?: strin
 
 export function finishesBom(p: Project): BomLine[] {
   const s = { ...defaultSettings, ...p.settings }
-  let wallNet = 0, floor = 0, skirting = 0
+  let wallNet = 0, floor = 0, skirting = 0, cornice = 0
   for (const r of p.rooms) {
     const m = roomMetrics(r)
     wallNet += m.wallNet; floor += m.floorArea ?? 0; skirting += m.skirting
+    if (r.cornice) cornice += m.perimeter
   }
+  // Niches : fond + 4 tableaux à peindre en plus
+  let nicheArea = 0
+  for (const n of p.niches ?? []) nicheArea += 2 * n.d * (n.w + n.h)
+  wallNet += nicheArea
   const waste = 1 + s.floorWaste / 100
-  return [
+  const extra: BomLine[] = cornice ? [{ item: 'Corniches (moulure de plafond)', qty: cornice * 1.1, unit: 'm', note: 'chute 10 %' }] : []
+  return [...extra,
     { item: 'Peinture murs', qty: (wallNet * s.coats) / s.paintCoverage, unit: 'L', note: `${s.coats} couches, ${s.paintCoverage} m²/L, ${wallNet.toFixed(1)} m²` },
     { item: 'Peinture plafonds', qty: (floor * s.coats) / s.paintCoverage, unit: 'L', note: `${floor.toFixed(1)} m²` },
     { item: 'Revêtement de sol', qty: floor * waste, unit: 'm²', note: `chute ${s.floorWaste} %` },
@@ -196,6 +202,7 @@ export function structureBom(p: Project): BomLine[] {
   if (n('Porte', 'cloison')) lines.push({ item: 'Portes intérieures', qty: n('Porte', 'cloison'), unit: 'u' })
   if (n('Porte', 'extérieur')) lines.push({ item: 'Portes donnant sur l\'extérieur ou le palier', qty: n('Porte', 'extérieur'), unit: 'u' })
   if (n('Fenêtre')) lines.push({ item: 'Fenêtres', qty: n('Fenêtre'), unit: 'u', note: 'détail dans le tableau des menuiseries' })
+  for (const nc of p.niches ?? []) lines.push({ item: `Niche${nc.label && !nc.label.startsWith('Détectée') ? ' ' + nc.label : ''}`, qty: 1, unit: 'u', note: `${Math.round(nc.w * 100)} × ${Math.round(nc.h * 100)} cm, profondeur ${Math.round(nc.d * 100)} cm, à ${Math.round(nc.b * 100)} cm du sol` })
   if ((p.furniture ?? []).length) lines.push({ item: 'Mobilier et équipements posés', qty: (p.furniture ?? []).length, unit: 'u' })
   return lines
 }

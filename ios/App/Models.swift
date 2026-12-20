@@ -13,7 +13,7 @@ struct Bat3DProject: Codable, Identifiable, Hashable {
     var rooms: [RoomData]
     var hasModel: Bool
     /// Zones reconnues par RoomPlan (cuisine, chambre…), pour nommer et découper les pièces
-    var sections: [SectionData]? = nil
+    var zones: [SectionData]? = nil
     /// Maillage LiDAR brut (niches, corniches), en coordonnées monde
     var mesh: MeshData? = nil
 }

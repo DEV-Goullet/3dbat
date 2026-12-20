@@ -1,7 +1,7 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
 import type { Project, Section, LayerKind } from './types'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, type WallPiece, type WallFrame } from './arch'
+import { wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
@@ -92,6 +92,20 @@ export function planSvg(p: Project, o: PlanOpts): string {
     out.push(`<g ${o.ids ? `data-id="${id}" class="wall"` : ''} fill="${sel ? '#f59e0b' : wallFill}">`)
     for (const q of list) out.push(`<polygon points="${pts(q)}"/>`)
     out.push('</g>')
+  }
+
+  // Niches (renfoncements) creusées dans les murs, et corniches en pointillé (au-dessus du plan de coupe)
+  for (const pc of pieces) for (const c of nichesOnPiece(p, pc)) {
+    const o0 = c.side === 0 ? pc.off0 : pc.off1 - c.d, o1 = c.side === 0 ? pc.off0 + c.d : pc.off1
+    const q = segQuad(pc, c.s0, c.s1, o0, o1)
+    const sel = c.id === o.sel
+    out.push(`<polygon ${o.ids ? `data-id="${c.id}" class="niche"` : ''} points="${pts(q)}" fill="${pr ? '#fff' : '#fdf4e3'}" stroke="${sel ? '#10b981' : wallStroke}" stroke-width="${n3(fs * (sel ? 0.12 : 0.05))}" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.12)}"/>`)
+  }
+  for (const f of frames) {
+    const c = p.rooms[f.i].cornice
+    if (!c) continue
+    const a = { x: f.a.x - f.n.x * c.d, z: f.a.z - f.n.z * c.d }, b = { x: f.b.x - f.n.x * c.d, z: f.b.z - f.n.z * c.d }
+    out.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}" stroke="${pr ? '#555' : '#a16207'}" stroke-width="${n3(fs * 0.04)}" stroke-dasharray="${n3(fs * 0.5)} ${n3(fs * 0.15)} ${n3(fs * 0.1)} ${n3(fs * 0.15)}"/>`)
   }
 
   // Ouvertures
@@ -516,8 +530,22 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
     if (ops.some((x) => Math.min(x.s1, s1) - Math.max(x.s0, s0) > 0.5 * (s1 - s0))) continue
     ops.push({ s0, s1, y0: Math.max(0, y0), y1: Math.min(H, y0 + o.height), kind: o.category })
   }
+  for (const n of p.niches ?? []) {
+    if (n.wallId !== wallId) continue
+    ops.push({ s0: Math.max(0, n.s - n.w / 2), s1: Math.min(L, n.s + n.w / 2), y0: n.b, y1: Math.min(H, n.b + n.h), kind: 'niche' })
+  }
+  const cor = p.rooms[f.i].cornice
+  if (cor) {
+    out.push(R(0, L, H - cor.h, H, `fill="${pr ? '#eee' : '#fef3c7'}" stroke="${lineC}" stroke-width="${n3(sw * 0.8)}"`))
+    out.push(R(0, L, H - cor.h * 0.45, H, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.6)}"`))
+    out.push(`<text x="${n3(L / 2)}" y="${n3(Y(H - cor.h / 2))}" font-size="${n3(fs * 0.6)}" text-anchor="middle" dominant-baseline="central" fill="${pr ? '#333' : '#a16207'}">Corniche ${fm(cor.h)} × ${fm(cor.d)}</text>`)
+  }
   for (const o of ops) {
-    if (o.kind === 'window') {
+    if (o.kind === 'niche') {
+      out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#ddd' : '#e7e0d4'}" stroke="${lineC}" stroke-width="${n3(sw * 1.2)}"`))
+      out.push(R(o.s0 + 0.04, o.s1 - 0.04, o.y0 + 0.04, o.y1 - 0.04, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.5)}" stroke-dasharray="${n3(fs * 0.2)} ${n3(fs * 0.1)}"`))
+      out.push(`<text x="${n3((X(o.s0) + X(o.s1)) / 2)}" y="${n3(Y((o.y0 + o.y1) / 2))}" font-size="${n3(fs * 0.6)}" text-anchor="middle" dominant-baseline="central" fill="${pr ? '#333' : '#78350f'}">Niche</text>`)
+    } else if (o.kind === 'window') {
       out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#fff' : '#cffafe'}" stroke="${lineC}" stroke-width="${n3(sw * 1.4)}"`))
       out.push(R(o.s0 + 0.05, o.s1 - 0.05, o.y0 + 0.05, o.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`))
       const xm = (X(o.s0) + X(o.s1)) / 2

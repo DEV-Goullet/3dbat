@@ -305,3 +305,25 @@ export function nearestWall(p: Project, pt: P2, maxDist = 0.6) {
   }
   return best
 }
+
+export interface NicheCut { id: string; s0: number; s1: number; y0: number; y1: number; side: 0 | 1; d: number }
+
+/** Niches qui creusent ce tronçon de mur (côté off0 ou off1). */
+export function nichesOnPiece(p: Project, pc: WallPiece): NicheCut[] {
+  if (!p.niches?.length) return []
+  const frames = wallFrames(p)
+  const out: NicheCut[] = []
+  for (const n of p.niches) {
+    const f = frames.find((x) => x.w.id === n.wallId)
+    if (!f) continue
+    const P = { x: f.a.x + f.u.x * n.s, z: f.a.z + f.u.z * n.s }
+    if (Math.abs(f.u.x * pc.u.x + f.u.z * pc.u.z) < 0.98) continue
+    const sp = dot(sub(P, pc.a), pc.u), dp = dot(sub(P, pc.a), pc.n)
+    const side = Math.abs(dp - pc.off0) < 0.08 ? 0 : Math.abs(dp - pc.off1) < 0.08 ? 1 : -1
+    if (side < 0) continue
+    const s0 = Math.max(pc.s0, sp - n.w / 2), s1 = Math.min(pc.s1, sp + n.w / 2)
+    if (s1 - s0 < 0.02) continue
+    out.push({ id: n.id, s0, s1, y0: n.b, y1: n.b + n.h, side: side as 0 | 1, d: Math.min(n.d, pc.t - 0.02) })
+  }
+  return out
+}

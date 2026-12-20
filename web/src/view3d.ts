@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import type { Project } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
-import { wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, type WallPiece, type Collider } from './arch'
+import { wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 
@@ -28,8 +28,27 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
   const sillMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.6 })
   const wallMeshes: THREE.Mesh[] = []
 
-  const boxOn = (pc: WallPiece, s0: number, s1: number, y0: number, y1: number, m: THREE.Material | THREE.Material[], off0 = pc.off0, off1 = pc.off1, isWall = false) => {
+  const nicheMat = new THREE.MeshStandardMaterial({ color: 0xe7e0d4, roughness: 0.95 })
+  const nicheMats = [nicheMat, nicheMat, nicheMat, nicheMat, nicheMat, nicheMat]
+  const cutsOf = new Map<WallPiece, NicheCut[]>()
+  const boxOn = (pc: WallPiece, s0: number, s1: number, y0: number, y1: number, m: THREE.Material | THREE.Material[], off0 = pc.off0, off1 = pc.off1, isWall = false, cuts?: NicheCut[]): THREE.Mesh | null => {
     if (s1 - s0 < 0.002 || y1 - y0 < 0.002 || off1 - off0 < 0.002) return null
+    if (isWall) {
+      if (!cutsOf.has(pc)) cutsOf.set(pc, nichesOnPiece(p, pc))
+      const list = (cuts ?? cutsOf.get(pc)!).filter((c) => c.s1 > s0 + 0.002 && c.s0 < s1 - 0.002 && c.y1 > y0 + 0.002 && c.y0 < y1 - 0.002)
+      if (list.length) {
+        const c = list[0], rest = list.slice(1)
+        const a = Math.max(s0, c.s0), b = Math.min(s1, c.s1), ya = Math.max(y0, c.y0), yb = Math.min(y1, c.y1)
+        boxOn(pc, s0, a, y0, y1, m, off0, off1, true, rest)
+        boxOn(pc, b, s1, y0, y1, m, off0, off1, true, rest)
+        boxOn(pc, a, b, y0, ya, m, off0, off1, true, rest)
+        boxOn(pc, a, b, yb, y1, m, off0, off1, true, rest)
+        // fond de la niche : mur aminci
+        if (c.side === 0) boxOn(pc, a, b, ya, yb, nicheMats, off0 + c.d, off1, true, rest)
+        else boxOn(pc, a, b, ya, yb, nicheMats, off0, off1 - c.d, true, rest)
+        return null
+      }
+    }
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(s1 - s0, y1 - y0, off1 - off0), m)
     const c = at(pc, (s0 + s1) / 2, (off0 + off1) / 2)
     mesh.position.set(c.x, (y0 + y1) / 2, c.z)
@@ -121,6 +140,22 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
       tech.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: def?.color ?? '#000' })))
     }
     group.add(tech)
+  }
+  // corniches : profil en deux gradins le long de chaque mur
+  const corniceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 })
+  for (const f of wallFrames(p)) {
+    const c = p.rooms[f.i].cornice
+    if (!c || c.h <= 0 || c.d <= 0) continue
+    const nIn = { x: -f.n.x, z: -f.n.z }
+    for (const [hh, dd] of [[c.h, c.d * 0.45], [c.h * 0.45, c.d]]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(f.L, hh, dd), corniceMat)
+      const mid = { x: (f.a.x + f.b.x) / 2 + nIn.x * dd / 2, z: (f.a.z + f.b.z) / 2 + nIn.z * dd / 2 }
+      m.position.set(mid.x, f.h - hh / 2, mid.z)
+      m.rotation.y = Math.atan2(-f.u.z, f.u.x)
+      m.castShadow = true
+      m.userData.wallId = f.w.id
+      group.add(m)
+    }
   }
   group.userData.wallMeshes = wallMeshes
   return group
@@ -302,6 +337,13 @@ export class Viewer3D {
     const size = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 3)
     this.controls.target.set(cx, 0, cz)
     this.camera.position.set(cx, size * 1.6, cz + 0.01)
+  }
+
+  private lidar: THREE.Object3D | null = null
+  setLidar(obj: THREE.Object3D | null) {
+    if (this.lidar) this.scene.remove(this.lidar)
+    this.lidar = obj
+    if (obj) this.scene.add(obj)
   }
 
   setTech(on: boolean) {

@@ -30,7 +30,26 @@ export interface Room {
   openings: Surface[]
   floors: Surface[]
   objects: ObjectItem[]
+  /** corniche au plafond : hauteur et débord (m) */
+  cornice?: { h: number; d: number } | null
 }
+
+/** Renfoncement dans un mur (niche, coffrage creux). s = centre le long du mur depuis son début. */
+export interface Niche {
+  id: string
+  wallId: string
+  s: number
+  w: number
+  h: number
+  /** hauteur du bas de la niche */
+  b: number
+  /** profondeur */
+  d: number
+  label?: string
+}
+
+export interface MeshData { vertexCount: number; triangleCount: number; positions: string; indices: string }
+export interface SectionHint { label: string; center: number[]; story: number }
 
 export type LayerKind = 'elec' | 'plumb'
 
@@ -108,6 +127,12 @@ export interface Project {
   settings?: Settings
   furniture?: Furniture[]
   sections?: Section[]
+  niches?: Niche[]
+  /** zones reconnues par RoomPlan (cuisine, chambre…) */
+  zones?: SectionHint[]
+  /** maillage LiDAR brut envoyé par l'app (coordonnées monde) ; rangé à part dans IndexedDB à l'import */
+  mesh?: MeshData | null
+  meshInfo?: { triangles: number; vertices: number } | null
   /** épaisseur imposée par mur (id du mur -> m) */
   wallThickness?: Record<string, number>
   openingProps?: Record<string, OpeningProps>

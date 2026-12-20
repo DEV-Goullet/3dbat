@@ -236,3 +236,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .chip { font-size: 13px; padding: 6px 11px; border-radius: 999px; background: var(--sand-2); box-shadow: none; }
 .chip b { background: #fff; border-radius: 999px; padding: 0 6px; margin-left: 2px; font-size: 11px; }
 .chip.active { background: var(--sun); color: var(--bark); box-shadow: 0 3px 0 var(--sun-d); }
+.check-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; }
+.check-row input { width: 20px; height: 20px; }
+.lidar-btn { background: linear-gradient(135deg, #f5f3ff, #ede9fe); }

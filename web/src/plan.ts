@@ -14,6 +14,7 @@ export type Tool =
   | { kind: 'room' }
   | { kind: 'opening'; cat: 'door' | 'window' | 'opening' }
   | { kind: 'measure' }
+  | { kind: 'niche' }
 
 const NS = 'http://www.w3.org/2000/svg'
 const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: Element) => {
@@ -230,6 +231,20 @@ export class PlanEditor {
       this.changed()
       return
     }
+    if (t.kind === 'niche') {
+      const nw = nearestWall(p, w, 0.8)
+      if (!nw) return
+      const f = nw.f
+      const nwid = Math.min(0.6, f.L - 0.1)
+      const s = Math.max(0.05 + nwid / 2, Math.min(f.L - nwid / 2 - 0.05, nw.s))
+      const n = { id: crypto.randomUUID(), wallId: f.w.id, s, w: nwid, h: Math.min(1.0, f.h - 0.2), b: Math.min(1.0, Math.max(0, f.h - 1.2)), d: 0.15 }
+      p.niches = [...(p.niches ?? []), n]
+      this.setTool({ kind: 'select' })
+      this.onToolDone()
+      this.select(n.id)
+      this.changed()
+      return
+    }
     // sélection / déplacement
     const target = (e.target as Element).closest('[data-id]')
     if (target) {
@@ -402,6 +417,7 @@ export class PlanEditor {
     p.networks = (p.networks ?? []).filter((n) => n.id !== id)
     p.furniture = (p.furniture ?? []).filter((f) => f.id !== id)
     p.sections = (p.sections ?? []).filter((s) => s.id !== id)
+    p.niches = (p.niches ?? []).filter((n) => n.id !== id)
     for (const r of p.rooms) {
       r.doors = r.doors.filter((s) => s.id !== id)
       r.windows = r.windows.filter((s) => s.id !== id)

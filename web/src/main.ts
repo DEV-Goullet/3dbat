@@ -11,6 +11,8 @@ import * as cloud from './cloud'
 import { FURNITURE, furnDef, ensureFurniture } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
+import { stashMesh, loadMesh, detectFromMesh, meshObject } from './mesh'
+import { splitRoom } from './split'
 import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -162,6 +164,7 @@ function openProject(id: string | null) {
   editor.select(null)
   editor.fit()
   refreshTab()
+  if (typeof renderTools === 'function') renderTools()
 }
 
 function addProject(p: Project) {
@@ -196,7 +199,14 @@ const onImport = async (e: Event) => {
   input.value = ''
   if (!file) return
   try {
-    addProject(validateProject(JSON.parse(await file.text())))
+    const p = validateProject(JSON.parse(await file.text()))
+    await stashMesh(p).catch(() => { delete p.mesh })
+    addProject(p)
+    const big = p.rooms.length === 1 && (roomMetrics(p.rooms[0]).floorArea ?? 0) > 30
+    if (big || p.meshInfo) setTimeout(() => alert([
+      big ? `Le scan contient une seule grande pièce. Touchez-la puis « ✂️ Découper en pièces » pour la séparer en pièces.` : '',
+      p.meshInfo ? `Le maillage LiDAR est reçu. Dans Construire, touchez « ✨ Détecter niches et corniches ».` : '',
+    ].filter(Boolean).join('\n\n')), 300)
   } catch (err) {
     alert((err as Error).message)
   }
@@ -222,8 +232,12 @@ function refreshTab() {
     const first = !viewer
     viewer ??= new Viewer3D($('#view3dHost'))
     ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
-    viewer.show(p, first || viewerProject !== p?.id)
+    const changedProj = first || viewerProject !== p?.id
+    viewer.show(p, changedProj)
     viewerProject = p?.id ?? null
+    const lb = $<HTMLButtonElement>('#v3dLidar')
+    lb.hidden = !p?.meshInfo
+    if (changedProj) { lidarOn = false; lb.classList.remove('active'); viewer.setLidar(null) }
     updateCutRanges()
   }
   if (tab === 'sections') renderSections()
@@ -259,7 +273,9 @@ function renderTools() {
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'door' ? 'active' : ''}" data-kind="opening" data-cat="door">🚪 Porte</button>
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'window' ? 'active' : ''}" data-kind="opening" data-cat="window">🪟 Fenêtre</button>
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'opening' ? 'active' : ''}" data-kind="opening" data-cat="opening">⬜ Baie</button>
+        <button class="tool ${active('niche')}" data-kind="niche" title="Renfoncement creusé dans un mur">🕳️ Niche</button>
       </div>
+      ${current()?.meshInfo ? `<button class="tool lidar-btn" id="lidarDetect"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">✨</span>Détecter niches et corniches (LiDAR)</button>` : ''}
       <button class="tool ${active('section')}" data-kind="section"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">A</span>Ligne de coupe</button>
       ${st ? `<div class="group-title">Épaisseur des murs</div>
       <div class="thick"><label>Extérieurs<input id="wExt" type="number" min="5" max="80" step="1" value="${Math.round((st.wallExt ?? 0.2) * 100)}"> cm</label>
@@ -281,11 +297,11 @@ function renderTools() {
     html += nets.map((d) => `<button class="tool ${active('network', d.type)}" data-kind="network" data-type="${d.type}" title="${d.detail}"><span class="swatch" style="background:${d.color}"></span>${d.label}</button>`).join('')
   }
   host.innerHTML = html
-  host.querySelectorAll<HTMLButtonElement>('.tool, .ftool').forEach((b) =>
+  host.querySelectorAll<HTMLButtonElement>('.tool[data-kind], .ftool').forEach((b) =>
     b.addEventListener('click', () => {
       const kind = b.dataset.kind!
       if (kind === 'select') editor.setTool({ kind: 'select' })
-      else if (kind === 'room' || kind === 'section') editor.setTool({ kind })
+      else if (kind === 'room' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
       else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening' })
       else if (kind === 'furniture') editor.setTool({ kind, type: b.dataset.type! })
       else editor.setTool({ kind: kind as 'equipment' | 'network', type: b.dataset.type!, layer: layer as LayerKind })
@@ -293,6 +309,21 @@ function renderTools() {
       updateHint()
     }),
   )
+  const ld = host.querySelector<HTMLButtonElement>('#lidarDetect')
+  if (ld) ld.onclick = async () => {
+    const p = current()
+    if (!p) return
+    const m = await loadMesh(p.id)
+    if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez ici le fichier .bat3d.json reçu de l'iPhone."); return }
+    const d = detectFromMesh(p, m)
+    p.niches = [...(p.niches ?? []), ...d.niches]
+    for (const c of d.cornices) { const r = p.rooms.find((x) => x.id === c.roomId); if (r && !r.cornice) r.cornice = { h: c.h, d: c.d } }
+    persist()
+    editor.render()
+    alert(d.niches.length || d.cornices.length
+      ? `✨ Trouvé : ${d.niches.length} niche(s) et ${d.cornices.length} pièce(s) avec corniche.\nVérifiez-les en les touchant sur le plan (annulable avec ↶).`
+      : "Rien de net trouvé dans le maillage. Vous pouvez ajouter une niche avec « 🕳️ Niche » ou cocher la corniche dans la fiche d'une pièce.")
+  }
   const thick = (id: string, key: 'wallExt' | 'wallInt') => {
     const i = host.querySelector<HTMLInputElement>(id)
     if (!i) return
@@ -357,6 +388,7 @@ function renderInspector() {
   const room = p.rooms.find((r) => r.id === id)
   const wallRoom = p.rooms.find((r) => r.walls.some((w) => w.id === id))
   const opRoom = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((x) => x.id === id))
+  const niche = p.niches?.find((n) => n.id === id)
   const cm = (v: number) => Math.round(v * 100)
   const num = (sel: string, fn: (v: number) => void) => { const i = host.querySelector<HTMLInputElement>(sel); if (i) i.onchange = () => { fn(+i.value); persist(); editor.render(); renderInspector() } }
   let del = true
@@ -408,14 +440,38 @@ function renderInspector() {
     $<HTMLInputElement>('#sN').onchange = (e) => { sec.name = (e.target as HTMLInputElement).value || sec.name; persist(); editor.render() }
     $('#sFlip').onclick = () => { const a = sec.a; sec.a = sec.b; sec.b = a; persist(); editor.render() }
     $('#sSee').onclick = () => { selectedSection = sec.id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
+  } else if (niche) {
+    host.innerHTML = `<h4>🕳️ ${esc(niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche')}</h4>
+      ${niche.label?.startsWith('Détectée') ? '<p class="note">✨ Trouvée par le LiDAR : vérifiez les mesures.</p>' : ''}
+      <div class="grid2">
+        <label>Largeur (cm)<input id="nW" type="number" value="${cm(niche.w)}"></label>
+        <label>Hauteur (cm)<input id="nH" type="number" value="${cm(niche.h)}"></label>
+        <label>Depuis le sol (cm)<input id="nB" type="number" value="${cm(niche.b)}"></label>
+        <label>Profondeur (cm)<input id="nD" type="number" value="${cm(niche.d)}"></label>
+      </div>
+      <label>Nom <input id="nL" value="${esc(niche.label && !niche.label.startsWith('Détectée') ? niche.label : '')}" placeholder="ex. niche derrière les WC"></label>
+      <button id="insDel" class="danger">Supprimer</button>`
+    num('#nW', (v) => { niche.w = Math.max(0.1, v / 100) })
+    num('#nH', (v) => { niche.h = Math.max(0.05, v / 100) })
+    num('#nB', (v) => { niche.b = Math.max(0, v / 100) })
+    num('#nD', (v) => { niche.d = Math.max(0.02, v / 100) })
+    $<HTMLInputElement>('#nL').onchange = (e) => { niche.label = (e.target as HTMLInputElement).value || undefined; persist(); renderInspector() }
   } else if (room) {
     const m = roomMetrics(room)
     host.innerHTML = `<h4>🏠 ${esc(room.name)}</h4>
       <label>Nom <input id="rN" value="${esc(room.name)}"></label>
       <label>Hauteur sous plafond (cm)<input id="rH" type="number" value="${cm(m.height)}"></label>
       <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
+      <label class="check-row"><input id="rC" type="checkbox" ${room.cornice ? 'checked' : ''}> Corniche au plafond</label>
+      ${room.cornice ? `<div class="grid2"><label>Hauteur (cm)<input id="rCh" type="number" value="${cm(room.cornice.h)}"></label><label>Saillie (cm)<input id="rCd" type="number" value="${cm(room.cornice.d)}"></label></div>` : ''}
+      ${room.walls.length > 4 && (m.floorArea ?? 0) > 20 ? '<button id="rSplit" class="big-leaf wide">✂️ Découper en pièces</button>' : ''}
       <button id="insDel" class="danger">Supprimer la pièce</button>`
     $<HTMLInputElement>('#rN').onchange = (e) => { room.name = (e.target as HTMLInputElement).value || room.name; persist(); editor.render(); renderInspector() }
+    host.querySelector<HTMLInputElement>('#rC')!.onchange = (e) => { room.cornice = (e.target as HTMLInputElement).checked ? { h: 0.1, d: 0.08 } : null; persist(); editor.render(); renderInspector() }
+    num('#rCh', (v) => { room.cornice = { ...room.cornice!, h: Math.max(0.02, v / 100) } })
+    num('#rCd', (v) => { room.cornice = { ...room.cornice!, d: Math.max(0.01, v / 100) } })
+    const spb = host.querySelector<HTMLButtonElement>('#rSplit')
+    if (spb) spb.onclick = () => splitRoomUI(room.id)
     num('#rH', (v) => {
       const H = Math.max(1.5, v / 100)
       for (const w of room.walls) { const b0 = w.transform[13] - w.height / 2; w.height = H; w.transform[13] = b0 + H / 2 }
@@ -476,6 +532,17 @@ function renderInspector() {
   }
 }
 
+function splitRoomUI(id: string) {
+  const p = current()
+  if (!p) return
+  const n = splitRoom(p, id)
+  if (!n) { alert("Je n'ai pas trouvé de cloisons qui ferment des pièces dans ce scan. Vous pouvez redessiner les pièces avec « Dessiner une pièce ».") ; return }
+  persist()
+  editor.select(null)
+  editor.render()
+  alert(`✂️ ${n} pièces créées. Touchez chacune pour vérifier son nom (annulable avec ↶).`)
+}
+
 // Fiche de l'élément sélectionné : dans le panneau de gauche sur iPad et PC, en tiroir repliable en bas sur téléphone.
 let lastInspected: string | null = null
 const isPhone = () => window.innerWidth <= 760
@@ -529,6 +596,17 @@ $('#v3dDims').addEventListener('click', (e) => {
   updateDimChip(null)
 })
 $('#v3dTech').addEventListener('click', (e) => { if (!viewer) return; v3().setTech(!v3().showTech); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showTech) })
+let lidarOn = false
+$('#v3dLidar').addEventListener('click', async (e) => {
+  const p = current(), b = e.currentTarget as HTMLElement
+  if (!viewer || !p) return
+  lidarOn = !lidarOn
+  b.classList.toggle('active', lidarOn)
+  if (!lidarOn) { v3().setLidar(null); return }
+  const m = await loadMesh(p.id)
+  if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez le fichier .bat3d.json reçu de l'iPhone ici."); lidarOn = false; b.classList.remove('active'); return }
+  v3().setLidar(meshObject(p, m))
+})
 $('#v3dCut').addEventListener('click', (e) => { const on = $('#cutPanel').classList.toggle('show'); $('#cutPanel').classList.remove('folded'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
 $('#cutFold').addEventListener('click', () => $('#cutPanel').classList.toggle('folded'))
 $('#cutClose').addEventListener('click', () => { $('#cutPanel').classList.remove('show'); $('#v3dCut').classList.remove('active') })

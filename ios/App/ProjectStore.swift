@@ -58,7 +58,7 @@ final class ProjectStore: ObservableObject {
         let rooms = result.rooms
         var project = Bat3DProject(id: UUID(), name: name, createdAt: Date(), rooms: [], hasModel: false)
         project.mesh = result.mesh
-        project.sections = rooms.flatMap { $0.sections.map(SectionData.init) }
+        project.zones = rooms.flatMap { $0.sections.map(SectionData.init) }
         try? FileManager.default.createDirectory(at: folder(project), withIntermediateDirectories: true)
         var finalRooms = rooms
         if rooms.count > 1 {
