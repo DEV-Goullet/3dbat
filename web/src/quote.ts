@@ -40,6 +40,8 @@ export interface QuoteData {
   off?: string[]
   extra?: QuoteExtra[]
   planning?: boolean
+  /** joindre le plan coté et les images 3D avant / après */
+  annex?: boolean
 }
 
 export interface Company { name?: string; address?: string; siret?: string; phone?: string; email?: string; insurance?: string }
@@ -352,6 +354,7 @@ export function renderQuote(host: HTMLElement, p: Project, save: () => void, ope
           <div class="q-tl small">Acompte ${q.deposit ?? 30} %<span>${eur(t.deposit)}</span></div>
           <button class="btn primary lg" id="qPdf">${ic('filedown', 18)}Devis PDF</button>
           <label class="chk"><input type="checkbox" id="qPlan" ${q.planning !== false ? 'checked' : ''}> Joindre le planning</label>
+          <label class="chk"><input type="checkbox" id="qAnnex" ${q.annex !== false ? 'checked' : ''}> Joindre le plan et la 3D avant / après</label>
         </div>
         <div class="q-plan">
           <h3>${ic('clipboard', 16)} Ordre des travaux</h3>
@@ -434,6 +437,7 @@ export function renderQuote(host: HTMLElement, p: Project, save: () => void, ope
   }))
   host.querySelectorAll<HTMLButtonElement>('[data-tva]').forEach((b) => b.addEventListener('click', () => { q.tva = +b.dataset.tva!; rerender() }))
   host.querySelector<HTMLInputElement>('#qPlan')!.addEventListener('change', (e) => { q.planning = (e.target as HTMLInputElement).checked; save() })
+  host.querySelector<HTMLInputElement>('#qAnnex')!.addEventListener('change', (e) => { q.annex = (e.target as HTMLInputElement).checked; save() })
   host.querySelector<HTMLButtonElement>('#qCompany')!.addEventListener('click', () => openCompany(() => renderQuote(host, p, save, open3d)))
   host.querySelectorAll<HTMLButtonElement>('#qPdf, [data-pdf]').forEach((b) => b.addEventListener('click', () => {
     if (!q.number) { q.number = defaultNumber(); save() }
@@ -473,7 +477,7 @@ function openCompany(done: () => void) {
 
 // ---------- Devis imprimé ----------
 
-export function quoteHtml(p: Project): string {
+export function quoteHtml(p: Project, annex?: { plan: string; before: string; after: string }): string {
   const q = p.quote ?? {}
   const lines = quoteLines(p).filter((l) => l.on && l.qty > 0)
   const t = totals(p, quoteLines(p))
@@ -517,16 +521,37 @@ export function quoteHtml(p: Project): string {
       <p>Quantités établies d'après le relevé 3D du logement, à confirmer lors de la visite technique.</p>
     </div>
     <div class="qd-sign"><div>L'entreprise</div><div>Le client : date et signature, précédées de la mention « Bon pour accord »</div></div>
-  </div>`
+  </div>${annex ? `
+  <div class="q-doc qd-annex">
+    <div class="qd-ah"><b>Annexe 1</b> · Plan coté du logement <span>${esc(q.number ?? '')}</span></div>
+    <div class="qd-planimg">${annex.plan}</div>
+    <div class="sm">Plan établi d'après le relevé 3D, cotes en mètres. Échelle indicative.</div>
+  </div>
+  <div class="q-doc qd-annex">
+    <div class="qd-ah"><b>Annexe 2</b> · Le logement avant et après les travaux <span>${esc(q.number ?? '')}</span></div>
+    <div class="qd-shot"><img src="${annex.before}" alt=""><span>Avant travaux</span></div>
+    <div class="qd-shot"><img src="${annex.after}" alt=""><span class="a">Après travaux</span></div>
+    <div class="sm">Images de principe : teintes et matériaux indicatifs.</div>
+  </div>` : ''}`
 }
 
-export function printQuote(p: Project) {
+export async function printQuote(p: Project) {
+  let annex: { plan: string; before: string; after: string } | undefined
+  if (p.quote?.annex !== false && p.rooms.length) {
+    const { planSvg, planBox } = await import('./drawing')
+    const { snapshot3d } = await import('./view3d')
+    const b0 = planBox(p, 0.2)
+    const fs = Math.max(0.08, (2.4 * (b0.w * 1000 / 186)) / 1000)
+    const box = planBox(p, fs)
+    const plan = `<svg viewBox="${box.x} ${box.y} ${box.w} ${box.h}" width="100%" preserveAspectRatio="xMidYMid meet" font-family="Arial, sans-serif">${planSvg(p, { fs, print: true, furniture: true, sections: false })}</svg>`
+    try { annex = { plan, before: snapshot3d(p, false), after: snapshot3d(p, true) } } catch { annex = undefined }
+  }
   let root = document.getElementById('printRoot')
   if (!root) { root = document.createElement('div'); root.id = 'printRoot'; document.body.appendChild(root) }
   let style = document.getElementById('pageStyle')
   if (!style) { style = document.createElement('style'); style.id = 'pageStyle'; document.head.appendChild(style) }
   style.textContent = '@page { size: A4 portrait; margin: 12mm 12mm 14mm }'
-  root.innerHTML = quoteHtml(p)
+  root.innerHTML = quoteHtml(p, annex)
   document.body.classList.add('printing')
   const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done) }
   window.addEventListener('afterprint', done)

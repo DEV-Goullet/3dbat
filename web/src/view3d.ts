@@ -842,3 +842,37 @@ export class Viewer3D {
     this.camera.lookAt(target)
   }
 }
+
+/** Image 3D hors écran (vue maquette), pour les documents imprimés. */
+export function snapshot3d(p: Project, after: boolean, w = 1400, h = 900): string {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+  renderer.setSize(w, h, false)
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0xffffff)
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xc9cfcc, 1.9))
+  const b = archBounds(p)
+  const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2
+  const size = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 3)
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.bias = -0.0004
+  sun.shadow.normalBias = 0.03
+  const sc = sun.shadow.camera
+  sc.left = -size; sc.right = size; sc.top = size; sc.bottom = -size; sc.near = 0.5; sc.far = 60
+  sun.position.set(cx + 6, 14, cz + 9)
+  sun.target.position.set(cx, 0, cz)
+  scene.add(sun, sun.target)
+  const content = buildScene(p, { tech: false, after })
+  scene.add(content)
+  const cam = new THREE.PerspectiveCamera(50, w / h, 0.1, 200)
+  cam.position.set(cx + size * 0.45, size * 0.8, cz + size * 0.75)
+  cam.lookAt(cx, 0.4, cz)
+  renderer.render(scene, cam)
+  const url = renderer.domElement.toDataURL('image/jpeg', 0.88)
+  renderer.dispose()
+  renderer.forceContextLoss()
+  return url
+}
