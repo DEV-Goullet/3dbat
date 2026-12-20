@@ -1,4 +1,6 @@
+import '@fontsource-variable/inter'
 import './style.css'
+import { ic, hydrateIcons } from './icons'
 import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings } from './types'
 import { loadProjects, saveProjects, validateProject } from './store'
@@ -8,7 +10,7 @@ import { Viewer3D } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
-import { FURNITURE, furnDef, ensureFurniture } from './furniture'
+import { FURNITURE, furnDef, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { stashMesh, loadMesh, detectFromMesh, meshObject } from './mesh'
@@ -125,7 +127,7 @@ async function syncAll() {
 
 cloud.onUser((u) => {
   const btn = $<HTMLButtonElement>('#loginBtn')
-  btn.innerHTML = u ? '👤<span class="lbl"> Déconnexion</span>' : '👤<span class="lbl"> Se connecter</span>'
+  btn.innerHTML = u ? `${ic('logout')}<span class="lbl">Déconnexion</span>` : `${ic('user')}<span class="lbl">Se connecter</span>`
   btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Connexion Google pour retrouver vos projets partout'
   if (u) syncAll()
   else setSyncState('Local (non connecté)')
@@ -205,8 +207,8 @@ const onImport = async (e: Event) => {
     addProject(p)
     const big = p.rooms.length === 1 && (roomMetrics(p.rooms[0]).floorArea ?? 0) > 30
     if (big || p.meshInfo) setTimeout(() => alert([
-      big ? `Le scan contient une seule grande pièce. Touchez-la puis « ✂️ Découper en pièces » pour la séparer en pièces.` : '',
-      p.meshInfo ? `Le maillage LiDAR est reçu. Dans Construire, touchez « ✨ Détecter niches et corniches ».` : '',
+      big ? `Le scan contient une seule grande pièce. Touchez-la puis « Découper en pièces » pour la séparer en pièces.` : '',
+      p.meshInfo ? `Le maillage LiDAR est reçu. Dans Construire, touchez « Détecter niches et corniches ».` : '',
     ].filter(Boolean).join('\n\n')), 300)
   } catch (err) {
     alert((err as Error).message)
@@ -260,23 +262,36 @@ document.querySelectorAll<HTMLButtonElement>('.layer-switch button').forEach((b)
   }),
 )
 
+const thumbCache = new Map<string, string>()
+function furnThumb(type: string) {
+  let t = thumbCache.get(type)
+  if (!t) {
+    const f = newFurniture(type, 0, 0)
+    f.rot = 0
+    const m = Math.max(f.w, f.d) * 0.08
+    t = `<svg class="fthumb" viewBox="${-f.w / 2 - m} ${-f.d / 2 - m} ${f.w + 2 * m} ${f.d + 2 * m}">${furniturePlanSvg(f, {})}</svg>`
+    thumbCache.set(type, t)
+  }
+  return t
+}
+
 function renderTools() {
   document.getElementById('measureBtn')?.classList.toggle('on', editor.tool.kind === 'measure')
   const host = $('#toolList')
   const t = editor.tool
   const active = (kind: string, type?: string) => (t.kind === kind && (!type || (t as { type?: string }).type === type) ? 'active' : '')
-  let html = `<button class="tool ${active('select')}" data-kind="select"><span class="sym" style="border-color:#0c4a6e;color:#0c4a6e">✋</span>Déplacer, sélectionner</button>`
+  let html = `<button class="tool ${active('select')}" data-kind="select"><span class="sym">${ic('pointer')}</span>Sélectionner, déplacer</button>`
   if (layer === 'archi') {
     const st = current() ? settingsOf(current()!) : null
     html += `<div class="group-title">Construire</div>
-      <button class="tool ${active('room')}" data-kind="room"><span class="sym sq" style="border-color:#5c4a3d;color:#5c4a3d">⬛</span>Dessiner une pièce</button>
+      <button class="tool ${active('room')}" data-kind="room"><span class="sym">${ic('square')}</span>Dessiner une pièce</button>
       <div class="tool-row">
-        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'door' ? 'active' : ''}" data-kind="opening" data-cat="door">🚪 Porte</button>
-        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'window' ? 'active' : ''}" data-kind="opening" data-cat="window">🪟 Fenêtre</button>
-        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'opening' ? 'active' : ''}" data-kind="opening" data-cat="opening">⬜ Baie</button>
-        <button class="tool ${active('niche')}" data-kind="niche" title="Renfoncement creusé dans un mur">🕳️ Niche</button>
+        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'door' ? 'active' : ''}" data-kind="opening" data-cat="door">${ic('door', 16)}Porte</button>
+        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'window' ? 'active' : ''}" data-kind="opening" data-cat="window">${ic('window', 16)}Fenêtre</button>
+        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'opening' ? 'active' : ''}" data-kind="opening" data-cat="opening">${ic('bay', 16)}Baie</button>
+        <button class="tool ${active('niche')}" data-kind="niche" title="Renfoncement creusé dans un mur">${ic('niche', 16)}Niche</button>
       </div>
-      ${current()?.meshInfo ? `<button class="tool lidar-btn" id="lidarDetect"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">✨</span>Détecter niches et corniches (LiDAR)</button>` : ''}
+      ${current()?.meshInfo ? `<button class="tool lidar-btn" id="lidarDetect"><span class="sym accent">${ic('sparkles')}</span>Détecter niches et corniches</button>` : ''}
       <button class="tool ${active('section')}" data-kind="section"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">A</span>Ligne de coupe</button>
       ${st ? `<div class="group-title">Épaisseur des murs</div>
       <div class="thick"><label>Extérieurs<input id="wExt" type="number" min="5" max="80" step="1" value="${Math.round((st.wallExt ?? 0.2) * 100)}"> cm</label>
@@ -286,7 +301,7 @@ function renderTools() {
     let grp = ''
     for (const d of FURNITURE) {
       if (d.group !== grp) { if (grp) html += '</div>'; grp = d.group; html += `<div class="sub-title">${grp}</div><div class="furn-grid">` }
-      html += `<button class="ftool ${active('furniture', d.type)}" data-kind="furniture" data-type="${d.type}" title="${d.label}"><span>${d.icon}</span>${d.label}</button>`
+      html += `<button class="ftool ${active('furniture', d.type)}" data-kind="furniture" data-type="${d.type}" title="${d.label}">${furnThumb(d.type)}<span class="fl">${d.label}</span></button>`
     }
     html += '</div>'
     } else {
@@ -317,7 +332,7 @@ function renderTools() {
     const m = await loadMesh(p.id)
     if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez ici le fichier .bat3d.json reçu de l'iPhone."); return }
     const d = detectFromMesh(p, m)
-    if (!d.niches.length && !d.cornices.length) { alert("Rien de net trouvé dans le maillage. Touchez un mur puis « 🕳️ Ajouter une niche », ou choisissez une corniche dans la fiche d'une pièce."); return }
+    if (!d.niches.length && !d.cornices.length) { alert("Rien de net trouvé dans le maillage. Touchez un mur puis « Ajouter une niche », ou choisissez une corniche dans la fiche d'une pièce."); return }
     openDetectReview(p, d, (ns, cs) => {
       p.niches = [...(p.niches ?? []), ...ns]
       for (const c of cs) { const r = p.rooms.find((x) => x.id === c.roomId); if (r) r.cornice = { h: c.h, d: c.d } }
@@ -457,19 +472,19 @@ function renderInspector() {
     $('#fRot').onclick = () => { editor.rotateSelected(90); renderInspector() }
     $('#fDup').onclick = () => editor.duplicateSelected()
   } else if (sec) {
-    host.innerHTML = `<h4>✂️ ${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</h4>
+    host.innerHTML = `<h4>${ic('scissors')}${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</h4>
       <label>Nom <input id="sN" value="${esc(sec.name)}"></label>
-      <div class="row"><button id="sFlip">↔️ Inverser le regard</button><button id="sSee">👀 Voir</button></div>
+      <div class="row"><button id="sFlip">${ic('flip', 16)}Inverser le regard</button><button id="sSee">${ic('eye', 16)}Voir</button></div>
       <button id="insDel" class="danger">Supprimer</button>`
     $<HTMLInputElement>('#sN').onchange = (e) => { sec.name = (e.target as HTMLInputElement).value || sec.name; persist(); editor.render() }
     $('#sFlip').onclick = () => { const a = sec.a; sec.a = sec.b; sec.b = a; persist(); editor.render() }
     $('#sSee').onclick = () => { selectedSection = sec.id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
   } else if (niche) {
     const nm = niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche'
-    host.innerHTML = `<h4>🕳️ ${esc(nm)}</h4>
-      ${niche.label?.startsWith('Détectée') ? '<p class="note">✨ Trouvée par le LiDAR : vérifiez-la.</p>' : ''}
+    host.innerHTML = `<h4>${ic('niche')}${esc(nm)}</h4>
+      ${niche.label?.startsWith('Détectée') ? '<p class="note tag">Trouvée par le LiDAR : à vérifier</p>' : ''}
       <p><b>${cm(niche.w)} × ${cm(niche.h)} cm</b>, à ${cm(niche.b)} cm du sol<br>Profondeur ${cm(niche.d)} cm</p>
-      <button id="nEdit" class="big-leaf wide">✏️ Ajuster sur le mur</button>
+      <button id="nEdit" class="btn primary wide">${ic('pencil', 16)}Ajuster sur le mur</button>
       <details class="ne-exact"><summary>Mesures exactes</summary>
       <div class="grid2">
         <label>Largeur (cm)<input id="nW" type="number" value="${cm(niche.w)}"></label>
@@ -485,14 +500,14 @@ function renderInspector() {
     num('#nD', (v) => { niche.d = Math.max(0.02, v / 100) })
   } else if (room) {
     const m = roomMetrics(room)
-    host.innerHTML = `<h4>🏠 ${esc(room.name)}</h4>
+    host.innerHTML = `<h4>${ic('square')}${esc(room.name)}</h4>
       <label>Nom <input id="rN" value="${esc(room.name)}"></label>
       <label>Hauteur sous plafond (cm)<input id="rH" type="number" value="${cm(m.height)}"></label>
       <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
       <div class="sub-title">Corniche au plafond</div>
       <div class="cor-chips">${CORNICES.map((c, k) => `<button data-c="${k}" class="${(c ? room.cornice && Math.abs(room.cornice.h - c.h) < 0.005 && Math.abs(room.cornice.d - c.d) < 0.005 : !room.cornice) ? 'active' : ''}">${corIcon(c)}<span>${c ? c.label : 'Aucune'}</span></button>`).join('')}</div>
       ${room.cornice ? `<details class="ne-exact"${CORNICES.some((c) => c && Math.abs(room.cornice!.h - c.h) < 0.005 && Math.abs(room.cornice!.d - c.d) < 0.005) ? '' : ' open'}><summary>Mesures exactes</summary><div class="grid2"><label>Hauteur (cm)<input id="rCh" type="number" value="${cm(room.cornice.h)}"></label><label>Saillie (cm)<input id="rCd" type="number" value="${cm(room.cornice.d)}"></label></div></details>` : ''}
-      ${room.walls.length > 4 && (m.floorArea ?? 0) > 20 ? '<button id="rSplit" class="big-leaf wide">✂️ Découper en pièces</button>' : ''}
+      ${room.walls.length > 4 && (m.floorArea ?? 0) > 20 ? `<button id="rSplit" class="btn primary wide">${ic('split', 16)}Découper en pièces</button>` : ''}
       <button id="insDel" class="danger">Supprimer la pièce</button>`
     $<HTMLInputElement>('#rN').onchange = (e) => { room.name = (e.target as HTMLInputElement).value || room.name; persist(); editor.render(); renderInspector() }
     host.querySelectorAll<HTMLButtonElement>('.cor-chips button').forEach((b) => (b.onclick = () => { const c = CORNICES[+b.dataset.c!]; room.cornice = c ? { h: c.h, d: c.d } : null; persist(); editor.render(); renderInspector() }))
@@ -511,12 +526,12 @@ function renderInspector() {
     const ext = pcs.some((pc) => pc.ext)
     const own = p.wallThickness?.[id]
     const def = ext ? st.wallExt ?? 0.2 : st.wallInt ?? 0.1
-    host.innerHTML = `<h4>🧱 Mur de « ${esc(wallRoom.name)} »</h4>
+    host.innerHTML = `<h4>${ic('wall')}Mur · ${esc(wallRoom.name)}</h4>
       <p>Longueur intérieure : <b>${fm(w.width)} m</b><br>Hauteur : ${fm(w.height)} m<br>${ext ? 'Mur extérieur' : 'Cloison entre deux pièces'}</p>
       <label>Épaisseur (cm)<input id="wT" type="number" min="3" max="100" value="${cm(own ?? def)}"></label>
       ${own != null ? '<button id="wReset">Revenir à l\'épaisseur par défaut</button>' : `<p class="note">Épaisseur par défaut (${cm(def)} cm), modifiable ici pour ce mur seul.</p>`}
-      <button id="wNiche" class="big-leaf wide">🕳️ Ajouter une niche sur ce mur</button>
-      <button id="wElev" class="wide">👀 Voir l'élévation de ce mur</button>`
+      <button id="wNiche" class="btn primary wide">${ic('niche', 16)}Ajouter une niche</button>
+      <button id="wElev" class="btn secondary wide">${ic('eye', 16)}Voir l'élévation</button>`
     del = false
     host.querySelector<HTMLButtonElement>('#wNiche')!.onclick = () => addNicheOn(id)
     host.querySelector<HTMLButtonElement>('#wElev')!.onclick = () => { selectedSection = 'elev:' + id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
@@ -527,7 +542,7 @@ function renderInspector() {
     const o = [...opRoom.doors, ...opRoom.windows, ...opRoom.openings].find((x) => x.id === id)!
     const fy = Math.min(...p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2)))
     const bottom = o.transform[13] - o.height / 2 - fy
-    const title = o.category === 'door' ? '🚪 Porte' : o.category === 'window' ? '🪟 Fenêtre' : '⬜ Baie libre'
+    const title = o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : ic('bay') + 'Baie libre'
     const props = (p.openingProps ??= {})[id] ?? {}
     host.innerHTML = `<h4>${title}</h4>
       <div class="grid2">
@@ -535,7 +550,7 @@ function renderInspector() {
         <label>Hauteur (cm)<input id="oH" type="number" value="${cm(o.height)}"></label>
         ${o.category === 'window' ? `<label>Allège (cm)<input id="oB" type="number" value="${cm(bottom)}"></label>` : ''}
       </div>
-      ${o.category === 'door' ? '<div class="row"><button id="oHinge">↔️ Charnière</button><button id="oSide">🔁 Sens d\'ouverture</button></div>' : ''}
+      ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>` : ''}
       <button id="insDel" class="danger">Supprimer</button>`
     const setY = (b: number, h: number) => { o.height = h; o.transform[13] = fy + b + h / 2 }
     num('#oW', (v) => { o.width = Math.max(0.3, v / 100) })
@@ -549,12 +564,12 @@ function renderInspector() {
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
   const x = document.createElement('button')
   x.className = 'ins-close'
-  x.textContent = '×'
+  x.innerHTML = ic('x', 16)
   x.title = 'Fermer'
   x.onclick = (e) => { e.stopPropagation(); editor.select(null) }
   host.prepend(x)
   const h4 = host.querySelector('h4')
-  if (h4) h4.insertAdjacentHTML('beforeend', '<span class="ins-chev">▾</span>')
+  if (h4) h4.insertAdjacentHTML('beforeend', `<span class="ins-chev">${ic('chevron', 16)}</span>`)
   if (id !== lastInspected) {
     lastInspected = id
     host.classList.toggle('folded', isPhone())
@@ -570,7 +585,7 @@ function splitRoomUI(id: string) {
   persist()
   editor.select(null)
   editor.render()
-  alert(`✂️ ${n} pièces créées. Touchez chacune pour vérifier son nom (annulable avec ↶).`)
+  alert(`${n} pièces créées. Touchez chacune pour vérifier son nom (annulable avec ↶).`)
 }
 
 // Fiche de l'élément sélectionné : dans le panneau de gauche sur iPad et PC, en tiroir repliable en bas sur téléphone.
@@ -614,7 +629,7 @@ function updateDimChip(label: string | null) {
   const on = !!viewer?.showDims
   chip.classList.toggle('show', on)
   chip.classList.toggle('sel', !!label)
-  chip.innerHTML = label ? `📏 Cotes : <b>${esc(label)}</b> <button id="dimChipX" title="Tout revoir">×</button>` : '👆 Touchez une pièce, un mur ou une fenêtre'
+  chip.innerHTML = label ? `${ic('ruler', 16)}Cotes : <b>${esc(label)}</b> <button id="dimChipX" title="Tout revoir">${ic('x', 14)}</button>` : `${ic('pointer', 16)}Touchez une pièce, un mur ou une fenêtre`
   const x = chip.querySelector<HTMLButtonElement>('#dimChipX')
   if (x) x.onclick = () => v3().selectDim(null)
 }
@@ -695,7 +710,7 @@ function renderSections() {
   const elevFrame = isElev ? frames.find((f) => f.w.id === selectedSection!.slice(5)) : undefined
   if (!elevFrame && !secs.find((x) => x.id === selectedSection)) selectedSection = secs[0]?.id ?? (frames[0] ? 'elev:' + frames[0].w.id : null)
   const cuts = secs.filter((x) => x.kind !== 'facade'), facs = secs.filter((x) => x.kind === 'facade')
-  const btn = (x: Section) => `<button class="tool ${x.id === selectedSection ? 'active' : ''}" data-sec="${x.id}"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">${x.kind === 'facade' ? '🏠' : esc(x.name)}</span>${x.kind === 'facade' ? esc(x.name) : `Coupe ${esc(x.name)}-${esc(x.name)}`}</button>`
+  const btn = (x: Section) => `<button class="tool ${x.id === selectedSection ? 'active' : ''}" data-sec="${x.id}"><span class="sym">${x.kind === 'facade' ? ic('building') : `<b>${esc(x.name)}</b>`}</span>${x.kind === 'facade' ? esc(x.name) : `Coupe ${esc(x.name)}-${esc(x.name)}`}</button>`
   const curRoom = elevFrame?.i
   const elevs = p.rooms.map((r, i) => {
     const fr = frames.filter((f) => f.i === i)
@@ -711,9 +726,9 @@ function renderSections() {
     ${elevs || '<p class="note">Dessinez des pièces pour voir leurs murs.</p>'}
     <div class="group-title">Façades</div>${facs.map(btn).join('') || '<p class="note">Aucune façade.</p>'}
     <div class="group-title">Coupes</div>${cuts.map(btn).join('') || '<p class="note">Aucune coupe.</p>'}
-    <button id="autoSec" class="wide">✨ Recalculer coupes et façades</button>
+    <button id="autoSec" class="btn secondary wide">${ic('refresh', 16)}Recalculer coupes et façades</button>
     <p class="note">Coupe sur mesure : onglet Plan, outil « Ligne de coupe ».</p>
-    ${selectedSection ? `<button id="secPrint" class="wide">🖨️ Imprimer à l'échelle</button>${isElev ? '' : '<button id="secDel" class="danger wide">Supprimer</button>'}` : ''}`
+    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : '<button id="secDel" class="danger wide">Supprimer</button>'}` : ''}`
   list.querySelectorAll<HTMLButtonElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => { selectedSection = b.dataset.sec!; renderSections(); if (window.innerWidth <= 760) host.scrollIntoView({ behavior: 'smooth' }) }))
   $('#autoSec').onclick = () => {
     const auto = autoSections(p)
@@ -729,7 +744,7 @@ function renderSections() {
     const title = elevationTitle(p, elevFrame)
     if (pb) pb.onclick = () => printSheets(p, [{ title: `Élévation : ${title}`, kind: 'section', build: (z) => wallElevationSvg(p, elevFrame.w.id, z, true) }], 'A4')
     const r = wallElevationSvg(p, elevFrame.w.id, Math.min(0.25, Math.max(0.1, Math.max(elevFrame.L, elevFrame.h * 1.3) / 32)))
-    host.innerHTML = `<div class="sec-head"><div class="sec-title">Élévation : ${esc(title)}</div>${keyPlanSvg(p, elevFrame)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
+    host.innerHTML = `<div class="sec-head"><div class="sec-title">Élévation : ${esc(title)}</div>${keyPlanSvg(p, elevFrame)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Inter Variable, Inter, sans-serif">${r.body}</svg>`
     attachPanZoom(host.querySelector<SVGSVGElement>('svg.plan')!)
     return
   }
@@ -737,9 +752,9 @@ function renderSections() {
   if (pb && sec) pb.onclick = () => printSheets(p, [{ title: sec.kind === 'facade' ? sec.name : `Coupe ${sec.name}-${sec.name}`, kind: 'section', build: (z) => sectionSvg(p, sec, z, true) }], 'A4')
   const db = list.querySelector<HTMLButtonElement>('#secDel')
   if (db && sec) db.onclick = () => { p.sections = secs.filter((x) => x.id !== sec.id); persist(); renderSections() }
-  if (!sec) { host.innerHTML = '<div class="sec-empty">✂️<br>Choisissez une vue</div>'; return }
+  if (!sec) { host.innerHTML = `<div class="sec-empty">${ic('scissors', 40)}<br>Choisissez une vue</div>`; return }
   const r = sectionSvg(p, sec, fs)
-  host.innerHTML = `<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
+  host.innerHTML = `<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Inter Variable, Inter, sans-serif">${r.body}</svg>`
   attachPanZoom(host.querySelector<SVGSVGElement>('svg.plan')!)
 }
 
@@ -786,7 +801,7 @@ function renderMetres() {
     <h2>Réseaux</h2>
     ${nets ? `<table><tr><th>Réseau</th><th>Caractéristiques</th><th class="num">Équipements</th><th class="num">Longueur (m)</th><th>Contrôle</th></tr>${nets}</table>` : '<p class="note">Aucun réseau tracé. Utilisez les calques Électricité et Plomberie de l\'onglet Plan.</p>'}
     <p class="note">Les contrôles reprennent des repères courants (NF C 15-100, pentes d'évacuation). Ils aident à préparer le chantier et ne remplacent pas la validation par un professionnel.</p>
-    <p><button id="printMetres">Imprimer / PDF</button></p>`
+    <p><button id="printMetres" class="btn secondary">${ic('print', 16)}Imprimer / PDF</button></p>`
   host.querySelectorAll<HTMLInputElement>('[data-s]').forEach((i) =>
     i.addEventListener('change', () => {
       p.settings = { ...s, [i.dataset.s!]: +i.value }
@@ -804,20 +819,20 @@ function renderExports() {
   const host = $('#exports')
   if (!p) { host.innerHTML = ''; return }
   const items = [
-    { id: 'ifc', ico: '🏗️', title: 'IFC (SketchUp Pro, BIM)', text: 'Murs, portes et fenêtres reconnus comme tels. Dans SketchUp Pro : Fichier > Importer > IFC.' },
-    { id: 'obj', ico: '🧊', title: 'OBJ (SketchUp, Blender)', text: 'Modèle 3D simple en volumes. Dans SketchUp : Fichier > Importer > OBJ.' },
-    { id: 'dxf', ico: '📐', title: 'DXF (plan 2D)', text: 'Plan coté par calques (murs, ouvertures, électricité, plomberie). AutoCAD, LibreCAD, SketchUp Pro.' },
+    { id: 'ifc', ico: 'building', title: 'IFC (SketchUp Pro, BIM)', text: 'Murs, portes et fenêtres reconnus comme tels. Dans SketchUp Pro : Fichier > Importer > IFC.' },
+    { id: 'obj', ico: 'cube', title: 'OBJ (SketchUp, Blender)', text: 'Modèle 3D simple en volumes. Dans SketchUp : Fichier > Importer > OBJ.' },
+    { id: 'dxf', ico: 'compass', title: 'DXF (plan 2D)', text: 'Plan coté par calques (murs, ouvertures, électricité, plomberie). AutoCAD, LibreCAD, SketchUp Pro.' },
 
-    { id: 'json', ico: '💾', title: 'Sauvegarde du projet', text: 'Fichier .bat3d.json avec le scan et vos calques, à réimporter plus tard.' },
+    { id: 'json', ico: 'save', title: 'Sauvegarde du projet', text: 'Fichier .bat3d.json avec le scan et vos calques, à réimporter plus tard.' },
   ]
   const opt = (id: string, label: string, on = true) => `<label class="chk"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`
   host.innerHTML = `<h2>Plans à l'échelle</h2>
-    <div class="card print-card"><div class="ico">🖨️</div><h3>Dossier de plans (PDF)</h3>
+    <div class="card print-card"><div class="ico">${ic('print', 22)}</div><h3>Dossier de plans (PDF)</h3>
       <p>Plans cotés à l'échelle (1:50, 1:100…) avec cartouche, flèche du nord et légende. Dans la fenêtre d'impression, choisissez « Enregistrer au format PDF ».</p>
       <div class="chks">${opt('pPlan', 'Plan coté')}${opt('pFurn', 'avec mobilier')}${opt('pElec', 'Plan électricité', !!p.equipments?.some((e) => e.layer === 'elec'))}${opt('pPlumb', 'Plan plomberie', !!p.equipments?.some((e) => e.layer === 'plumb'))}${opt('pSec', 'Coupes')}${opt('pFac', 'Façades')}${opt('pElv', 'Élévations des murs', false)}</div>
-      <div class="row"><select id="pPaper"><option value="A3">A3 paysage</option><option value="A4">A4 paysage</option></select><button id="pGo">Créer le PDF</button></div>
+      <div class="row"><select id="pPaper"><option value="A3">A3 paysage</option><option value="A4">A4 paysage</option></select><button id="pGo" class="btn primary">${ic('filedown', 16)}Créer le PDF</button></div>
     </div>
-    <h2>Exporter mon projet</h2><div class="cards">${items.map((i) => `<div class="card"><div class="ico">${i.ico}</div><h3>${i.title}</h3><p>${i.text}</p><button data-x="${i.id}">Télécharger</button></div>`).join('')}</div>`
+    <h2>Exporter mon projet</h2><div class="cards">${items.map((i) => `<div class="card"><div class="ico">${ic(i.ico, 22)}</div><h3>${i.title}</h3><p>${i.text}</p><button class="btn secondary" data-x="${i.id}">${ic('download', 16)}Télécharger</button></div>`).join('')}</div>`
   $('#pGo').onclick = () => {
     const c = (id: string) => $<HTMLInputElement>(id).checked
     if ((c('#pSec') || c('#pFac')) && !(p.sections ?? []).length) { p.sections = autoSections(p); persist() }
@@ -841,6 +856,7 @@ function renderExports() {
 // ---------- Démarrage ----------
 
 if (!current() && projects.length) currentId = projects[0].id
+hydrateIcons()
 renderProjectSelect()
 renderTools()
 requestAnimationFrame(() => editor.fit())

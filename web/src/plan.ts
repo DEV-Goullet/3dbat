@@ -453,11 +453,11 @@ export class PlanEditor {
     const c = this.cursor
     if (this.poly) {
       const ptsL = [...this.poly, ...(c ? [c] : [])]
-      el('polyline', { points: ptsL.map((q) => `${q.x},${q.z}`).join(' '), fill: 'rgba(16,185,129,0.12)', stroke: '#10b981', 'stroke-width': fs * 0.25, 'stroke-linejoin': 'round' }, this.svg)
-      for (const q of this.poly) el('circle', { cx: q.x, cy: q.z, r: fs * 0.35, fill: '#10b981' }, this.svg)
+      el('polyline', { points: ptsL.map((q) => `${q.x},${q.z}`).join(' '), fill: 'rgba(16,185,129,0.12)', stroke: '#1D8494', 'stroke-width': fs * 0.25, 'stroke-linejoin': 'round' }, this.svg)
+      for (const q of this.poly) el('circle', { cx: q.x, cy: q.z, r: fs * 0.35, fill: '#1D8494' }, this.svg)
       const last = this.poly[this.poly.length - 1]
       if (c && last) {
-        const t = el('text', { x: (c.x + last.x) / 2, y: (c.z + last.z) / 2 - fs * 0.8, 'font-size': fs, fill: '#065f46', 'font-weight': 800, 'text-anchor': 'middle' }, this.svg)
+        const t = el('text', { x: (c.x + last.x) / 2, y: (c.z + last.z) / 2 - fs * 0.8, 'font-size': fs, fill: '#0F3F48', 'font-weight': 800, 'text-anchor': 'middle' }, this.svg)
         t.textContent = fm(dist(c, last))
       }
     }
@@ -472,7 +472,7 @@ export class PlanEditor {
       if (b && dist(a, b) > 0.02) {
         const L = dist(a, b), n = { x: -(b.z - a.z) / L, z: (b.x - a.x) / L }
         const gm = el('g', { 'pointer-events': 'none' }, this.svg)
-        gm.innerHTML = dimSvg(a, b, n, 0.001, fs * 1.4, '#7c3aed', `${fm(L)} m`, 0) + `<circle cx="${a.x}" cy="${a.z}" r="${fs * 0.3}" fill="#7c3aed"/><circle cx="${b.x}" cy="${b.z}" r="${fs * 0.3}" fill="#7c3aed"/>`
+        gm.innerHTML = dimSvg(a, b, n, 0.001, fs * 1.4, '#6D4BC2', `${fm(L)} m`, 0) + `<circle cx="${a.x}" cy="${a.z}" r="${fs * 0.3}" fill="#6D4BC2"/><circle cx="${b.x}" cy="${b.z}" r="${fs * 0.3}" fill="#6D4BC2"/>`
       }
     }
     // Réseaux
@@ -506,8 +506,8 @@ export class PlanEditor {
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
     const sx = this.vb.x + this.vb.w * 0.04, sy = this.vb.y + this.vb.h * 0.95
-    for (let i = 0; i < 2; i++) el('rect', { x: sx + i * step, y: sy - fs * 0.2, width: step, height: fs * 0.4, fill: i % 2 ? '#fff' : '#422006', stroke: '#422006', 'stroke-width': fs * 0.06 }, this.svg)
-    const st = el('text', { x: sx + step, y: sy - fs * 0.7, 'font-size': fs * 0.8, 'text-anchor': 'middle', fill: '#422006', 'font-weight': 700 }, this.svg)
+    for (let i = 0; i < 2; i++) el('rect', { x: sx + i * step, y: sy - fs * 0.2, width: step, height: fs * 0.4, fill: i % 2 ? '#fff' : '#13201E', stroke: '#13201E', 'stroke-width': fs * 0.06 }, this.svg)
+    const st = el('text', { x: sx + step, y: sy - fs * 0.7, 'font-size': fs * 0.8, 'text-anchor': 'middle', fill: '#13201E', 'font-weight': 700 }, this.svg)
     st.textContent = `${2 * step} m`
   }
 }

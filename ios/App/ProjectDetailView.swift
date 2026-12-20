@@ -19,7 +19,7 @@ struct ProjectDetailView: View {
                 // En-tête
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("Nom du projet", text: $project.name, axis: .vertical)
-                        .font(.system(size: 26, weight: .heavy, design: .rounded))
+                        .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(Theme.skyInk)
                         .onSubmit { store.save(project) }
                     Text(frenchDate(project.createdAt)).font(.subheadline.bold()).foregroundStyle(Theme.skyInk.opacity(0.6))

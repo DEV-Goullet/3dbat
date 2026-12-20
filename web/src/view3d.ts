@@ -19,12 +19,12 @@ function floorColor(name: string) {
 
 export function buildScene(p: Project, opts: { tech: boolean } = { tech: true }) {
   const group = new THREE.Group()
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xfffdf7, roughness: 0.92, side: THREE.DoubleSide })
-  const capMat = new THREE.MeshStandardMaterial({ color: 0x8b6f5a, roughness: 0.9 })
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f4, roughness: 0.92, side: THREE.DoubleSide })
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x2b3836, roughness: 0.9 })
   const mats = [wallMat, wallMat, capMat, wallMat, wallMat, wallMat]
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0xfb923c, roughness: 0.6 })
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0xc9a27e, roughness: 0.6 })
   const frameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.35, roughness: 0.05 })
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x9cc9d0, transparent: true, opacity: 0.35, roughness: 0.05 })
   const sillMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.6 })
   const wallMeshes: THREE.Mesh[] = []
 
@@ -255,14 +255,14 @@ export class Viewer3D {
     host.appendChild(this.labels.domElement)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    this.scene.background = new THREE.Color(0xe0f2fe)
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xd6c3a5, 1.9))
+    this.scene.background = new THREE.Color(0xeaf0ef)
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xc9cfcc, 1.9))
     this.sun.position.set(6, 12, 8)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
     this.sun.shadow.bias = -0.0005
     this.scene.add(this.sun, this.sun.target)
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xbbf7d0, roughness: 1 }))
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xdde4e2, roughness: 1 }))
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.02
     ground.receiveShadow = true
@@ -460,7 +460,7 @@ export class Viewer3D {
     if (line?.length) {
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3))
-      item.line = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: it.cls.includes('h') ? 0x7c3aed : 0xe11d48 }))
+      item.line = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: it.cls.includes('h') ? 0x6d4bc2 : 0x3f7782 }))
       item.line.visible = false
       this.dims!.add(item.line)
     }

@@ -12,10 +12,13 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Bonjour !")
-                            .font(.system(size: 38, weight: .heavy, design: .rounded))
+                        Text("PRÉPARATION DE CHANTIER")
+                            .font(.caption.weight(.semibold)).tracking(1.4)
+                            .foregroundStyle(Theme.skyDeep)
+                        Text("Bonjour")
+                            .font(.system(size: 34, weight: .bold))
                             .foregroundStyle(Theme.skyInk)
-                        Text("Qu'est-ce qu'on prépare aujourd'hui ?")
+                        Text("Que prépare-t-on aujourd'hui ?")
                             .font(.headline)
                             .foregroundStyle(Theme.skyInk.opacity(0.75))
                     }
@@ -23,14 +26,14 @@ struct ContentView: View {
 
                     Button { scanning = true } label: {
                         BigTile(title: "Scanner", subtitle: "Une pièce ou tout le logement",
-                                symbol: "camera.viewfinder", color: Theme.sun, shadow: Theme.sunDeep, foreground: Theme.bark)
+                                symbol: "camera.viewfinder", color: Theme.skyDeep, shadow: Theme.skyInk)
                     }
                     .buttonStyle(.plain)
                     .disabled(!RoomCaptureSession.isSupported)
 
                     Button { measuring = true } label: {
                         BigTile(title: "Mesurer", subtitle: "D'un point à un autre",
-                                symbol: "ruler.fill", color: Theme.leaf, shadow: Theme.leafDeep)
+                                symbol: "ruler.fill", color: Theme.sun, shadow: Theme.sunDeep)
                     }
                     .buttonStyle(.plain)
 
@@ -91,9 +94,11 @@ struct ContentView: View {
             .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Label("3DBat", systemImage: "house.lodge.fill")
-                        .labelStyle(.titleAndIcon)
-                        .font(.headline.weight(.heavy))
+                    HStack(spacing: 8) {
+                        Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30)
+                        Text("3DBat")
+                    }
+                        .font(.headline.weight(.bold))
                         .foregroundStyle(Theme.skyInk)
                 }
             }

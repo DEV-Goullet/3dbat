@@ -5,39 +5,44 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="icon" href="./favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet" />
-  <meta name="theme-color" content="#7dd3fc" />
-  <title>3DBat</title>
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <meta name="theme-color" content="#0B2E35" />
+  <title>3DBat · Préparation de chantier</title>
 </head>
 <body>
   <header class="top">
-    <strong class="logo"><img src="./favicon.svg" alt="" />3DBat</strong>
-    <select id="projectSelect" title="Projet"></select>
-    <label class="btn">📥<span class="lbl"> Importer un scan</span><input id="importInput" type="file" accept=".json,application/json" hidden /></label>
-    <button id="newBtn" class="btn ghost" title="Nouveau projet vide, à dessiner">➕<span class="lbl"> Nouveau</span></button>
-    <button id="demoBtn" class="btn ghost">🏡<span class="lbl"> Démo</span></button>
-    <button id="deleteBtn" class="btn ghost" title="Supprimer le projet affiché">🗑️</button>
+    <div class="brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true">  <g fill="currentColor">    <path d="M32 11.5c1 0 1.9.35 2.6 1l19 16.4a3 3 0 0 1-3.9 4.55L32 17.3 14.3 33.45a3 3 0 0 1-3.9-4.55l19-16.4c.7-.65 1.6-1 2.6-1z"/>    <path d="M20 31.5 32 21l12 10.5V48a3 3 0 0 1-3 3H35.5V41h-7v10H23a3 3 0 0 1-3-3z"/>    <path d="M3.5 42.2 12.6 35.5H17V51H7.5a4 4 0 0 1-4-4z"/>    <path d="M60.5 42.2 51.4 35.5H47V51h9.5a4 4 0 0 0 4-4z"/>  </g></svg><span>3DBat</span></div>
+    <div class="proj">
+      <select id="projectSelect" title="Projet"></select>
+      <i data-ic="chevron" data-size="16"></i>
+    </div>
+    <div class="actions">
+      <label class="btn primary" title="Importer le fichier envoyé par l'app iPhone"><i data-ic="upload"></i><span class="lbl">Importer un scan</span><input id="importInput" type="file" accept=".json,application/json" hidden /></label>
+      <button id="newBtn" class="btn ghost" title="Nouveau projet vide, à dessiner"><i data-ic="plus"></i><span class="lbl">Nouveau</span></button>
+      <button id="demoBtn" class="btn ghost" title="Ouvrir le projet de démonstration"><i data-ic="house"></i><span class="lbl">Démo</span></button>
+      <button id="deleteBtn" class="btn ghost icon" title="Supprimer le projet affiché"><i data-ic="trash"></i></button>
+    </div>
     <span class="spacer"></span>
     <span id="syncState" class="sync"></span>
-    <button id="loginBtn" class="btn ghost">👤<span class="lbl"> Se connecter</span></button>
-    <nav class="tabs">
-      <button data-tab="plan" class="active">📐<span class="lbl"> Plan</span></button>
-      <button data-tab="view3d">🧊<span class="lbl"> 3D</span></button>
-      <button data-tab="sections">✂️<span class="lbl"> Coupes &amp; élévations</span></button>
-      <button data-tab="metres">🧮<span class="lbl"> Métrés</span></button>
-      <button data-tab="export">📦<span class="lbl"> Exports</span></button>
-    </nav>
+    <button id="loginBtn" class="btn ghost"><i data-ic="user"></i><span class="lbl">Se connecter</span></button>
   </header>
+  <nav class="subbar">
+    <div class="tabs">
+      <button data-tab="plan" class="active"><i data-ic="plan"></i><span class="lbl">Plan</span></button>
+      <button data-tab="view3d"><i data-ic="cube"></i><span class="lbl">3D</span></button>
+      <button data-tab="sections"><i data-ic="scissors"></i><span class="lbl">Coupes &amp; élévations</span></button>
+      <button data-tab="metres"><i data-ic="calc"></i><span class="lbl">Métrés</span></button>
+      <button data-tab="export"><i data-ic="download"></i><span class="lbl">Exports</span></button>
+    </div>
+  </nav>
 
   <main>
     <section id="tab-plan" class="tab active">
       <aside class="tools">
         <div class="layer-switch">
-          <button data-layer="archi" class="active">🏠 Plan</button>
-          <button data-layer="elec">⚡ Élec</button>
-          <button data-layer="plumb">💧 Eau</button>
+          <button data-layer="archi" class="active"><i data-ic="building" data-size="16"></i>Plan</button>
+          <button data-layer="elec"><i data-ic="zap" data-size="16"></i>Élec</button>
+          <button data-layer="plumb"><i data-ic="drop" data-size="16"></i>Eau</button>
         </div>
         <div id="toolList"></div>
       </aside>
@@ -45,7 +50,11 @@
         <div id="planHost" class="plan-host"></div>
         <div id="inspector" class="inspector"></div>
         <div class="plan-ctrl">
-          <button id="measureBtn" title="Mesurer une distance">📏</button><button id="undoBtn" title="Annuler (Ctrl+Z)" disabled>↶</button><button id="redoBtn" title="Refaire (Ctrl+Y)" disabled>↷</button><button id="zoomIn">+</button><button id="zoomOut">−</button><button id="fitBtn">Ajuster</button>
+          <button id="measureBtn" title="Mesurer une distance"><i data-ic="ruler"></i></button>
+          <span class="sep"></span>
+          <button id="undoBtn" title="Annuler (Ctrl+Z)" disabled><i data-ic="undo"></i></button><button id="redoBtn" title="Refaire (Ctrl+Y)" disabled><i data-ic="redo"></i></button>
+          <span class="sep"></span>
+          <button id="zoomIn" title="Zoomer"><i data-ic="zoomIn"></i></button><button id="zoomOut" title="Dézoomer"><i data-ic="zoomOut"></i></button><button id="fitBtn" title="Tout voir"><i data-ic="fit"></i></button>
         </div>
         <div id="hint" class="hint"></div>
       </div>
@@ -53,23 +62,25 @@
     <section id="tab-view3d" class="tab">
       <div id="view3dHost" class="view3d"></div>
       <div class="v3d-bar">
-        <button data-mode="orbit" class="active">🏠 Maquette</button>
-        <button data-mode="walk">🚶 Visite</button>
-        <button id="v3dTop">⬆️ Dessus</button>
-        <button id="v3dDims">📏 Cotes</button>
-        <button id="v3dCut">✂️ Coupe</button>
-        <button id="v3dTech" class="active">⚡💧 Réseaux</button>
-        <button id="v3dLidar" hidden>✨ LiDAR</button>
-        <button id="v3dShot">📸 Image</button>
+        <button data-mode="orbit" class="active"><i data-ic="orbit"></i>Maquette</button>
+        <button data-mode="walk"><i data-ic="walk"></i>Visite</button>
+        <span class="sep"></span>
+        <button id="v3dTop"><i data-ic="grid"></i>Dessus</button>
+        <button id="v3dDims"><i data-ic="ruler"></i>Cotes</button>
+        <button id="v3dCut"><i data-ic="scissors"></i>Coupe</button>
+        <button id="v3dTech" class="active"><i data-ic="network"></i>Réseaux</button>
+        <button id="v3dLidar" hidden><i data-ic="sparkles"></i>LiDAR</button>
+        <span class="sep"></span>
+        <button id="v3dShot" title="Enregistrer une image"><i data-ic="camera"></i>Image</button>
       </div>
       <div id="cutPanel" class="cut-panel">
-        <div class="cut-head"><button id="cutFold" class="cut-fold" title="Replier">✂️ Coupes <span class="chev">▾</span></button><button id="cutClose" class="cut-x" title="Fermer">×</button></div>
+        <div class="cut-head"><button id="cutFold" class="cut-fold" title="Replier"><i data-ic="scissors" data-size="16"></i>Coupes <span class="chev"><i data-ic="chevron" data-size="14"></i></span></button><button id="cutClose" class="cut-x" title="Fermer"><i data-ic="x" data-size="16"></i></button></div>
         <div class="cut-body">
-        <label><input type="checkbox" id="cutHOn" /> Coupe horizontale <span id="cutHVal"></span></label>
+        <label class="check-row"><input type="checkbox" id="cutHOn" /> Coupe horizontale <span id="cutHVal"></span></label>
         <input type="range" id="cutH" min="0.2" max="3" step="0.05" value="1.2" />
         <label>Coupe verticale
           <select id="cutAxis"><option value="">Aucune</option><option value="x">Est-Ouest</option><option value="z">Nord-Sud</option></select>
-          <button id="cutFlip" class="mini">↔️</button>
+          <button id="cutFlip" class="mini" title="Inverser"><i data-ic="flip" data-size="14"></i></button>
         </label>
         <input type="range" id="cutPos" min="0" max="1" step="0.01" value="0.5" />
         </div>
@@ -84,17 +95,19 @@
     <section id="tab-metres" class="tab"><div id="metres" class="doc"></div></section>
     <section id="tab-export" class="tab"><div id="exports" class="doc"></div></section>
     <div id="empty" class="empty">
-      <div class="hero">🏡</div>
-      <h2>Bienvenue sur 3DBat</h2>
-      <p class="note">Préparez vos travaux en trois étapes, sans être un pro.</p>
-      <div class="steps">
-        <div class="step"><b>📱</b>Scannez vos pièces avec l'app sur l'iPhone</div>
-        <div class="step"><b>⚡💧</b>Placez prises, points d'eau et tracez les réseaux</div>
-        <div class="step"><b>🧮</b>Récupérez les métrés et la liste du matériel</div>
-      </div>
-      <div class="cta">
-        <label class="btn big-sun">📥<span class="lbl"> Importer un scan</span><input id="importInput2" type="file" accept=".json,application/json" hidden /></label>
-        <button id="demoBtn2" class="big-leaf">🏡 Essayer avec la démo</button>
+      <div class="empty-in">
+        <span class="kicker">Préparation de chantier</span>
+        <h2>Du scan de votre logement<br />au dossier de travaux.</h2>
+        <p class="lead">Plans cotés, réseaux électriques et plomberie, métrés et exports, à partir d'un simple scan iPhone.</p>
+        <div class="cta">
+          <label class="btn primary lg"><i data-ic="upload"></i>Importer un scan<input id="importInput2" type="file" accept=".json,application/json" hidden /></label>
+          <button id="demoBtn2" class="btn secondary lg"><i data-ic="house"></i>Ouvrir la démo</button>
+        </div>
+        <ol class="steps">
+          <li><span class="n">01</span><i data-ic="phone" data-size="22"></i><b>Scanner</b>Les pièces avec l'app iPhone et son LiDAR.</li>
+          <li><span class="n">02</span><i data-ic="network" data-size="22"></i><b>Équiper</b>Prises, points d'eau et tracé des réseaux.</li>
+          <li><span class="n">03</span><i data-ic="calc" data-size="22"></i><b>Chiffrer</b>Métrés, liste du matériel et plans à l'échelle.</li>
+        </ol>
       </div>
     </div>
   </main>

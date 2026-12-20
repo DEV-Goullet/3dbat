@@ -330,10 +330,10 @@ struct ScanHelpSheet: View {
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Comment scanner").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(Theme.skyInk)
+            Text("Comment scanner").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.skyInk)
             ForEach(steps, id: \.0) { n, t, d in
                 HStack(alignment: .top, spacing: 14) {
-                    Text(n).font(.headline.weight(.heavy)).frame(width: 36, height: 36).background(Theme.sun, in: Circle()).foregroundStyle(Theme.bark)
+                    Text(n).font(.headline.weight(.bold)).frame(width: 36, height: 36).background(Theme.sun, in: Circle()).foregroundStyle(Theme.bark)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(t).font(.headline).foregroundStyle(Theme.bark)
                         Text(d).font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))

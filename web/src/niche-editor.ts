@@ -3,13 +3,14 @@ import type { Project, Niche } from './types'
 import { wallFrames } from './arch'
 import { wallElevationSvg } from './drawing'
 import type { Detection } from './mesh'
+import { ic } from './icons'
 
 export interface NicheTemplate { key: string; icon: string; label: string; w: number; h: number; b: number; d: number; full?: boolean }
 export const NICHE_TEMPLATES: NicheTemplate[] = [
-  { key: 'shelf', icon: '📚', label: 'Étagère encastrée', w: 0.6, h: 0.4, b: 1.2, d: 0.15 },
-  { key: 'shower', icon: '🚿', label: 'Niche de douche', w: 0.3, h: 0.6, b: 1.1, d: 0.1 },
-  { key: 'wc', icon: '🚽', label: 'Niche au-dessus des WC', w: 0.8, h: 0.5, b: 1.1, d: 0.2 },
-  { key: 'alcove', icon: '🚪', label: 'Renfoncement du sol au plafond', w: 0.9, h: 0, b: 0, d: 0.3, full: true },
+  { key: 'shelf', icon: 'layers', label: 'Étagère encastrée', w: 0.6, h: 0.4, b: 1.2, d: 0.15 },
+  { key: 'shower', icon: 'drop', label: 'Niche de douche', w: 0.3, h: 0.6, b: 1.1, d: 0.1 },
+  { key: 'wc', icon: 'square', label: 'Niche au-dessus des WC', w: 0.8, h: 0.5, b: 1.1, d: 0.2 },
+  { key: 'alcove', icon: 'door', label: 'Renfoncement du sol au plafond', w: 0.9, h: 0, b: 0, d: 0.3, full: true },
 ]
 const DEPTHS = [0.1, 0.15, 0.2, 0.3]
 const cm = (v: number) => Math.round(v * 100)
@@ -37,7 +38,7 @@ export function applyTemplate(p: Project, n: Niche, t: NicheTemplate) {
 function sheet(title: string) {
   const back = document.createElement('div')
   back.className = 'ne-back'
-  back.innerHTML = `<div class="ne-sheet" role="dialog"><div class="ne-head"><h3>${title}</h3><button class="ne-x" title="Fermer">×</button></div><div class="ne-body"></div></div>`
+  back.innerHTML = `<div class="ne-sheet" role="dialog"><div class="ne-head"><h3>${title}</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div><div class="ne-body"></div></div>`
   document.body.appendChild(back)
   const close = () => back.remove()
   back.querySelector<HTMLButtonElement>('.ne-x')!.onclick = close
@@ -52,16 +53,16 @@ export function openNicheEditor(p: Project, nicheId: string, onChange: () => voi
   if (!n || !fr) return
   const { L, H, X, mirror } = fr
   const roomName = p.rooms[fr.f.i]?.name ?? ''
-  const { back, body, close } = sheet(`🕳️ ${opts.isNew ? 'Nouvelle niche' : 'Niche'} · mur de « ${roomName} »`)
+  const { back, body, close } = sheet(`${ic('niche')}${opts.isNew ? 'Nouvelle niche' : 'Niche'} · mur de « ${roomName} »`)
   body.innerHTML = `
     <p class="ne-step">${opts.isNew ? '1. Choisissez un modèle' : 'Modèle'}</p>
-    <div class="ne-tpl">${NICHE_TEMPLATES.map((t) => `<button data-t="${t.key}"><span>${t.icon}</span>${t.label}</button>`).join('')}</div>
+    <div class="ne-tpl">${NICHE_TEMPLATES.map((t) => `<button data-t="${t.key}">${ic(t.icon, 22)}${t.label}</button>`).join('')}</div>
     <p class="ne-step">${opts.isNew ? '2. ' : ''}Glissez la niche, tirez les ronds dorés pour la taille. Touchez une mesure pour taper la valeur exacte.</p>
     <div class="ne-stage"><svg class="ne-svg"></svg></div>
     <div class="ne-dims"></div>
     <p class="ne-step">Profondeur</p>
     <div class="ne-depth"></div>
-    <div class="ne-foot"><button class="danger ne-del">Supprimer</button><span class="spacer"></span><button class="big-leaf ne-ok">✓ C'est bon</button></div>`
+    <div class="ne-foot"><button class="btn danger ne-del">${ic('trash', 16)}Supprimer</button><span class="spacer"></span><button class="btn primary ne-ok">${ic('check', 16)}Valider</button></div>`
   const svg = body.querySelector<SVGSVGElement>('.ne-svg')!
   const fs = Math.max(L, H) / 40
   const others = { ...p, niches: (p.niches ?? []).filter((x) => x.id !== n.id) }
@@ -89,11 +90,11 @@ export function openNicheEditor(p: Project, nicheId: string, onChange: () => voi
 
   const dimsHost = body.querySelector<HTMLElement>('.ne-dims')!
   const fields: { key: 'w' | 'h' | 'b' | 'left' | 'right'; label: string; get: () => number; set: (v: number) => void }[] = [
-    { key: 'w', label: '↔ Largeur', get: () => n.w, set: (v) => { const g = geo(); n.w = v; n.s = mirror ? L - g.xl - v / 2 : g.xl + v / 2 } },
-    { key: 'h', label: '↕ Hauteur', get: () => n.h, set: (v) => { n.h = v } },
-    { key: 'b', label: '⤒ Depuis le sol', get: () => n.b, set: (v) => { n.b = v } },
-    { key: 'left', label: '⇤ Depuis le coin gauche', get: () => geo().xl, set: (v) => { n.s = mirror ? L - v - n.w / 2 : v + n.w / 2 } },
-    { key: 'right', label: '⇥ Depuis le coin droit', get: () => L - geo().xr, set: (v) => { const xl = L - v - n.w; n.s = mirror ? L - xl - n.w / 2 : xl + n.w / 2 } },
+    { key: 'w', label: 'Largeur', get: () => n.w, set: (v) => { const g = geo(); n.w = v; n.s = mirror ? L - g.xl - v / 2 : g.xl + v / 2 } },
+    { key: 'h', label: 'Hauteur', get: () => n.h, set: (v) => { n.h = v } },
+    { key: 'b', label: 'Depuis le sol', get: () => n.b, set: (v) => { n.b = v } },
+    { key: 'left', label: 'Depuis le coin gauche', get: () => geo().xl, set: (v) => { n.s = mirror ? L - v - n.w / 2 : v + n.w / 2 } },
+    { key: 'right', label: 'Depuis le coin droit', get: () => L - geo().xr, set: (v) => { const xl = L - v - n.w; n.s = mirror ? L - xl - n.w / 2 : xl + n.w / 2 } },
   ]
   const editDim = (key: string) => {
     const fd = fields.find((x) => x.key === key)!
@@ -126,7 +127,7 @@ export function openNicheEditor(p: Project, nicheId: string, onChange: () => voi
     const txt = (x: number, y: number, s: string, anchor = 'middle') => `<text x="${x}" y="${y}" font-size="${ft}" text-anchor="${anchor}" dominant-baseline="central" class="ne-t" paint-order="stroke">${s}</text>`
     const line = (x1: number, y1: number, x2: number, y2: number) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="ne-dl" stroke-width="${1.5 * k}"/>`
     let o = `<rect class="ne-rect" data-h="move" x="${g.xl}" y="${g.yt}" width="${n.w}" height="${n.h}" stroke-width="${2.5 * k}"/>`
-    o += `<text x="${(g.xl + g.xr) / 2}" y="${(g.yt + g.yb) / 2}" font-size="${ft * 1.1}" text-anchor="middle" dominant-baseline="central" class="ne-lbl" pointer-events="none">✥</text>`
+    o += `<text x="${(g.xl + g.xr) / 2}" y="${(g.yt + g.yb) / 2}" font-size="${ft * 1.1}" text-anchor="middle" dominant-baseline="central" class="ne-lbl" pointer-events="none"></text>`
     // cotes en direct
     const ym = g.yt - 18 * k
     o += line(g.xl, ym, g.xr, ym) + txt((g.xl + g.xr) / 2, ym - 10 * k, `${cm(n.w)} cm`)
@@ -198,7 +199,7 @@ export function openNicheEditor(p: Project, nicheId: string, onChange: () => voi
 /** Revue des détections LiDAR : chaque niche et corniche se garde ou se retire d'un toucher. */
 export function openDetectReview(p: Project, det: Detection, onApply: (keepNiches: Niche[], keepCornices: Detection['cornices']) => void) {
   const keepN = det.niches.map(() => true), keepC = det.cornices.map(() => true)
-  const { body, close } = sheet(`✨ Trouvé par le LiDAR`)
+  const { body, close } = sheet(`${ic('sparkles')}Trouvé par le LiDAR`)
   const frames = wallFrames(p)
   const render = () => {
     const items: string[] = []
@@ -209,18 +210,18 @@ export function openDetectReview(p: Project, det: Detection, onApply: (keepNiche
       const e = wallElevationSvg(tmp, n.wallId, fs)
       items.push(`<div class="ne-item ${keepN[i] ? '' : 'off'}">
         <svg viewBox="${e.box.x} ${e.box.y} ${e.box.w} ${e.box.h}">${e.body}</svg>
-        <div><b>🕳️ Niche</b> · ${f ? `mur de « ${p.rooms[f.i]?.name ?? ''} »` : ''}<br>${cm(n.w)} × ${cm(n.h)} cm, à ${cm(n.b)} cm du sol, profondeur ${cm(n.d)} cm</div>
-        <button data-n="${i}">${keepN[i] ? '✓ Garder' : '✕ Retirée'}</button></div>`)
+        <div><b>Niche</b> · ${f ? `mur de « ${p.rooms[f.i]?.name ?? ''} »` : ''}<br>${cm(n.w)} × ${cm(n.h)} cm, à ${cm(n.b)} cm du sol, profondeur ${cm(n.d)} cm</div>
+        <button data-n="${i}">${keepN[i] ? ic('check', 16) + 'Garder' : ic('x', 16) + 'Retirée'}</button></div>`)
     })
     det.cornices.forEach((c, i) => {
       const r = p.rooms.find((x) => x.id === c.roomId)
       items.push(`<div class="ne-item ${keepC[i] ? '' : 'off'}">
-        <span class="ne-cico">▔▔</span>
+        <span class="ne-cico">${ic('frame', 28)}</span>
         <div><b>Corniche</b> · ${r?.name ?? ''}<br>${cm(c.h)} cm de haut, ${cm(c.d)} cm de saillie, tout autour du plafond</div>
-        <button data-c="${i}">${keepC[i] ? '✓ Garder' : '✕ Retirée'}</button></div>`)
+        <button data-c="${i}">${keepC[i] ? ic('check', 16) + 'Garder' : ic('x', 16) + 'Retirée'}</button></div>`)
     })
     body.innerHTML = `<p class="ne-step">Touchez « Garder » pour retirer ce qui ne correspond pas à votre logement.</p>${items.join('')}
-      <div class="ne-foot"><span class="spacer"></span><button class="big-leaf ne-ok">✓ Ajouter au projet</button></div>`
+      <div class="ne-foot"><span class="spacer"></span><button class="btn primary ne-ok">${ic('check', 16)}Ajouter au projet</button></div>`
     body.querySelectorAll<HTMLButtonElement>('[data-n]').forEach((b) => (b.onclick = () => { keepN[+b.dataset.n!] = !keepN[+b.dataset.n!]; render() }))
     body.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((b) => (b.onclick = () => { keepC[+b.dataset.c!] = !keepC[+b.dataset.c!]; render() }))
     body.querySelector<HTMLButtonElement>('.ne-ok')!.onclick = () => { close(); onApply(det.niches.filter((_, i) => keepN[i]), det.cornices.filter((_, i) => keepC[i])) }

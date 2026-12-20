@@ -316,7 +316,7 @@ struct NicheMeasureView: View {
             Button { ar.stop(); dismiss() } label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }
                 .buttonStyle(.candySky)
             Spacer()
-            Text("🕳️ Mesurer une niche").font(.headline.weight(.heavy)).foregroundStyle(Theme.skyInk)
+            Text("Mesurer une niche").font(.headline.weight(.bold)).foregroundStyle(Theme.skyInk)
             Spacer()
             Color.clear.frame(width: 40, height: 40)
         }

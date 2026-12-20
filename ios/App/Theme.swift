@@ -1,45 +1,49 @@
 import SwiftUI
 
-/// Palette inspirée de l'Île de Lumi : ciel, sable, soleil, feuillage.
+/// Identité 3DBat : bleu pétrole, neutres minéraux, accent cuivre (même palette que la WebApp).
 enum Theme {
-    static let sky = Color(red: 0.49, green: 0.83, blue: 0.99)
-    static let skyDeep = Color(red: 0.22, green: 0.74, blue: 0.97)
-    static let skyInk = Color(red: 0.05, green: 0.29, blue: 0.43)
-    static let sand = Color(red: 1.0, green: 0.98, blue: 0.92)
-    static let sand2 = Color(red: 1.0, green: 0.95, blue: 0.78)
-    static let sun = Color(red: 0.98, green: 0.75, blue: 0.14)
-    static let sunDeep = Color(red: 0.96, green: 0.62, blue: 0.04)
-    static let bark = Color(red: 0.47, green: 0.21, blue: 0.06)
-    static let leaf = Color(red: 0.06, green: 0.73, blue: 0.51)
-    static let leafDeep = Color(red: 0.02, green: 0.37, blue: 0.27)
-    static let coral = Color(red: 0.98, green: 0.44, blue: 0.52)
+    static let sky = Color(red: 0.31, green: 0.655, blue: 0.706)        // pétrole 400
+    static let skyDeep = Color(red: 0.094, green: 0.416, blue: 0.467)   // pétrole 600
+    static let skyInk = Color(red: 0.043, green: 0.18, blue: 0.208)     // pétrole 900
+    static let sand = Color(red: 0.953, green: 0.957, blue: 0.949)      // fond
+    static let sand2 = Color(red: 0.925, green: 0.937, blue: 0.929)     // surface secondaire
+    static let sun = Color(red: 0.824, green: 0.471, blue: 0.224)       // cuivre
+    static let sunDeep = Color(red: 0.722, green: 0.38, blue: 0.173)
+    static let bark = Color(red: 0.075, green: 0.125, blue: 0.118)      // encre
+    static let leaf = Color(red: 0.094, green: 0.416, blue: 0.467)
+    static let leafDeep = Color(red: 0.059, green: 0.247, blue: 0.282)
+    static let coral = Color(red: 0.725, green: 0.227, blue: 0.196)
+    static let line = Color(red: 0.89, green: 0.902, blue: 0.89)
 
-    static let background = LinearGradient(colors: [sky.opacity(0.55), sand, sand], startPoint: .top, endPoint: .bottom)
+    static let background = LinearGradient(colors: [Color(red: 0.886, green: 0.941, blue: 0.949), sand, sand], startPoint: .top, endPoint: .bottom)
 }
 
-/// Bouton "bonbon" : gros, arrondi, avec une ombre pleine dessous.
+/// Bouton principal : rectangle arrondi, aplat légèrement dégradé.
 struct CandyButtonStyle: ButtonStyle {
     var color: Color
     var shadow: Color
     var foreground: Color = .white
+    var bordered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .padding(.vertical, 14)
-            .padding(.horizontal, 22)
+            .font(.headline.weight(.semibold))
+            .padding(.vertical, 13)
+            .padding(.horizontal, 20)
             .foregroundStyle(foreground)
-            .background(color, in: Capsule())
-            .background(shadow, in: Capsule().offset(y: configuration.isPressed ? 0 : 4))
-            .offset(y: configuration.isPressed ? 4 : 0)
-            .animation(.spring(duration: 0.15), value: configuration.isPressed)
+            .background(LinearGradient(colors: [color, bordered ? color : shadow], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(bordered ? Theme.line : .clear, lineWidth: 1))
+            .shadow(color: Theme.skyInk.opacity(0.08), radius: 3, y: 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
 extension ButtonStyle where Self == CandyButtonStyle {
-    static var candySun: CandyButtonStyle { CandyButtonStyle(color: Theme.sun, shadow: Theme.sunDeep, foreground: Theme.bark) }
-    static var candyLeaf: CandyButtonStyle { CandyButtonStyle(color: Theme.leaf, shadow: Theme.leafDeep) }
-    static var candySky: CandyButtonStyle { CandyButtonStyle(color: .white, shadow: Theme.sky, foreground: Theme.skyInk) }
+    static var candySun: CandyButtonStyle { CandyButtonStyle(color: Theme.sun, shadow: Theme.sunDeep) }
+    static var candyLeaf: CandyButtonStyle { CandyButtonStyle(color: Theme.skyDeep, shadow: Theme.leafDeep) }
+    static var candySky: CandyButtonStyle { CandyButtonStyle(color: .white, shadow: .white, foreground: Theme.skyInk, bordered: true) }
 }
 
 /// Grande tuile d'action de l'accueil.
@@ -54,9 +58,9 @@ struct BigTile: View {
     var body: some View {
         HStack(spacing: 16) {
             Image(systemName: symbol)
-                .font(.system(size: 34, weight: .bold))
+                .font(.system(size: 28, weight: .semibold))
                 .frame(width: 64, height: 64)
-                .background(.white.opacity(0.3), in: RoundedRectangle(cornerRadius: 20))
+                .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.title3.bold())
                 Text(subtitle).font(.subheadline).opacity(0.85)
@@ -66,8 +70,8 @@ struct BigTile: View {
         }
         .foregroundStyle(foreground)
         .padding(18)
-        .background(color, in: RoundedRectangle(cornerRadius: 28))
-        .background(shadow, in: RoundedRectangle(cornerRadius: 28).offset(y: 5))
+        .background(LinearGradient(colors: [color, shadow], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: Theme.skyInk.opacity(0.12), radius: 10, y: 4)
     }
 }
 
@@ -78,8 +82,9 @@ struct Card<Content: View>: View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white, in: RoundedRectangle(cornerRadius: 24))
-            .shadow(color: Theme.bark.opacity(0.08), radius: 10, y: 6)
+            .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line, lineWidth: 1))
+            .shadow(color: Theme.skyInk.opacity(0.05), radius: 6, y: 2)
     }
 }
 
@@ -91,8 +96,8 @@ struct Pill: View {
         Text(text)
             .font(.caption.bold())
             .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(color, in: Capsule())
-            .foregroundStyle(Theme.bark)
+            .background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .foregroundStyle(Theme.bark.opacity(0.85))
     }
 }
 
@@ -103,11 +108,11 @@ struct StatTile: View {
     var color: Color = Theme.sand2
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.title3.weight(.heavy)).foregroundStyle(Theme.bark).minimumScaleFactor(0.6).lineLimit(1)
+            Text(value).font(.title3.weight(.bold).monospacedDigit()).foregroundStyle(Theme.bark).minimumScaleFactor(0.6).lineLimit(1)
             Text(label).font(.caption.bold()).foregroundStyle(Theme.bark.opacity(0.65))
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color, in: RoundedRectangle(cornerRadius: 18))
+        .background(color, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
