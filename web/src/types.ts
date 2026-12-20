@@ -120,6 +120,8 @@ export interface Project {
   name: string
   createdAt: string
   updatedAt?: string
+  /** Empreinte du projet reçu de l'iPhone (envoi automatique), pour savoir s'il a été retouché */
+  receivedSig?: string
   rooms: Room[]
   hasModel?: boolean
   equipments?: Equipment[]

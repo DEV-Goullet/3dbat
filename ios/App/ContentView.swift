@@ -37,6 +37,8 @@ struct ContentView: View {
                     }
                     .buttonStyle(.plain)
 
+                    LinkStatusCard()
+
                     Text("Mes projets")
                         .font(.title2.bold())
                         .foregroundStyle(Theme.bark)

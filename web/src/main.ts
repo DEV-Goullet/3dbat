@@ -16,6 +16,7 @@ import { attachPanZoom } from './panzoom'
 import { stashMesh, loadMesh, detectFromMesh, meshObject } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
+import QRCode from 'qrcode'
 import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -129,9 +130,111 @@ cloud.onUser((u) => {
   const btn = $<HTMLButtonElement>('#loginBtn')
   btn.innerHTML = u ? `${ic('logout')}<span class="lbl">Déconnexion</span>` : `${ic('user')}<span class="lbl">Se connecter</span>`
   btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Connexion Google pour retrouver vos projets partout'
-  if (u) syncAll()
-  else setSyncState('Local (non connecté)')
+  if (u) syncAll().then(() => cloud.watchInbox(receiveScan)).catch(() => {})
+  else { cloud.stopInbox(); setSyncState('Local (non connecté)') }
 })
+
+// ---------- Scans reçus de l'iPhone ----------
+
+async function receiveScan(raw: unknown, name: string) {
+  const p = validateProject(raw)
+  await stashMesh(p).catch(() => { delete p.mesh })
+  ensureFurniture(p)
+  const now = new Date().toISOString()
+  p.updatedAt = now
+  let replaced = true
+  const i = projects.findIndex((x) => x.id === p.id)
+  let msg = `Nouveau scan reçu de l’iPhone : « ${p.name || name} »`
+  if (i >= 0) {
+    const old = projects[i]
+    if (old.receivedSig && old.receivedSig === receivedSig(old)) projects[i] = p
+    else {
+      replaced = false
+      // Projet déjà retouché dans la WebApp : on garde ces retouches et on ajoute les nouvelles niches.
+      const ids = new Set((old.niches ?? []).map((n) => n.id))
+      const add = (p.niches ?? []).filter((n) => !ids.has(n.id) && old.rooms.some((r) => r.walls.some((w) => w.id === n.wallId)))
+      old.niches = [...(old.niches ?? []), ...add]
+      old.updatedAt = now
+      msg = add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
+    }
+  } else projects.unshift(p)
+  const target = projects.find((x) => x.id === p.id)!
+  renderProjectSelect()
+  if (!current() || current()!.id === p.id) openProject(p.id)
+  if (replaced) target.receivedSig = receivedSig(target)
+  saveProjects(projects)
+  cloud.pushProject(target).catch(() => {})
+  toast(msg, current()?.id === p.id ? null : () => openProject(p.id))
+}
+
+// Empreinte du projet reçu, pour savoir s'il a été retouché depuis dans la WebApp
+function receivedSig(p: Project): string {
+  const str = JSON.stringify({ ...p, updatedAt: undefined, receivedSig: undefined })
+  let h = 5381
+  for (let k = 0; k < str.length; k++) h = (h * 33 + str.charCodeAt(k)) | 0
+  return `${str.length}:${(h >>> 0).toString(36)}`
+}
+
+function toast(text: string, onOpen: (() => void) | null) {
+  document.querySelector('.toast')?.remove()
+  const t = document.createElement('div')
+  t.className = 'toast'
+  t.innerHTML = `${ic('phone', 18)}<span>${esc(text)}</span>${onOpen ? '<button class="btn primary">Ouvrir</button>' : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
+  t.querySelector('.btn')?.addEventListener('click', () => { onOpen?.(); t.remove() })
+  t.querySelector('.ne-x')!.addEventListener('click', () => t.remove())
+  document.body.append(t)
+  setTimeout(() => t.remove(), 12000)
+}
+
+async function openPhoneLink() {
+  const back = document.createElement('div')
+  back.className = 'ne-back'
+  back.innerHTML = `<div class="ne-sheet pl-sheet" role="dialog"><div class="ne-head"><h3>${ic('phone')} Connecter mon iPhone</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div><div class="ne-body pl-body"></div></div>`
+  const body = back.querySelector('.pl-body') as HTMLElement
+  const close = () => back.remove()
+  back.querySelector('.ne-x')!.addEventListener('click', close)
+  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  document.body.append(back)
+
+  if (!cloud.user) {
+    body.innerHTML = `<p class="pl-lead">Pour recevoir les scans automatiquement, connectez-vous d’abord avec votre compte Google.</p>
+      <div class="ne-foot"><button class="btn primary pl-login">${ic('user')} Se connecter</button></div>`
+    body.querySelector('.pl-login')!.addEventListener('click', () => { cloud.login().then(() => { close(); openPhoneLink() }).catch((e) => alert('Connexion impossible : ' + e.message)) })
+    return
+  }
+  body.innerHTML = `<p class="pl-lead">Préparation du code…</p>`
+  try {
+    let links = await cloud.listLinks()
+    if (!links.length) { await cloud.createLink('iPhone'); links = await cloud.listLinks(); cloud.watchInbox(receiveScan) }
+    const token = links[0].token
+    const url = `bat3d://link?t=${token}`
+    const qr = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0B2E35', light: '#ffffff' } })
+    const onIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    body.innerHTML = `
+      <div class="pl-grid">
+        <div class="pl-qr">${qr}</div>
+        <ol class="pl-steps">
+          <li>Ouvrez l’appareil photo de l’iPhone et visez ce code.</li>
+          <li>Touchez « Ouvrir dans 3DBat », puis « Connecter ».</li>
+          <li>C’est fini : chaque scan arrive ici tout seul, en quelques secondes.</li>
+        </ol>
+      </div>
+      ${onIOS ? `<a class="btn primary lg pl-open" href="${url}">${ic('phone')} Ouvrir dans l’app 3DBat</a>` : ''}
+      <p class="pl-note">Ce code permet seulement d’envoyer des scans vers votre compte. Gardez-le pour vous.</p>
+      <div class="ne-foot"><button class="btn danger pl-revoke">${ic('trash')} Déconnecter les iPhone liés</button><span class="spacer"></span><button class="btn secondary pl-done">Terminé</button></div>`
+    body.querySelector('.pl-done')!.addEventListener('click', close)
+    body.querySelector('.pl-revoke')!.addEventListener('click', async () => {
+      if (!confirm('Les iPhone liés ne pourront plus envoyer de scans. Continuer ?')) return
+      for (const l of links) await cloud.deleteLink(l.token).catch(() => {})
+      cloud.watchInbox(receiveScan)
+      close()
+    })
+  } catch (e) {
+    body.innerHTML = `<p class="pl-lead">Impossible de préparer le code : ${esc((e as Error).message)}</p>`
+  }
+}
+$('#phoneBtn').addEventListener('click', openPhoneLink)
+if (location.search.includes('e2e')) (window as unknown as { __receiveScan: typeof receiveScan }).__receiveScan = receiveScan
 
 $('#loginBtn').addEventListener('click', () => {
   if (cloud.user) cloud.logout()

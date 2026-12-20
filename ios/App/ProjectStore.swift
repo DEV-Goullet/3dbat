@@ -39,11 +39,22 @@ final class ProjectStore: ObservableObject {
         }.sorted { $0.createdAt > $1.createdAt }
     }
 
+    private static let compact: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.sortedKeys]
+        return e
+    }()
+
+    /// JSON compact envoyé à la WebApp
+    func uploadData(_ p: Bat3DProject) -> Data? { try? Self.compact.encode(p) }
+
     func save(_ p: Bat3DProject) {
         try? FileManager.default.createDirectory(at: folder(p), withIntermediateDirectories: true)
         if let data = try? Self.encoder.encode(p) {
             try? data.write(to: jsonURL(p), options: .atomic)
         }
+        if let d = uploadData(p) { CloudLink.shared.schedule(p.id, data: d) }
         load()
     }
 

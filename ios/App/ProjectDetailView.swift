@@ -64,12 +64,15 @@ struct ProjectDetailView: View {
                 Card {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("🚀 Continuer sur la WebApp").font(.headline).foregroundStyle(Theme.bark)
-                        Text("Plans d'architecte, électricité, plomberie, métrés et 3D. Envoyez le fichier puis ouvrez-le dans la WebApp (Importer un scan).")
+                        Text(CloudLink.shared.linked
+                             ? "Plans d'architecte, électricité, plomberie, métrés et 3D. Le projet est envoyé tout seul sur votre compte."
+                             : "Plans d'architecte, électricité, plomberie, métrés et 3D. Connectez la WebApp (accueil) pour un envoi automatique, ou envoyez le fichier.")
                             .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
+                        ProjectSendStatus(project: project)
                         ShareLink(item: store.shareableJSON(project)) {
                             Label("Envoyer le fichier", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.candySun)
+                        .buttonStyle(CloudLink.shared.linked ? CandyButtonStyle.candySky : CandyButtonStyle.candySun)
                         Link(destination: URL(string: "https://dbat-d2b5d.web.app/")!) {
                             Label("Ouvrir la WebApp", systemImage: "safari.fill").frame(maxWidth: .infinity)
                         }

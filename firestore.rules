@@ -5,5 +5,35 @@ service cloud.firestore {
     match /users/{uid}/projects/{projectId} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+
+    // Liaison iPhone -> WebApp : la WebApp connectée crée un jeton secret (QR code).
+    // L'iPhone, sans compte, peut seulement déposer des scans sous ce jeton.
+    function linkOwner(token) {
+      return request.auth != null
+        && get(/databases/$(database)/documents/links/$(token)).data.uid == request.auth.uid;
+    }
+    function linkExists(token) {
+      return exists(/databases/$(database)/documents/links/$(token));
+    }
+
+    match /links/{token} {
+      allow create: if request.auth != null && token.size() >= 24
+        && request.resource.data.uid == request.auth.uid;
+      allow read, delete: if request.auth != null && resource.data.uid == request.auth.uid;
+
+      match /scans/{scanId} {
+        allow create: if linkExists(token)
+          && request.resource.data.parts is int
+          && request.resource.data.parts > 0 && request.resource.data.parts <= 80;
+        allow read, delete: if linkOwner(token);
+
+        match /parts/{n} {
+          allow create: if linkExists(token)
+            && request.resource.data.d is string
+            && request.resource.data.d.size() < 1000000;
+          allow read, delete: if linkOwner(token);
+        }
+      }
+    }
   }
 }
