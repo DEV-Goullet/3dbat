@@ -404,6 +404,7 @@ document.querySelectorAll<HTMLButtonElement>('.layer-switch button').forEach((b)
     layer = b.dataset.layer as LayerKind | 'archi'
     document.querySelectorAll('.layer-switch button').forEach((x) => x.classList.toggle('active', x === b))
     editor.activeLayer = layer
+    if (layer !== 'archi') { editor.showLayer[layer] = true; $(layer === 'elec' ? '#elecBtn' : '#plumbBtn').classList.add('on') }
     editor.setTool({ kind: 'select' })
     renderTools()
   }),

@@ -447,7 +447,7 @@ export class PlanEditor {
     const fs = this.vb.w / 75 // taille de texte relative au zoom
     const archi = this.activeLayer === 'archi'
     const layerOpacity = (l: LayerKind) => (archi || this.activeLayer === l ? 1 : 0.25)
-    const layerShown = (l: LayerKind) => this.activeLayer === l || this.showLayer[l]
+    const layerShown = (l: LayerKind) => this.showLayer[l]
     // symboles discrets : taille liée au zoom, sans dépasser une taille réelle d'appareillage
     const sr = Math.min(fs * 0.55, 0.11)
 
