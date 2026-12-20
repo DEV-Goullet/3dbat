@@ -2,7 +2,7 @@ import '@fontsource-variable/inter'
 import './style.css'
 import { ic, hydrateIcons } from './icons'
 import type { Project, LayerKind, Settings, Section } from './types'
-import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings } from './types'
+import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings, unconnectedNetworks } from './types'
 import { loadProjects, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
 import { PlanEditor } from './plan'
@@ -184,15 +184,16 @@ function receivedSig(p: Project): string {
   return `${str.length}:${(h >>> 0).toString(36)}`
 }
 
-function toast(text: string, onOpen: (() => void) | null) {
+function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 12000) {
   document.querySelector('.toast')?.remove()
   const t = document.createElement('div')
-  t.className = 'toast'
-  t.innerHTML = `${ic('phone', 18)}<span>${esc(text)}</span>${onOpen ? '<button class="btn primary">Ouvrir</button>' : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
+  // au-dessus de la consigne de tracé quand elle est affichée
+  t.className = document.querySelector('.hint.show') ? 'toast up' : 'toast'
+  t.innerHTML = `${ic(icon, 18)}<span>${esc(text)}</span>${onOpen ? '<button class="btn primary">Ouvrir</button>' : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
   t.querySelector('.btn')?.addEventListener('click', () => { onOpen?.(); t.remove() })
   t.querySelector('.ne-x')!.addEventListener('click', () => t.remove())
   document.body.append(t)
-  setTimeout(() => t.remove(), 12000)
+  setTimeout(() => t.remove(), ms)
 }
 
 async function openPhoneLink() {
@@ -243,7 +244,7 @@ async function openPhoneLink() {
   }
 }
 $('#phoneBtn').addEventListener('click', openPhoneLink)
-if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: receiveScan, __v3: () => viewer, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
+if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: receiveScan, __v3: () => viewer, __unconnected: () => { const p = current(); return p ? unconnectedNetworks(p).map((n) => n.name) : [] }, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
 
 $('#loginBtn').addEventListener('click', () => {
   if (cloud.user) cloud.logout()
@@ -260,6 +261,7 @@ $('#deleteBtn').addEventListener('click', () => {
 })
 
 const editor = new PlanEditor($('#planHost'), current, () => { persist(); editor.render(); renderInspector() })
+editor.onNotice = (msg) => { if (msg) toast(msg, null, 'network', 5000) }
 let viewer: Viewer3D | null = null
 let viewerProject: string | null = null
 

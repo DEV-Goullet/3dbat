@@ -148,9 +148,58 @@ function buildNetworks(p: Project): THREE.Group[] {
   }
   for (const e of p.equipments ?? []) {
     const def = eqDef(e.type)
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshStandardMaterial({ color: def?.color ?? '#000' }))
-    m.position.set(e.x, e.h, e.z)
-    groups[e.layer === 'plumb' ? 'plumb' : 'elec'].add(m)
+    const grp = groups[e.layer === 'plumb' ? 'plumb' : 'elec']
+    const src = SOURCE_SHAPES[e.type]
+    if (src) {
+      // départ ou sortie de réseau : objet reconnaissable, posé contre son mur
+      let ang = 0, bd = Infinity, push = { x: 0, z: 0 }
+      for (const pc of pieces) {
+        const dx = e.x - pc.a.x, dz = e.z - pc.a.z, sA = dx * pc.u.x + dz * pc.u.z
+        const dn = dx * pc.n.x + dz * pc.n.z, mid = (pc.off0 + pc.off1) / 2
+        const d = Math.abs(dn - mid)
+        if (sA > pc.s0 - 0.1 && sA < pc.s1 + 0.1 && d < bd) {
+          bd = d; ang = -Math.atan2(pc.u.z, pc.u.x)
+          // l'objet sort du mur du côté où l'équipement a été posé
+          const side = dn >= mid ? 1 : -1, face = side > 0 ? pc.off1 : pc.off0
+          const k = face + side * src.d / 2 - dn
+          push = { x: pc.n.x * k, z: pc.n.z * k }
+        }
+      }
+      const geo = src.round ? new THREE.CylinderGeometry(src.w / 2, src.w / 2, src.h, 24) : new THREE.BoxGeometry(src.w, src.h, src.d)
+      const box = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: src.color, roughness: 0.5 }))
+      box.position.set(e.x + (bd < 0.4 ? push.x : 0), Math.max(src.h / 2, e.h + src.dy), e.z + (bd < 0.4 ? push.z : 0))
+      if (e.h < 0) box.position.y = e.h
+      box.rotation.y = ang
+      box.castShadow = true
+      grp.add(box)
+      const band = new THREE.Mesh(src.round ? new THREE.CylinderGeometry(src.w / 2 + 0.005, src.w / 2 + 0.005, 0.05, 24) : new THREE.BoxGeometry(src.w + 0.01, 0.05, src.d + 0.01), new THREE.MeshStandardMaterial({ color: def?.color ?? '#000' }))
+      band.position.copy(box.position).add(new THREE.Vector3(0, src.h / 2 - 0.06, 0))
+      band.rotation.y = ang
+      grp.add(band)
+      if (src.front) {
+        // face avant : porte du tableau avec deux rangées de disjoncteurs
+        const fr = new THREE.Group()
+        fr.position.copy(box.position)
+        fr.rotation.y = ang
+        const nz = push.x * Math.sin(ang) + push.z * Math.cos(ang) >= 0 ? 1 : -1
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(src.w - 0.06, src.h - 0.14, 0.01), new THREE.MeshStandardMaterial({ color: src.front }))
+        plate.position.set(0, -0.03, nz * (src.d / 2 + 0.004))
+        fr.add(plate)
+        for (const ry of [0.1, -0.12]) for (let i = 0; i < 7; i++) {
+          const br = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.09, 0.02), new THREE.MeshStandardMaterial({ color: i === 0 ? '#e65100' : '#fafafa' }))
+          br.position.set(-0.13 + i * 0.043, ry, nz * (src.d / 2 + 0.012))
+          fr.add(br)
+        }
+        grp.add(fr)
+      }
+      const tagS = sourceTag(src.label, def?.color ?? '#333')
+      tagS.position.copy(box.position).add(new THREE.Vector3(0, (e.h < 0 ? 0.35 : src.h / 2 + 0.22), 0))
+      grp.add(tagS)
+    } else {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshStandardMaterial({ color: def?.color ?? '#000' }))
+      m.position.set(e.x, e.h, e.z)
+      grp.add(m)
+    }
     if (e.type === 'stack') {
       lane = LANES.stack
       tag = { type: 'drain', net: 'stack' }
@@ -223,6 +272,37 @@ function buildNetworks(p: Project): THREE.Group[] {
   groups.plumb.userData.segs = segs3.filter((x) => x.type === 'cold' || x.type === 'hot' || x.type === 'drain')
   groups.elec.userData.segs = segs3.filter((x) => !groups.plumb.userData.segs.includes(x))
   return [groups.elec, groups.plumb]
+}
+
+/** Formes 3D des départs et sorties de réseaux (dimensions courantes). */
+const SOURCE_SHAPES: Record<string, { w: number; h: number; d: number; dy: number; color: string; label: string; round?: boolean; front?: string }> = {
+  panel: { w: 0.45, h: 0.6, d: 0.12, dy: 0, color: '#eceff1', label: 'Tableau électrique', front: '#455a64' },
+  water_in: { w: 0.3, h: 0.25, d: 0.15, dy: 0, color: '#e3f2fd', label: "Arrivée d'eau" },
+  water_heater: { w: 0.5, h: 1.2, d: 0.5, dy: 0, color: '#fafafa', label: 'Ballon ECS', round: true },
+  drain_out: { w: 0.4, h: 0.12, d: 0.4, dy: 0, color: '#9e9e9e', label: 'Sortie égout' },
+}
+
+/** Étiquette lisible au-dessus d'un départ de réseau (suit la visibilité du calque). */
+function sourceTag(text: string, color: string) {
+  const c = document.createElement('canvas'), k = 2
+  const ctx = c.getContext('2d')!
+  ctx.font = `600 ${26 * k}px Inter, system-ui, sans-serif`
+  const w = Math.ceil(ctx.measureText(text).width) + 40 * k, h = 44 * k
+  c.width = w; c.height = h
+  ctx.font = `600 ${26 * k}px Inter, system-ui, sans-serif`
+  ctx.fillStyle = 'rgba(255,255,255,0.94)'
+  ctx.beginPath(); ctx.roundRect(2, 2, w - 4, h - 4, 12 * k); ctx.fill()
+  ctx.lineWidth = 3 * k; ctx.strokeStyle = color; ctx.stroke()
+  ctx.fillStyle = '#1d3b3f'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'
+  ctx.fillText(text, w / 2, h / 2 + k)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false }))
+  sp.renderOrder = 30
+  sp.userData.srcTag = true
+  const sh = 0.03
+  sp.scale.set(sh * w / h, sh, 1)
+  return sp
 }
 
 /** Voie de chaque réseau dans l'épaisseur du mur (m, depuis l'axe) : jamais deux réseaux d'eau au même endroit. */
@@ -686,6 +766,8 @@ export class Viewer3D {
       if (!c) continue
       const vis: Record<string, boolean> = { furn: this.showFurn, elec: this.showElec, plumb: this.showPlumb }
       for (const n in vis) { const g = c.getObjectByName(n); if (g) g.visible = vis[n] }
+      // les étiquettes des départs s'effacent devant les cotes
+      c.traverse((o) => { if (o.userData.srcTag) o.visible = !this.showDims })
       c.traverse((o) => {
         const mesh = o as THREE.Mesh
         if (!mesh.isMesh || !(mesh.userData.wallId || mesh.userData.floor)) return
@@ -717,6 +799,7 @@ export class Viewer3D {
     this.showDims = on
     this.clearDims()
     if (on) this.buildDims()
+    this.applyLayers()
   }
 
   setClip(c: Partial<{ h: number | null; axis: 'x' | 'z' | null; pos: number; flip: boolean }>) {

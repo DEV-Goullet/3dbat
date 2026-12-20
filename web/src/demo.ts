@@ -146,6 +146,7 @@ export function demoExtraEquipments(): Equipment[] {
     e('elec', 'light_ceiling', 11.5, 1.8, 2.5), e('elec', 'light_ceiling', 14.5, 1.8, 2.5),
     e('elec', 'light_ceiling', 9.4, 5.9, 2.5), e('elec', 'light_ceiling', 11.75, 5.9, 2.5),
     e('plumb', 'stack', 10.0, 6.88, 0),
+    e('plumb', 'water_in', 15.94, 6.6, 0.3), e('plumb', 'drain_out', 10.0, 7.7, -0.3),
   ]
 }
 
@@ -154,24 +155,25 @@ const RUNS: Run[] = [
   // Électricité : départs du tableau de l'entrée, passages dans les murs et le plafond
   ['elec', 'light', 'Éclairage chambre 1', [[8.74, 5.6], [8.74, 4.8], [9.75, 4.8], [9.75, 3.54], [8.5, 3.54], [8.5, 1.8]]],
   ['elec', 'light', 'Éclairage couloir et chambre 2', [[8.74, 5.6], [8.74, 4.8], [11.5, 4.8], [11.5, 4.2], [12.55, 4.2], [12.55, 3.54], [11.5, 3.54], [11.5, 1.8]]],
-  ['elec', 'light', 'Éclairage bureau, WC et salle de bain', [[8.74, 5.6], [8.8, 5.9], [9.4, 5.9], [11.75, 5.9], [11.75, 4.8], [15.35, 4.8], [15.35, 3.54], [14.5, 3.54], [14.5, 1.8]]],
+  ['elec', 'light', 'Éclairage bureau, WC et salle de bain', [[8.74, 5.6], [8.8, 5.6], [8.8, 5.9], [9.4, 5.9], [11.75, 5.9], [11.75, 4.8], [15.35, 4.8], [15.35, 3.54], [14.5, 3.54], [14.5, 1.8]]],
   ['elec', 'light', 'Éclairage séjour et cuisine', [[8.74, 5.6], [8.74, 6.94], [8.4, 6.94], [7, 6.94], [7, 5.6], [5.2, 5.6], [5.2, 4.5], [6.94, 4.5], [6.94, 3.3], [4.5, 3.3], [4.5, 2.2]]],
-  ['elec', 'sockets16', 'Prises séjour', [[8.74, 5.6], [8.74, 4.8], [7, 4.8], [6.94, 1.8], [6.94, 0.06], [4.0, 0.06], [3.0, 0.06], [0.06, 0.06], [0.06, 0.6]]],
+  ['elec', 'sockets16', 'Prises séjour', [[8.74, 5.6], [8.74, 4.8], [6.94, 4.8], [6.94, 1.8], [6.94, 0.06], [4.0, 0.06], [3.0, 0.06], [0.06, 0.06], [0.06, 0.6]]],
   ['elec', 'sockets16', 'Prises chambres', [[8.74, 5.6], [8.74, 4.75], [7.06, 4.75], [7.06, 2.9], [7.06, 0.2], [7.06, 0.06], [10.06, 0.06], [10.06, 0.6], [12.94, 0.6], [12.94, 2.2]]],
-  ['elec', 'sockets20', 'Prises cuisine', [[8.74, 5.6], [8.7, 6.9], [7.05, 6.9], [6.94, 6.94], [6.6, 6.94], [4.0, 6.94]]],
-  ['elec', 'cooktop', 'Plaque de cuisson', [[8.74, 5.6], [8.66, 6.86], [7.1, 6.86], [6.1, 6.94]]],
+  ['elec', 'sockets20', 'Prises cuisine', [[8.74, 5.6], [8.7, 5.6], [8.7, 6.9], [7.05, 6.9], [6.94, 6.94], [6.6, 6.94], [4.0, 6.94]]],
+  ['elec', 'cooktop', 'Plaque de cuisson', [[8.74, 5.6], [8.66, 5.6], [8.66, 6.86], [7.1, 6.86], [6.1, 6.94]]],
   ['elec', 'dedicated', 'Lave-linge', [[8.74, 5.6], [8.74, 4.85], [14.85, 4.85], [14.85, 6.94]]],
   // Eau froide : arrivée en buanderie, ballon, puis appareils
-  ['plumb', 'cold', 'Eau froide ballon', [[16, 6.6], [15.94, 6.6], [15.94, 5.3]]],
+  ['plumb', 'cold', 'Eau froide ballon', [[15.94, 6.6], [15.94, 5.3]]],
   ['plumb', 'cold', 'Eau froide appareils', [[15.94, 6.6], [15.94, 6.94], [14.2, 6.94], [13.44, 6.94], [12.85, 6.94], [11.0, 6.94], [9.4, 6.94], [7, 6.94], [5.2, 6.94], [4.5, 6.94]]],
   ['plumb', 'cold', 'Eau froide douche', [[13.44, 6.94], [13.44, 5.25]]],
   // Eau chaude : départ du ballon
   ['plumb', 'hot', 'Eau chaude', [[15.94, 5.3], [15.86, 5.3], [15.86, 6.86], [12.85, 6.86], [11.0, 6.86], [7, 6.86], [5.2, 6.86]]],
   ['plumb', 'hot', 'Eau chaude douche', [[13.52, 6.86], [13.52, 5.25], [13.44, 5.25]]],
   // Évacuations vers la chute
-  ['plumb', 'drain', 'Évacuation salle de bain', [[12.85, 6.94], [11.0, 6.94], [10.0, 6.88]]],
-  ['plumb', 'drain', 'Évacuation douche et lave-linge', [[14.2, 6.94], [13.44, 6.94], [13.44, 5.25]]],
+  ['plumb', 'drain', 'Évacuation salle de bain', [[14.2, 6.94], [12.85, 6.94], [11.0, 6.94], [10.0, 6.88]]],
+  ['plumb', 'drain', 'Évacuation lave-linge', [[13.44, 5.25], [13.44, 6.94]]],
   ['plumb', 'drain', 'Évacuation WC', [[9.4, 6.94], [10.0, 6.88]]],
+  ['plumb', 'drain', "Collecteur vers l'égout", [[10.0, 6.88], [10.0, 7.7]]],
   ['plumb', 'drain', 'Évacuation cuisine', [[4.5, 6.94], [5.2, 6.94], [7, 6.98], [10.0, 6.88]]],
 ]
 
@@ -200,7 +202,29 @@ export function upgradeDemo(p: Project) {
     if (f.type === 'wardrobe' && near(f, 9.7, 2.2)) { f.z = 1.9; changed = true }
     if (f.type === 'wardrobe' && near(f, 7.95, 6.68)) { Object.assign(f, { x: 7.23, z: 5.9, rot: -90, w: 0.8, d: 0.45, label: 'Placard' }); changed = true }
   }
-  if (p.networks?.length) return changed
+  if (p.networks?.length) {
+    // réseaux enregistrés avant l'arrivée d'eau et la sortie d'égout : on les ajoute et on raccorde
+    if (!(p.equipments ?? []).some((e) => e.type === 'water_in')) {
+      const fresh = demoExtraEquipments().filter((e) => e.type === 'water_in' || e.type === 'drain_out')
+      p.equipments = [...(p.equipments ?? []), ...fresh]
+      const win = fresh.find((e) => e.type === 'water_in')!
+      for (const n of p.networks) if (n.type === 'cold') {
+        n.points = n.points.filter((q) => !(Math.abs(q.x - 16) < 0.01 && Math.abs(q.z - 6.6) < 0.01))
+        for (const q of n.points) if (Math.abs(q.x - 15.94) < 0.01 && Math.abs(q.z - 6.6) < 0.01) q.eq = win.id
+      }
+      p.networks.push(...demoNetworks(p.equipments).filter((n) => n.name === "Collecteur vers l'égout"))
+      changed = true
+    }
+    // tracés de la démo mis à jour : on reprend ceux du code (raccordements, angles droits)
+    const fresh = demoNetworks(p.equipments ?? [])
+    const sh = p.networks.find((n) => n.name === 'Évacuation douche et lave-linge')
+    if (sh) sh.name = 'Évacuation lave-linge'
+    for (const n of p.networks) {
+      const f = fresh.find((x) => x.name === n.name)
+      if (f && JSON.stringify(f.points) !== JSON.stringify(n.points)) { n.points = f.points; changed = true }
+    }
+    return changed
+  }
   p.equipments = [...(p.equipments ?? []), ...demoExtraEquipments()]
   p.networks = demoNetworks(p.equipments)
   return true

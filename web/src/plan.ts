@@ -1,5 +1,5 @@
 import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './types'
-import { eqDef, netDef } from './types'
+import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
@@ -30,6 +30,7 @@ export class PlanEditor {
   activeLayer: LayerKind | 'archi' = 'archi'
   selected: string | null = null
   showFurniture = true
+  onNotice: (msg: string) => void = () => {}
   showLayer: Record<LayerKind, boolean> = { elec: false, plumb: false }
   onNichePlaced: (id: string) => void = () => {}
   private vb = { x: 0, y: 0, w: 10, h: 10 }
@@ -370,6 +371,10 @@ export class PlanEditor {
     }
     if (!this.draft) return
     if (this.draft.points.length >= 2) {
+      // chaque circuit part de son tableau, chaque conduite de sa source ou vers sa sortie
+      const r = connectNetwork(p, this.draft)
+      if (r === 'missing') this.onNotice(NET_SOURCES[this.draft.type]?.missing ?? '')
+      else if (r === 'linked') this.onNotice(this.draft.layer === 'elec' ? 'Circuit raccordé au tableau électrique.' : this.draft.type === 'drain' ? 'Évacuation raccordée à la chute.' : 'Conduite raccordée à sa source.')
       p.networks = [...(p.networks ?? []), this.draft]
       this.selected = this.draft.id
       this.draft = null
@@ -501,11 +506,12 @@ export class PlanEditor {
     for (const e of p.equipments ?? []) {
       const def = eqDef(e.type)
       if (!layerShown(e.layer)) continue
-      const r = sr
+      const isSrc = Object.values(NET_SOURCES).some((s) => s.types.includes(e.type))
+      const r = isSrc ? sr * 1.35 : sr
       const g2 = el('g', { 'data-id': e.id, transform: `translate(${e.x} ${e.z})`, opacity: layerOpacity(e.layer), class: 'eq' }, this.svg)
       const shape = e.layer === 'elec'
-        ? el('circle', { r, fill: '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
-        : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
+        ? el('circle', { r, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
+        : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
       if (e.id === this.selected) shape.setAttribute('stroke-width', String(r * 0.45))
       const sym = def?.symbol ?? '?'
       const t = el('text', { 'font-size': r * (sym.length > 2 ? 0.62 : sym.length > 1 ? 0.85 : 1.05), 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: def?.color ?? '#000', 'font-weight': 700 }, g2)

@@ -547,3 +547,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* barre d'outils du plan centrée en haut, comme celle de la 3D */
 .plan-ctrl { right: auto; left: 50%; transform: translateX(-50%); max-width: calc(100% - 48px); }
 @media (max-width: 760px) { .plan-ctrl { left: 14px; right: 14px; transform: none; max-width: none; } }
+
+.toast.up { bottom: 78px; }
+@media (max-width: 1180px) { .toast.up { bottom: 132px; } }

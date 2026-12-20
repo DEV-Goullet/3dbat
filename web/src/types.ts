@@ -160,6 +160,7 @@ export const defaultSettings: Settings = {
 export interface EquipmentDef { type: string; label: string; symbol: string; h: number; color: string }
 
 export const ELEC_EQUIPMENT: EquipmentDef[] = [
+  { type: 'panel', label: 'Tableau électrique', symbol: 'TE', h: 1.3, color: '#212121' },
   { type: 'socket', label: 'Prise 16 A', symbol: 'P', h: 0.3, color: '#fb8c00' },
   { type: 'socket_double', label: 'Prise double', symbol: 'P2', h: 0.3, color: '#fb8c00' },
   { type: 'socket_32a', label: 'Sortie 32 A (plaque)', symbol: '32', h: 0.3, color: '#e65100' },
@@ -168,10 +169,13 @@ export const ELEC_EQUIPMENT: EquipmentDef[] = [
   { type: 'light_wall', label: 'Applique', symbol: 'A', h: 1.8, color: '#fbc02d' },
   { type: 'rj45', label: 'Prise RJ45', symbol: 'RJ', h: 0.3, color: '#43a047' },
   { type: 'appliance', label: 'Appareil (lave-linge, four…)', symbol: 'Ap', h: 0.3, color: '#a1887f' },
-  { type: 'panel', label: 'Tableau électrique', symbol: 'TE', h: 1.3, color: '#212121' },
 ]
 
 export const PLUMB_EQUIPMENT: EquipmentDef[] = [
+  { type: 'water_in', label: "Arrivée d'eau froide (compteur)", symbol: 'AE', h: 0.3, color: '#1565c0' },
+  { type: 'water_heater', label: "Ballon d'eau chaude (départ ECS)", symbol: 'ECS', h: 1.0, color: '#c62828' },
+  { type: 'drain_out', label: 'Sortie évacuation (vers égout)', symbol: 'SE', h: -0.3, color: '#8e24aa' },
+  { type: 'stack', label: 'Chute / descente', symbol: 'Ch', h: 0, color: '#8e24aa' },
   { type: 'sink', label: 'Évier', symbol: 'Év', h: 0.6, color: '#0288d1' },
   { type: 'basin', label: 'Lavabo', symbol: 'Lv', h: 0.6, color: '#0288d1' },
   { type: 'shower', label: 'Douche', symbol: 'Do', h: 0.1, color: '#0288d1' },
@@ -182,8 +186,6 @@ export const PLUMB_EQUIPMENT: EquipmentDef[] = [
   { type: 'manifold_cold', label: 'Nourrice eau froide', symbol: 'NF', h: 0.3, color: '#1565c0' },
   { type: 'manifold_hot', label: 'Nourrice eau chaude', symbol: 'NC', h: 0.3, color: '#c62828' },
   { type: 'valve', label: 'Vanne', symbol: 'V', h: 0.3, color: '#2e7d32' },
-  { type: 'water_heater', label: 'Ballon eau chaude', symbol: 'ECS', h: 1.0, color: '#c62828' },
-  { type: 'stack', label: 'Chute / descente', symbol: 'Ch', h: 0, color: '#8e24aa' },
 ]
 
 export interface NetworkDef { type: string; label: string; color: string; dash?: string; detail: string }
@@ -208,3 +210,55 @@ export const eqDef = (type: string): EquipmentDef | undefined =>
 
 export const netDef = (type: string): NetworkDef | undefined =>
   [...ELEC_NETWORKS, ...PLUMB_NETWORKS].find((n) => n.type === type)
+
+/** Départs et arrivées des réseaux : chaque circuit part d'une source, chaque évacuation finit dans une sortie. */
+const ELEC_SRC = { types: ['panel'], end: false, missing: "Placez d'abord un tableau électrique : chaque circuit en part." }
+export const NET_SOURCES: Record<string, { types: string[]; end: boolean; missing: string }> = {
+  light: ELEC_SRC, sockets16: ELEC_SRC, sockets20: ELEC_SRC, dedicated: ELEC_SRC, cooktop: ELEC_SRC, network: ELEC_SRC,
+  cold: { types: ['water_in', 'manifold_cold'], end: false, missing: "Placez d'abord l'arrivée d'eau froide (compteur)." },
+  hot: { types: ['water_heater', 'manifold_hot'], end: false, missing: "Placez d'abord un ballon d'eau chaude." },
+  drain: { types: ['stack', 'drain_out'], end: true, missing: "Placez d'abord une chute ou une sortie d'évacuation." },
+}
+
+/**
+ * Raccorde un réseau à sa source (tableau, arrivée d'eau, ballon) ou à sa sortie (chute, égout).
+ * Un piquage sur un autre réseau du même type compte comme raccordé.
+ */
+export function connectNetwork(p: Project, n: Network): 'ok' | 'linked' | 'missing' {
+  const src = NET_SOURCES[n.type]
+  if (!src || n.points.length < 1) return 'ok'
+  const eqs = (p.equipments ?? []).filter((e) => src.types.includes(e.type))
+  const isSrc = (q: { x: number; z: number; eq?: string }) => eqs.some((e) => e.id === q.eq || Math.hypot(e.x - q.x, e.z - q.z) < 0.15)
+  const onOther = (q: { x: number; z: number }) => (p.networks ?? []).some((o) => o !== n && o.type === n.type && o.points.some((a, i) => {
+    const b = o.points[i + 1]
+    if (!b) return false
+    const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz
+    const t = L2 > 1e-9 ? Math.min(1, Math.max(0, ((q.x - a.x) * dx + (q.z - a.z) * dz) / L2)) : 0
+    return Math.hypot(q.x - a.x - dx * t, q.z - a.z - dz * t) < 0.12
+  }))
+  const first = n.points[0], last = n.points[n.points.length - 1]
+  if (isSrc(first) || isSrc(last) || onOther(first) || onOther(last)) return 'ok'
+  if (!eqs.length) return 'missing'
+  // source la plus proche de l'extrémité la plus proche
+  let best = eqs[0], atStart = true, bd = Infinity
+  for (const e of eqs) for (const [q, s] of [[first, true], [last, false]] as const) {
+    const d = Math.hypot(e.x - q.x, e.z - q.z)
+    if (d < bd) { bd = d; best = e; atStart = s }
+  }
+  const pt = { x: best.x, z: best.z, eq: best.id }
+  const q = atStart ? first : last
+  // raccord à angle droit, comme on le poserait le long des murs
+  const add = Math.abs(q.x - pt.x) > 0.05 && Math.abs(q.z - pt.z) > 0.05 ? [pt, { x: q.x, z: pt.z }] : [pt]
+  if (atStart) n.points.unshift(...add)
+  else n.points.push(...add.reverse())
+  return 'linked'
+}
+
+/** Réseaux qui ne partent d'aucune source (pour le contrôle et l'affichage). */
+export function unconnectedNetworks(p: Project): Network[] {
+  return (p.networks ?? []).filter((n) => {
+    const copy = { ...n, points: [...n.points] }
+    const r = connectNetwork({ ...p, networks: (p.networks ?? []).map((x) => (x === n ? copy : x)) }, copy)
+    return r !== 'ok'
+  })
+}
