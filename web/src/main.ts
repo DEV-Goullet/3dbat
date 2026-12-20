@@ -17,6 +17,7 @@ import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } 
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
+import { printVisit } from './visit'
 import { compressImage, savePhoto, getPhoto, deletePhoto, uploadMissingPhotos } from './photos'
 import { WALL_MATERIALS, WALL_PRESETS, WALL_ISSUES, BEARING_LABEL, STATE_LABEL, matOf, layersThickness, wallInfoOf, saveWallInfo, applyThickness, isExterior, wallTwins, wallSectionSvg, cmTxt, compositionText } from './wallinfo'
 import type { WallInfo } from './types'
@@ -1118,7 +1119,13 @@ function renderExports() {
       <div class="chks">${opt('pPlan', 'Plan coté')}${opt('pFurn', 'avec mobilier')}${opt('pElec', 'Plan électricité', !!p.equipments?.some((e) => e.layer === 'elec'))}${opt('pPlumb', 'Plan plomberie', !!p.equipments?.some((e) => e.layer === 'plumb'))}${opt('pSec', 'Coupes')}${opt('pFac', 'Façades')}${opt('pElv', 'Élévations des murs', false)}</div>
       <div class="row"><select id="pPaper"><option value="A3">A3 paysage</option><option value="A4">A4 paysage</option></select><button id="pGo" class="btn primary">${ic('filedown', 16)}Créer le PDF</button></div>
     </div>
+    <h2>Visite</h2>
+    <div class="card print-card"><div class="ico">${ic('clipboard', 22)}</div><h3>Dossier de visite (PDF)</h3>
+      <p>Plan avec les repères des photos, points relevés sur les murs (défauts, murs porteurs, compositions) et photos légendées. ${(p.photos ?? []).length} photo(s), ${Object.keys(p.wallInfo ?? {}).length ? 'fiches de murs renseignées' : 'aucune fiche de mur'}.</p>
+      <div class="row"><button id="vGo" class="btn primary">${ic('filedown', 16)}Créer le dossier de visite</button></div>
+    </div>
     <h2>Exporter mon projet</h2><div class="cards">${items.map((i) => `<div class="card"><div class="ico">${ic(i.ico, 22)}</div><h3>${i.title}</h3><p>${i.text}</p><button class="btn secondary" data-x="${i.id}">${ic('download', 16)}Télécharger</button></div>`).join('')}</div>`
+  $('#vGo').onclick = () => { printVisit(p) }
   $('#pGo').onclick = () => {
     const c = (id: string) => $<HTMLInputElement>(id).checked
     if ((c('#pSec') || c('#pFac')) && !(p.sections ?? []).length) { p.sections = autoSections(p); persist() }
