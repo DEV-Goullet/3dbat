@@ -37,6 +37,9 @@ export class PlanEditor {
   private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' } | null = null
   private dragMoved = false
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
+  private touches = new Map<number, { x: number; y: number }>()
+  private pinch: { d: number; wx: number; wz: number; w: number } | null = null
+  private lastPolyAt = 0
   onSelect: (id: string | null) => void = () => {}
   onToolDone: () => void = () => {}
 
@@ -45,7 +48,8 @@ export class PlanEditor {
     host.appendChild(this.svg)
     this.svg.addEventListener('pointerdown', (e) => this.down(e))
     this.svg.addEventListener('pointermove', (e) => this.move(e))
-    this.svg.addEventListener('pointerup', () => this.up())
+    this.svg.addEventListener('pointerup', (e) => this.up(e))
+    this.svg.addEventListener('pointercancel', (e) => this.up(e))
     this.svg.addEventListener('dblclick', () => this.finishDraft())
     this.svg.addEventListener('wheel', (e) => this.wheel(e), { passive: false })
     window.addEventListener('keydown', (e) => {
@@ -119,9 +123,29 @@ export class PlanEditor {
     return q
   }
 
+  private pinchState() {
+    const [a, b] = [...this.touches.values()]
+    const r = this.svg.getBoundingClientRect()
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top
+    return { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), mx, my, r }
+  }
+
   private down(e: PointerEvent) {
     const p = this.project()
     if (!p) return
+    if (e.pointerType === 'touch') {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (this.touches.size >= 2) {
+        // Deux doigts : zoom et déplacement, on annule ce que le premier doigt venait de commencer
+        if (this.poly && Date.now() - this.lastPolyAt < 400) { this.poly.pop(); if (!this.poly.length) this.poly = null }
+        if (this.drag && !this.dragMoved) this.drag = null
+        this.pan = null
+        const st = this.pinchState()
+        this.pinch = { d: st.d, wx: this.vb.x + (st.mx / st.r.width) * this.vb.w, wz: this.vb.y + (st.my / st.r.height) * this.vb.h, w: this.vb.w }
+        try { this.svg.setPointerCapture(e.pointerId) } catch { /* rien */ }
+        return
+      }
+    }
     const w = this.world(e)
     const t = this.tool
     if (t.kind === 'equipment') {
@@ -182,6 +206,7 @@ export class PlanEditor {
       if (!this.poly) this.poly = []
       if (this.poly.length > 2 && dist(q, this.poly[0]) < 0.02) { this.finishDraft(); return }
       this.poly.push(q)
+      this.lastPolyAt = Date.now()
       this.render()
       return
     }
@@ -228,6 +253,17 @@ export class PlanEditor {
   private move(e: PointerEvent) {
     const p = this.project()
     if (!p) return
+    if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (this.pinch) {
+      if (this.touches.size < 2) return
+      const st = this.pinchState()
+      this.vb.w = Math.min(400, Math.max(0.5, this.pinch.w * (this.pinch.d / st.d)))
+      this.vb.h = this.vb.w * (st.r.height / st.r.width)
+      this.vb.x = this.pinch.wx - (st.mx / st.r.width) * this.vb.w
+      this.vb.y = this.pinch.wz - (st.my / st.r.height) * this.vb.h
+      this.render()
+      return
+    }
     if (this.pan) {
       const k = this.vb.w / this.svg.clientWidth
       this.vb.x = this.pan.vx - (e.clientX - this.pan.sx) * k
@@ -258,7 +294,13 @@ export class PlanEditor {
     }
   }
 
-  private up() {
+  private up(e: PointerEvent) {
+    this.touches.delete(e.pointerId)
+    if (this.pinch) {
+      if (this.touches.size < 2) this.pinch = null
+      this.drag = null; this.pan = null
+      return
+    }
     if (this.drag && this.dragMoved) this.changed()
     this.drag = null
     this.pan = null

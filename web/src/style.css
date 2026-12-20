@@ -189,8 +189,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 .plan-ctrl button:disabled { opacity: .4; cursor: default; transform: none; }
 .plan-ctrl button.on { background: #7c3aed; color: #fff; }
-.plan-wrap .inspector { position: absolute; left: 26px; top: 26px; width: 290px; max-height: calc(100% - 52px); overflow: auto; z-index: 3; border: 3px solid var(--leaf-l); }
-@media (max-width: 760px) { .plan-wrap .inspector { left: 18px; right: 18px; width: auto; top: auto; bottom: 18px; max-height: 55%; } }
+.tools .inspector { flex: none; margin: 4px 0 6px; border: 3px solid var(--leaf); box-shadow: 0 4px 0 var(--leaf-d); }
+.ins-chev { display: none; }
+.plan-wrap .inspector { position: absolute; left: 12px; right: 12px; bottom: 12px; max-height: 50%; overflow: auto; z-index: 3; border: 3px solid var(--leaf); border-radius: 22px 22px var(--radius) var(--radius); }
+.plan-wrap .inspector h4 { cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.plan-wrap .inspector .ins-chev { display: inline-block; margin-left: auto; font-size: 14px; color: var(--muted); transition: transform .2s; }
+.plan-wrap .inspector.folded .ins-chev { transform: rotate(180deg); }
+.plan-wrap .inspector.folded { overflow: hidden; padding-bottom: 6px; }
+.plan-wrap .inspector.folded > :not(h4):not(.ins-close) { display: none; }
+.plan-wrap .inspector.folded h4 { margin-bottom: 4px; }
 .inspector { position: relative; }
 .ins-close { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--sand-2); font-size: 18px; line-height: 1; }
 .inspector h4 { padding-right: 36px; }

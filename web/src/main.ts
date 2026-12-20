@@ -10,6 +10,7 @@ import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, ensureFurniture } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
+import { attachPanZoom } from './panzoom'
 import { wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -463,9 +464,36 @@ function renderInspector() {
   x.className = 'ins-close'
   x.textContent = '×'
   x.title = 'Fermer'
-  x.onclick = () => editor.select(null)
+  x.onclick = (e) => { e.stopPropagation(); editor.select(null) }
   host.prepend(x)
+  const h4 = host.querySelector('h4')
+  if (h4) h4.insertAdjacentHTML('beforeend', '<span class="ins-chev">▾</span>')
+  if (id !== lastInspected) {
+    lastInspected = id
+    host.classList.toggle('folded', isPhone())
+    if (!isPhone()) host.closest('.tools')?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 }
+
+// Fiche de l'élément sélectionné : dans le panneau de gauche sur iPad et PC, en tiroir repliable en bas sur téléphone.
+let lastInspected: string | null = null
+const isPhone = () => window.innerWidth <= 760
+function placeInspector() {
+  const ins = $('#inspector')
+  const target = isPhone() ? $('#tab-plan .plan-wrap') : $('#tab-plan .tools')
+  if (ins.parentElement !== target) {
+    if (isPhone()) target.appendChild(ins)
+    else target.querySelector('.layer-switch')!.after(ins)
+  }
+  if (!isPhone()) ins.classList.remove('folded')
+}
+placeInspector()
+window.addEventListener('resize', placeInspector)
+$('#inspector').addEventListener('click', (e) => {
+  if (!isPhone() || !(e.target as Element).closest('h4')) return
+  $('#inspector').classList.toggle('folded')
+})
+$('#planHost').addEventListener('pointerdown', () => { if (isPhone()) $('#inspector').classList.add('folded') }, true)
 
 // ---------- 3D ----------
 
@@ -578,6 +606,7 @@ function renderSections() {
     if (pb) pb.onclick = () => printSheets(p, [{ title: `Élévation : ${title}`, kind: 'section', build: (z) => wallElevationSvg(p, elevFrame.w.id, z, true) }], 'A4')
     const r = wallElevationSvg(p, elevFrame.w.id, Math.min(0.25, Math.max(0.1, Math.max(elevFrame.L, elevFrame.h * 1.3) / 32)))
     host.innerHTML = `<div class="sec-head"><div class="sec-title">Élévation : ${esc(title)}</div>${keyPlanSvg(p, elevFrame)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
+    attachPanZoom(host.querySelector<SVGSVGElement>('svg.plan')!)
     return
   }
   const sec = secs.find((x) => x.id === selectedSection)
@@ -587,6 +616,7 @@ function renderSections() {
   if (!sec) { host.innerHTML = '<div class="sec-empty">✂️<br>Choisissez une vue</div>'; return }
   const r = sectionSvg(p, sec, fs)
   host.innerHTML = `<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Nunito, sans-serif">${r.body}</svg>`
+  attachPanZoom(host.querySelector<SVGSVGElement>('svg.plan')!)
 }
 
 // ---------- Métrés ----------
@@ -690,3 +720,4 @@ if (!current() && projects.length) currentId = projects[0].id
 renderProjectSelect()
 renderTools()
 requestAnimationFrame(() => editor.fit())
+document.addEventListener('gesturestart', (e) => e.preventDefault())
