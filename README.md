@@ -4,7 +4,7 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
 
 - `ios/` : app iPhone (Swift, SwiftUI, RoomPlan, ARKit). Le projet Xcode est généré par XcodeGen à partir de `ios/project.yml`.
 - `.github/workflows/ios-build.yml` : compile l'app sur un Mac GitHub et produit une IPA non signée.
-- `web/` : WebApp (TypeScript, three.js), en ligne sur https://dbat-d2b5d.web.app. `npm ci && npm run dev` dans `web/`.
+- `web/` : WebApp (TypeScript, three.js), en ligne sur https://x3dbat.web.app (ancienne adresse https://dbat-d2b5d.web.app toujours active). `npm ci && npm run dev` dans `web/`.
   - Plan d'architecte : murs épais (épaisseur globale et par mur), portes avec débattement, fenêtres, chaînes de cotes, surfaces et HSP, dessin de pièces sans scan, outil de mesure, annuler/refaire.
   - Mobilier (27 meubles aimantés aux murs), calques électricité et plomberie, coupes et façades, tableau des menuiseries et métrés.
   - 3D : maquette, visite à la 3e personne (clavier ZQSD ou joystick tactile), cotes, coupes horizontale et verticale, capture d'image.

@@ -73,7 +73,7 @@ struct ProjectDetailView: View {
                             Label("Envoyer le fichier", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(CloudLink.shared.linked ? CandyButtonStyle.candySky : CandyButtonStyle.candySun)
-                        Link(destination: URL(string: "https://dbat-d2b5d.web.app/")!) {
+                        Link(destination: URL(string: "https://x3dbat.web.app/")!) {
                             Label("Ouvrir la WebApp", systemImage: "safari.fill").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.candySky)

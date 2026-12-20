@@ -10,7 +10,7 @@ Rien de secret n'est écrit ici. La clé du compte de service ne doit jamais êt
 |---|---|
 | Dépôt GitHub | `DEV-Goullet/3dbat` (public, gratuit), branche `main` |
 | Projet Firebase | `dbat-d2b5d`, formule Blaze |
-| WebApp | https://dbat-d2b5d.web.app (Firebase Hosting) |
+| WebApp | https://x3dbat.web.app (adresse choisie par le parent), et https://dbat-d2b5d.web.app (adresse d'origine, même contenu) |
 | App iPhone | identifiant `com.devgoullet.bat3d`, IPA non signée compilée par GitHub Actions |
 | Installation iPhone | SideStore, voir [sidestore/INSTALLATION.md](sidestore/INSTALLATION.md) |
 
@@ -32,11 +32,11 @@ Chaque push sur `main` déclenche deux robots (`.github/workflows/`) :
 
 ## 3. Hosting
 
-Rien à faire dans la console : le site par défaut `dbat-d2b5d.web.app` suffit. `firebase.json` est dans le dépôt.
+Rien à faire dans la console. Le site par défaut `dbat-d2b5d.web.app` est publié par l'action Hosting. Le robot crée et publie aussi un second site à l'adresse lisible `x3dbat.web.app` (étape « Adresse lisible » de `web-deploy.yml`, nom choisi par le parent le 20/12/2026), puis ajoute ce domaine aux domaines autorisés de la connexion Google. Les projets non synchronisés restent propres à chaque adresse (stockage du navigateur) : se connecter avec Google pour les retrouver.
 
 ## 4. Connexion Google
 
-Authentication > « Commencer » > Sign-in method > Google > Activer > choisir l'e-mail d'assistance > Enregistrer. Les domaines `dbat-d2b5d.web.app` et `dbat-d2b5d.firebaseapp.com` sont autorisés d'office.
+Authentication > « Commencer » > Sign-in method > Google > Activer > choisir l'e-mail d'assistance > Enregistrer. Les domaines `dbat-d2b5d.web.app` et `dbat-d2b5d.firebaseapp.com` sont autorisés d'office, `x3dbat.web.app` est ajouté par le robot.
 
 ## 5. Base Firestore
 

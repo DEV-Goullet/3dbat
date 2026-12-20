@@ -212,7 +212,7 @@ struct LinkStatusCard: View {
             }
         }
         .alert("Connecter la WebApp", isPresented: $help) {
-            Button("Ouvrir la WebApp") { openURL(URL(string: "https://dbat-d2b5d.web.app/")!) }
+            Button("Ouvrir la WebApp") { openURL(URL(string: "https://x3dbat.web.app/")!) }
             Button("OK", role: .cancel) {}
         } message: {
             Text("Sur l'ordinateur ou l'iPad, ouvrez la WebApp, connectez-vous avec Google, touchez « iPhone » en haut, puis visez le QR code avec l'appareil photo de cet iPhone.")
