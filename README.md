@@ -4,7 +4,8 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
 
 - `ios/` : app iPhone (Swift, SwiftUI, RoomPlan, ARKit). Le projet Xcode est généré par XcodeGen à partir de `ios/project.yml`.
 - `.github/workflows/ios-build.yml` : compile l'app sur un Mac GitHub et produit une IPA non signée.
-- `web/` (à venir) : WebApp hébergée sur Firebase.
+- `web/` : WebApp (TypeScript, three.js) : plan coté, calques électricité et plomberie, métrés, 3D, exports IFC, OBJ, DXF, PDF. `npm ci && npm run dev` dans `web/`.
+- `.github/workflows/web-deploy.yml` : publie la WebApp sur Firebase Hosting (si le secret `FIREBASE_SERVICE_ACCOUNT` existe) et sur GitHub Pages (si activé).
 
 ## Installer l'app sur l'iPhone (Windows, Apple ID gratuit)
 
