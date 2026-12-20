@@ -140,6 +140,8 @@ const col = (uid: string) => collection(db, 'users', uid, 'projects')
 // Documents spéciaux rangés dans la même collection (les règles n'autorisent qu'elle) :
 // _settings (entreprise et prix), _mesh_{id} et _mesh_{id}_{n} (maillage LiDAR compressé).
 export const cloudMeshes = new Set<string>()
+/** photos du compte (document _photo_{id}, image JPEG en data URL) */
+export const cloudPhotos = new Map<string, string>()
 export let cloudSettings: { at: string; data: unknown } | null = null
 
 export async function fetchProjects(): Promise<Project[]> {
@@ -150,6 +152,8 @@ export async function fetchProjects(): Promise<Project[]> {
   const out: Project[] = []
   for (const d of snap.docs) {
     if (d.id === '_settings') { cloudSettings = { at: d.get('at') as string, data: JSON.parse(d.get('json') as string) }; continue }
+    const ph = /^_photo_(.+)$/.exec(d.id)
+    if (ph) { cloudPhotos.set(ph[1], d.get('d') as string); continue }
     const mm = /^_mesh_(.+)$/.exec(d.id)
     if (mm) { if (d.get('parts') !== undefined) cloudMeshes.add(mm[1]); continue }
     if (d.id.startsWith('_')) continue
@@ -315,4 +319,16 @@ export async function watchInbox(onScan: (raw: unknown, name: string) => Promise
 export function stopInbox() {
   inboxSubs.forEach((u) => u())
   inboxSubs.clear()
+}
+
+export async function pushPhoto(id: string, data: string) {
+  if (!user) return
+  await setDoc(doc(col(user.uid), `_photo_${id}`), { d: data, savedAt: serverTimestamp() })
+  cloudPhotos.set(id, data)
+}
+
+export async function removePhoto(id: string) {
+  if (!user) return
+  await deleteDoc(doc(col(user.uid), `_photo_${id}`))
+  cloudPhotos.delete(id)
 }

@@ -15,6 +15,7 @@ export type Tool =
   | { kind: 'opening'; cat: 'door' | 'window' | 'opening' }
   | { kind: 'measure' }
   | { kind: 'niche' }
+  | { kind: 'photo'; id: string }
 
 const NS = 'http://www.w3.org/2000/svg'
 const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: Element) => {
@@ -39,7 +40,7 @@ export class PlanEditor {
   private secA: P2 | null = null
   private measure: { a: P2; b: P2 | null } | null = null
   private cursor: P2 | null = null
-  private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' } | null = null
+  private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo' } | null = null
   private dragMoved = false
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
   private touches = new Map<number, { x: number; y: number }>()
@@ -47,6 +48,8 @@ export class PlanEditor {
   private lastPolyAt = 0
   onSelect: (id: string | null) => void = () => {}
   onToolDone: () => void = () => {}
+  onPhotoOpen: (id: string) => void = () => {}
+  onPhotoPlaced: (id: string) => void = () => {}
 
   constructor(private host: HTMLElement, private project: () => Project | null, private changed: () => void) {
     this.svg = el('svg', { class: 'plan' }) as SVGSVGElement
@@ -175,6 +178,15 @@ export class PlanEditor {
       this.render()
       return
     }
+    if (t.kind === 'photo') {
+      p.photos = [...(p.photos ?? []), { id: t.id, x: w.x, z: w.z, at: new Date().toISOString() }]
+      this.setTool({ kind: 'select' })
+      this.onToolDone()
+      this.select(t.id)
+      this.changed()
+      this.onPhotoPlaced(t.id)
+      return
+    }
     if (t.kind === 'furniture') {
       const f = newFurniture(t.type, w.x, w.z)
       if (!e.shiftKey) snapFurniture(p, f)
@@ -256,10 +268,11 @@ export class PlanEditor {
       const id = target.getAttribute('data-id')!
       const eq = p.equipments?.find((x) => x.id === id)
       const fu = p.furniture?.find((x) => x.id === id)
+      const ph = p.photos?.find((x) => x.id === id)
       this.select(id)
-      if (eq || fu) {
-        const o = (eq ?? fu)!
-        this.drag = { id, dx: o.x - w.x, dz: o.z - w.z, kind: eq ? 'eq' : 'furn' }
+      if (eq || fu || ph) {
+        const o = (eq ?? fu ?? ph)!
+        this.drag = { id, dx: o.x - w.x, dz: o.z - w.z, kind: eq ? 'eq' : fu ? 'furn' : 'photo' }
         this.dragMoved = false
         this.svg.setPointerCapture(e.pointerId)
         return
@@ -300,6 +313,9 @@ export class PlanEditor {
         const q = eq.type === 'light_ceiling' ? raw : (snapToWall(p, raw) ?? raw)
         eq.x = q.x; eq.z = q.z
         for (const n of p.networks ?? []) for (const pt of n.points) if (pt.eq === eq.id) { pt.x = q.x; pt.z = q.z }
+      } else if (this.drag.kind === 'photo') {
+        const ph = p.photos!.find((x) => x.id === this.drag!.id)!
+        ph.x = raw.x; ph.z = raw.z
       } else {
         const f = p.furniture!.find((x) => x.id === this.drag!.id)!
         f.x = raw.x; f.z = raw.z
@@ -322,6 +338,7 @@ export class PlanEditor {
       return
     }
     if (this.drag && this.dragMoved) this.changed()
+    else if (this.drag?.kind === 'photo') this.onPhotoOpen(this.drag.id)
     this.drag = null
     this.pan = null
   }
@@ -426,6 +443,7 @@ export class PlanEditor {
     p.networks = (p.networks ?? []).filter((n) => n.id !== id)
     p.furniture = (p.furniture ?? []).filter((f) => f.id !== id)
     p.sections = (p.sections ?? []).filter((s) => s.id !== id)
+    if (p.photos) p.photos = p.photos.filter((x) => x.id !== id)
     p.niches = (p.niches ?? []).filter((n) => n.id !== id)
     for (const r of p.rooms) {
       r.doors = r.doors.filter((s) => s.id !== id)
@@ -516,6 +534,16 @@ export class PlanEditor {
       const sym = def?.symbol ?? '?'
       const t = el('text', { 'font-size': r * (sym.length > 2 ? 0.62 : sym.length > 1 ? 0.85 : 1.05), 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: def?.color ?? '#000', 'font-weight': 700 }, g2)
       t.textContent = def?.symbol ?? '?'
+    }
+    // Photos épinglées
+    for (const ph of p.photos ?? []) {
+      const r = sr * 1.7
+      const g2 = el('g', { 'data-id': ph.id, transform: `translate(${ph.x} ${ph.z})`, class: 'photo-pin' }, this.svg)
+      el('path', { d: `M0 ${r * 1.9} L${-r * 0.55} ${r * 0.7} A${r} ${r} 0 1 1 ${r * 0.55} ${r * 0.7} Z`, transform: `translate(0 ${-r * 1.9})`, fill: '#1D8494', stroke: '#fff', 'stroke-width': r * (ph.id === this.selected ? 0.35 : 0.18) }, g2)
+      const cy = -r * 1.9
+      el('rect', { x: -r * 0.55, y: cy - r * 0.35, width: r * 1.1, height: r * 0.72, rx: r * 0.14, fill: '#fff' }, g2)
+      el('circle', { cx: 0, cy: cy + r * 0.01, r: r * 0.22, fill: '#1D8494' }, g2)
+      el('rect', { x: -r * 0.22, y: cy - r * 0.5, width: r * 0.44, height: r * 0.18, rx: r * 0.05, fill: '#fff' }, g2)
     }
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1

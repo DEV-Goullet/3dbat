@@ -302,6 +302,20 @@ function issueTags(p: Project) {
   return g
 }
 
+/** Repères des photos épinglées (toucher pour voir la photo). */
+function photoTags(p: Project) {
+  const g = new THREE.Group()
+  g.name = 'photos'
+  for (const ph of p.photos ?? []) {
+    const cap = ph.caption ? (ph.caption.length > 28 ? ph.caption.slice(0, 27) + '…' : ph.caption) : 'Photo'
+    const sp = sourceTag('📷 ' + cap, '#1D8494')
+    sp.position.set(ph.x, 1.7, ph.z)
+    sp.userData.photoId = ph.id
+    g.add(sp)
+  }
+  return g
+}
+
 /** Étiquette lisible au-dessus d'un départ de réseau (suit la visibilité du calque). */
 function sourceTag(text: string, color: string) {
   const c = document.createElement('canvas'), k = 2
@@ -644,6 +658,15 @@ export class Viewer3D {
   private dimTick = 0
   onDimSelect: (label: string | null) => void = () => {}
   onWallPick: (wallId: string | null) => void = () => {}
+  onPhotoPick: (id: string) => void = () => {}
+  private pickPhoto(cx: number, cy: number): string | null {
+    const g = this.content?.getObjectByName('photos')
+    if (!g || !g.visible || !g.children.length) return null
+    const r = this.renderer.domElement.getBoundingClientRect()
+    this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
+    const h = this.ray.intersectObjects(g.children, false)[0]
+    return (h?.object.userData.photoId as string) ?? null
+  }
   private hiWall: string | null = null
   private hiSaved = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
   /** Met en valeur un mur (teinte bleutée) ; null pour revenir à la normale. */
@@ -745,6 +768,7 @@ export class Viewer3D {
       this.scene.add(this.before)
     }
     this.content.add(issueTags(p))
+    this.content.add(photoTags(p))
     this.applyLayers()
     this.scene.add(this.content)
     this.hiSaved.clear()
@@ -921,6 +945,8 @@ export class Viewer3D {
       const dt = Date.now() - down.t
       down = null
       if (moved > 8 || dt > 600) return
+      const ph = this.pickPhoto(e.clientX, e.clientY)
+      if (ph) { this.onPhotoPick(ph); return }
       const hit = this.pickAt(e.clientX, e.clientY)
       if (this.dims) this.selectDim(hit)
       // toucher un mur ouvre sa fiche (composition, état)

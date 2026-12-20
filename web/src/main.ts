@@ -17,10 +17,11 @@ import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } 
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
+import { compressImage, savePhoto, getPhoto, deletePhoto, uploadMissingPhotos } from './photos'
 import { WALL_MATERIALS, WALL_PRESETS, WALL_ISSUES, BEARING_LABEL, STATE_LABEL, matOf, layersThickness, wallInfoOf, saveWallInfo, applyThickness, isExterior, wallTwins, wallSectionSvg, cmTxt, compositionText } from './wallinfo'
 import type { WallInfo } from './types'
 import { renderQuote, settingsSync, mergeSettings } from './quote'
-import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
+import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -125,6 +126,7 @@ async function syncAll() {
     saveProjects(projects)
     mergeSettings(cloud.cloudSettings)
     uploadMissingMeshes(projects).catch(() => {})
+    uploadMissingPhotos(projects.flatMap((x) => (x.photos ?? []).map((ph) => ph.id))).catch(() => {})
     if (!current() && projects.length) currentId = projects[0].id
     renderProjectSelect()
     refreshTab()
@@ -390,7 +392,7 @@ $('#addFab').addEventListener('click', () => {
         <button data-add="niche">${ic('niche', 22)}Niche</button>
       </div>
       <div class="ne-step">Une pièce</div>
-      <div class="add-grid"><button data-add="room">${ic('square', 22)}Dessiner une pièce</button></div>
+      <div class="add-grid"><button data-add="room">${ic('square', 22)}Dessiner une pièce</button><button data-add="photo">${ic('camera', 22)}Photo</button></div>
       ${groups.map((g) => `<div class="ne-step">${esc(g)}</div><div class="add-grid">${FURNITURE.filter((f) => f.group === g).map((f) => `<button data-add="furniture" data-type="${f.type}">${furnThumb(f.type)}${esc(f.label)}</button>`).join('')}</div>`).join('')}
     </div></div>`
   const close = () => back.remove()
@@ -401,6 +403,7 @@ $('#addFab').addEventListener('click', () => {
     const k = b.dataset.add!
     if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening' })
     else if (k === 'furniture') editor.setTool({ kind: 'furniture', type: b.dataset.type! })
+    else if (k === 'photo') { close(); pickPhoto(); return }
     else editor.setTool({ kind: k as 'room' | 'niche' })
     renderTools()
     updateHint()
@@ -455,7 +458,7 @@ function refreshTab() {
   if (tab === 'view3d') {
     const first = !viewer
     viewer ??= new Viewer3D($('#view3dHost'))
-    if (first) viewer.onWallPick = (id) => renderWallSheet($('#wallSheet'), id)
+    if (first) { viewer.onWallPick = (id) => renderWallSheet($('#wallSheet'), id); viewer.onPhotoPick = (id) => { openPhotoViewer(id) } }
     ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
     const changedProj = first || viewerProject !== p?.id
     viewer.show(p, changedProj)
@@ -517,6 +520,7 @@ function renderTools() {
       </div>
       ${current()?.meshInfo ? `<button class="tool lidar-btn" id="lidarDetect"><span class="sym accent">${ic('sparkles')}</span>Détecter niches et corniches</button>` : ''}
       <button class="tool ${active('section')}" data-kind="section"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">A</span>Ligne de coupe</button>
+      <button class="tool ${active('photo')}" data-kind="photo"><span class="sym" style="border-color:#1D8494;color:#1D8494">${ic('camera', 14)}</span>Épingler une photo</button>
       ${st ? `<div class="group-title">Épaisseur des murs</div>
       <div class="thick"><label>Extérieurs<input id="wExt" type="number" min="5" max="80" step="1" value="${Math.round((st.wallExt ?? 0.2) * 100)}"> cm</label>
       <label>Cloisons<input id="wInt" type="number" min="3" max="50" step="1" value="${Math.round((st.wallInt ?? 0.1) * 100)}"> cm</label></div>
@@ -541,6 +545,7 @@ function renderTools() {
     b.addEventListener('click', () => {
       const kind = b.dataset.kind!
       if (kind === 'select') editor.setTool({ kind: 'select' })
+      else if (kind === 'photo') { pickPhoto(); return }
       else if (kind === 'room' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
       else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening' })
       else if (kind === 'furniture') editor.setTool({ kind, type: b.dataset.type! })
@@ -595,7 +600,9 @@ function updateHint() {
               ? 'Cliquez deux points pour mesurer (les coins de murs sont aimantés). Échap pour effacer.'
             : t.kind === 'furniture'
               ? `Cliquez pour poser : ${furnDef(t.type).label}. Il se plaque contre le mur proche (Maj pour le poser librement).`
-              : ''
+              : t.kind === 'photo'
+                ? 'Cliquez sur le plan à l\u2019endroit où la photo a été prise.'
+                : ''
   h.textContent = matchMedia('(pointer: coarse)').matches ? msg.replace(/Cliquez sur/g, 'Touchez').replace(/Cliquez/g, 'Touchez').replace(/cliquez/g, 'touchez').replace(/Recliquez/g, 'Retouchez').replace(/double-cliquez ou Entrée/g, 'touchez deux fois').replace(/Double-clic ou Entrée/g, 'Touchez deux fois') : msg
   h.classList.toggle('show', !!msg)
 }
@@ -1260,3 +1267,64 @@ function wallInfoTable(p: Project) {
   return `<table><tr><th>Mur (pièces)</th><th class="num">Longueur (m)</th><th class="num">Surface (m²)</th><th>Composition (cm, depuis la pièce)</th><th class="num">Épaisseur (cm)</th><th>Structure</th><th>État</th></tr>${rows.join('')}</table>
     ${matRows ? `<table><tr><th>Matériau en place</th><th class="num">Surface de mur (m²)</th></tr>${matRows}</table>` : ''}${tips}`
 }
+
+// ---------- Photos épinglées ----------
+
+/** Choisit une photo (appareil photo ou galerie), puis on touche le plan pour l'épingler. */
+function pickPhoto() {
+  const inp = document.createElement('input')
+  inp.type = 'file'
+  inp.accept = 'image/*'
+  inp.onchange = async () => {
+    const f = inp.files?.[0]
+    if (!f) return
+    try {
+      const data = await compressImage(f)
+      const id = crypto.randomUUID()
+      await savePhoto(id, data)
+      document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')?.click()
+      editor.setTool({ kind: 'photo', id })
+      renderTools()
+      updateHint()
+    } catch (e) { toast('Photo impossible à lire : ' + (e as Error).message, null, 'camera', 6000) }
+  }
+  inp.click()
+}
+
+async function openPhotoViewer(id: string) {
+  const p = current()
+  const ph = p?.photos?.find((x) => x.id === id)
+  if (!p || !ph) return
+  document.querySelector('.photo-back')?.remove()
+  const back = document.createElement('div')
+  back.className = 'ne-back photo-back'
+  const room = p.rooms.find((r) => { const q = roomPoly(r); return q && pointInPoly({ x: ph.x, z: ph.z }, q) })
+  back.innerHTML = `<div class="ne-sheet photo-sheet" role="dialog" aria-label="Photo">
+    <div class="ne-head"><h3>${ic('camera')} Photo${room ? ' · ' + esc(room.name) : ''}</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div>
+    <div class="photo-img"><span class="photo-wait">Chargement…</span></div>
+    <div class="photo-foot">
+      <input class="photo-cap" type="text" maxlength="140" placeholder="Légende : ex. fissure au-dessus de la porte" value="${esc(ph.caption ?? '')}">
+      <span class="photo-date">${new Date(ph.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+      <button class="btn danger-ghost photo-del">${ic('trash', 16)}Supprimer</button>
+    </div></div>`
+  const close = () => back.remove()
+  back.querySelector('.ne-x')!.addEventListener('click', close)
+  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  back.addEventListener('keydown', (e) => { if (e.key === 'Escape') close() })
+  back.querySelector<HTMLInputElement>('.photo-cap')!.onchange = (e) => { ph.caption = (e.target as HTMLInputElement).value.trim() || undefined; persist(); if (viewer && tab === 'view3d') viewer.show(p, false) }
+  back.querySelector<HTMLButtonElement>('.photo-del')!.onclick = async () => {
+    if (!confirm('Supprimer cette photo ?')) return
+    p.photos = (p.photos ?? []).filter((x) => x.id !== id)
+    persist()
+    editor.render()
+    if (viewer && tab === 'view3d') viewer.show(p, false)
+    close()
+    await deletePhoto(id)
+  }
+  document.body.append(back)
+  const data = await getPhoto(id)
+  const box = back.querySelector('.photo-img')!
+  box.innerHTML = data ? `<img src="${data}" alt="${esc(ph.caption ?? 'Photo du chantier')}">` : '<span class="photo-wait">Photo pas encore disponible sur cet appareil : connectez-vous au même compte que l\u2019appareil qui l\u2019a prise.</span>'
+}
+editor.onPhotoOpen = (id) => { openPhotoViewer(id) }
+editor.onPhotoPlaced = (id) => { openPhotoViewer(id).then(() => document.querySelector<HTMLInputElement>('.photo-cap')?.focus()) }

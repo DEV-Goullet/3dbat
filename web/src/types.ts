@@ -140,6 +140,8 @@ export interface Project {
   wallThickness?: Record<string, number>
   /** composition et état de chaque mur, renseignés par l'utilisateur (id du mur -> fiche) */
   wallInfo?: Record<string, WallInfo>
+  /** photos épinglées sur le plan (image rangée à part : IndexedDB et document _photo_{id}) */
+  photos?: Photo[]
   openingProps?: Record<string, OpeningProps>
   /** travaux choisis par pièce (assistant travaux) */
   works?: Record<string, RoomWorks>
@@ -277,3 +279,5 @@ export interface WallInfo {
   notes?: string
   updatedAt?: string
 }
+
+export interface Photo { id: string; x: number; z: number; caption?: string; at: string }
