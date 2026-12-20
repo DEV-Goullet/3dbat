@@ -525,3 +525,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 [hidden] { display: none !important; }
 @media (max-width: 760px) { .tabs .lbl { display: none; } .tabs button .ic { width: 20px; height: 20px; } }
 .plan-ctrl button.off { color: var(--cu-600); background: var(--cu-100); }
+.plan-ctrl button.lay { width: auto; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 550; }
+.plan-ctrl button.lay .ic { width: 16px; height: 16px; }
+@media (max-width: 760px) { .plan-ctrl button.lay { padding: 0 8px; } .plan-ctrl button.lay span { display: none; } }

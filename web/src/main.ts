@@ -6,7 +6,7 @@ import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, 
 import { loadProjects, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
 import { PlanEditor } from './plan'
-import { Viewer3D } from './view3d'
+import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
@@ -243,7 +243,7 @@ async function openPhoneLink() {
   }
 }
 $('#phoneBtn').addEventListener('click', openPhoneLink)
-if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: receiveScan, __v3: () => viewer, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
+if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: receiveScan, __v3: () => viewer, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
 
 $('#loginBtn').addEventListener('click', () => {
   if (cloud.user) cloud.logout()
@@ -792,7 +792,8 @@ $('#v3dDims').addEventListener('click', (e) => {
   updateDimChip(null)
 })
 $('#v3dFurn').addEventListener('click', (e) => { if (!viewer) return; v3().setFurn(!v3().showFurn); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showFurn) })
-$('#furnBtn').addEventListener('click', (e) => { editor.showFurniture = !editor.showFurniture; (e.currentTarget as HTMLElement).classList.toggle('off', !editor.showFurniture); (e.currentTarget as HTMLElement).innerHTML = ic(editor.showFurniture ? 'eye' : 'eyeOff'); editor.render() })
+$('#furnBtn').addEventListener('click', (e) => { editor.showFurniture = !editor.showFurniture; (e.currentTarget as HTMLElement).classList.toggle('on', editor.showFurniture); editor.render() })
+for (const [id, l] of [['#elecBtn', 'elec'], ['#plumbBtn', 'plumb']] as const) $(id).addEventListener('click', (e) => { editor.showLayer[l] = !editor.showLayer[l]; (e.currentTarget as HTMLElement).classList.toggle('on', editor.showLayer[l]); editor.render() })
 $('#v3dElec').addEventListener('click', (e) => { if (!viewer) return; v3().setLayer('elec', !v3().showElec); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showElec) })
 $('#v3dPlumb').addEventListener('click', (e) => { if (!viewer) return; v3().setLayer('plumb', !v3().showPlumb); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showPlumb) })
 $('#v3dXray').addEventListener('click', (e) => { if (!viewer) return; v3().setXray(!v3().xray); (e.currentTarget as HTMLElement).classList.toggle('active', v3().xray) })

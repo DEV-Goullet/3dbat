@@ -30,6 +30,7 @@ export class PlanEditor {
   activeLayer: LayerKind | 'archi' = 'archi'
   selected: string | null = null
   showFurniture = true
+  showLayer: Record<LayerKind, boolean> = { elec: true, plumb: true }
   onNichePlaced: (id: string) => void = () => {}
   private vb = { x: 0, y: 0, w: 10, h: 10 }
   private draft: Network | null = null
@@ -446,6 +447,9 @@ export class PlanEditor {
     const fs = this.vb.w / 75 // taille de texte relative au zoom
     const archi = this.activeLayer === 'archi'
     const layerOpacity = (l: LayerKind) => (archi || this.activeLayer === l ? 1 : 0.25)
+    const layerShown = (l: LayerKind) => this.activeLayer === l || this.showLayer[l]
+    // symboles discrets : taille liée au zoom, sans dépasser une taille réelle d'appareillage
+    const sr = Math.min(fs * 0.55, 0.11)
 
     const g = el('g', { class: archi ? 'archi' : 'archi locked', opacity: archi ? 1 : 0.55 }, this.svg)
     g.innerHTML = planSvg(p, { fs, sel: this.selected, ids: archi, furniture: this.showFurniture })
@@ -482,11 +486,12 @@ export class PlanEditor {
       const pts = [...n.points]
       if (draft && this.cursor) pts.push(this.cursor)
       const sel = n.id === this.selected
+      if (!layerShown(n.layer) && !draft) return
       const g2 = el('g', { 'data-id': n.id, opacity: layerOpacity(n.layer), class: 'net' }, this.svg)
       el('polyline', { points: pts.map((q) => `${q.x},${q.z}`).join(' '), fill: 'none', stroke: 'transparent', 'stroke-width': fs * 1.2 }, g2)
       el('polyline', {
         points: pts.map((q) => `${q.x},${q.z}`).join(' '), fill: 'none', stroke: def?.color ?? '#000',
-        'stroke-width': sel ? fs * 0.45 : fs * 0.25, 'stroke-dasharray': def?.dash ? def.dash.split(' ').map((d) => +d * fs * 0.2).join(' ') : '',
+        'stroke-width': sel ? sr * 0.5 : sr * 0.28, 'stroke-dasharray': def?.dash ? def.dash.split(' ').map((d) => +d * sr * 0.25).join(' ') : '',
         'stroke-linejoin': 'round',
       }, g2)
     }
@@ -495,13 +500,15 @@ export class PlanEditor {
     // Équipements
     for (const e of p.equipments ?? []) {
       const def = eqDef(e.type)
-      const r = fs * 0.9
+      if (!layerShown(e.layer)) continue
+      const r = sr
       const g2 = el('g', { 'data-id': e.id, transform: `translate(${e.x} ${e.z})`, opacity: layerOpacity(e.layer), class: 'eq' }, this.svg)
       const shape = e.layer === 'elec'
-        ? el('circle', { r, fill: '#fff', stroke: def?.color ?? '#000', 'stroke-width': fs * 0.18 }, g2)
-        : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: '#fff', stroke: def?.color ?? '#000', 'stroke-width': fs * 0.18 }, g2)
-      if (e.id === this.selected) shape.setAttribute('stroke-width', String(fs * 0.4))
-      const t = el('text', { 'font-size': fs * 0.75, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: def?.color ?? '#000', 'font-weight': 700 }, g2)
+        ? el('circle', { r, fill: '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
+        : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
+      if (e.id === this.selected) shape.setAttribute('stroke-width', String(r * 0.45))
+      const sym = def?.symbol ?? '?'
+      const t = el('text', { 'font-size': r * (sym.length > 2 ? 0.62 : sym.length > 1 ? 0.85 : 1.05), 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: def?.color ?? '#000', 'font-weight': 700 }, g2)
       t.textContent = def?.symbol ?? '?'
     }
     // Échelle graphique

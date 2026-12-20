@@ -22,6 +22,9 @@ function buildNetworks(p: Project): THREE.Group[] {
     for (const { poly, h: rh } of polys) if (poly && [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]].some(([dx, dz]) => pointInPoly({ x: x + dx, z: z + dz }, poly))) h = Math.min(h, rh)
     return Number.isFinite(h) ? h : ceilingHeight(p)
   }
+  /** Normale du mur orientée toujours du même côté, pour que chaque réseau garde sa « voie » d'un mur à l'autre. */
+  const cn = (pc: { n: { x: number; z: number } }) => (pc.n.x < -1e-6 || (Math.abs(pc.n.x) <= 1e-6 && pc.n.z < 0) ? -1 : 1)
+  let lane = 0
   const snap = (x: number, z: number): { x: number; z: number; wall: boolean } => {
     let best: { x: number; z: number } | null = null, bd = Infinity
     for (const pc of pieces) {
@@ -31,7 +34,7 @@ function buildNetworks(p: Project): THREE.Group[] {
       const mid = (pc.off0 + pc.off1) / 2
       if (sAlong < pc.s0 - 0.05 || sAlong > pc.s1 + 0.05 || d < pc.off0 - 0.2 || d > pc.off1 + 0.2) continue
       const e = Math.abs(d - mid)
-      if (e < bd) { bd = e; const sc = Math.min(Math.max(sAlong, pc.s0), pc.s1); best = { x: pc.a.x + pc.u.x * sc + pc.n.x * mid, z: pc.a.z + pc.u.z * sc + pc.n.z * mid } }
+      if (e < bd) { bd = e; const sc = Math.min(Math.max(sAlong, pc.s0), pc.s1); const o = mid + cn(pc) * lane; best = { x: pc.a.x + pc.u.x * sc + pc.n.x * o, z: pc.a.z + pc.u.z * sc + pc.n.z * o } }
     }
     return best ? { ...best, wall: true } : { x, z, wall: false }
   }
@@ -111,7 +114,7 @@ function buildNetworks(p: Project): THREE.Group[] {
     return best
   }
   const onLine = (pc: (typeof pieces)[number], P: { x: number; z: number }) => {
-    const sAlong = (P.x - pc.a.x) * pc.u.x + (P.z - pc.a.z) * pc.u.z, mid = (pc.off0 + pc.off1) / 2
+    const sAlong = (P.x - pc.a.x) * pc.u.x + (P.z - pc.a.z) * pc.u.z, mid = (pc.off0 + pc.off1) / 2 + cn(pc) * lane
     return { x: pc.a.x + pc.u.x * sAlong + pc.n.x * mid, z: pc.a.z + pc.u.z * sAlong + pc.n.z * mid }
   }
   const groups: Record<LayerKind, THREE.Group> = { elec: new THREE.Group(), plumb: new THREE.Group() }
@@ -124,9 +127,12 @@ function buildNetworks(p: Project): THREE.Group[] {
     return m
   }
   const up = new THREE.Vector3(0, 1, 0)
+  const segs3: NetSeg[] = []
+  let tag = { type: '', net: '' }
   const tube = (g: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material) => {
     const len = a.distanceTo(b)
     if (len < 1e-3) return
+    segs3.push({ a: a.clone(), b: b.clone(), r, ...tag })
     const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 10), m)
     c.position.copy(a).add(b).multiplyScalar(0.5)
     c.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize())
@@ -146,6 +152,8 @@ function buildNetworks(p: Project): THREE.Group[] {
     m.position.set(e.x, e.h, e.z)
     groups[e.layer === 'plumb' ? 'plumb' : 'elec'].add(m)
     if (e.type === 'stack') {
+      lane = LANES.stack
+      tag = { type: 'drain', net: 'stack' }
       const q = snap(e.x, e.z)
       tube(groups.plumb, new THREE.Vector3(q.x, 0, q.z), new THREE.Vector3(q.x, ceilAt(e.x, e.z), q.z), 0.05, mat(netDef('drain')?.color ?? '#8e24aa'))
     }
@@ -153,6 +161,8 @@ function buildNetworks(p: Project): THREE.Group[] {
   let k = 0
   for (const n of p.networks ?? []) {
     const def = netDef(n.type)
+    lane = LANES[n.type] ?? 0
+    tag = { type: n.type, net: n.id }
     const g = groups[n.layer === 'plumb' ? 'plumb' : 'elec']
     const m = mat(def?.color ?? '#000')
     const r = n.type === 'drain' ? 0.04 : n.layer === 'plumb' ? 0.02 : 0.016
@@ -174,6 +184,21 @@ function buildNetworks(p: Project): THREE.Group[] {
       const A = pc ? onLine(pc, pa.q) : pa.s, B = pc ? onLine(pc, pb.q) : pb.s
       return { a: V(A.x, pa.y, A.z), b: V(B.x, pb.y, B.z), wa: pa.wall, wb: pb.wall }
     })
+    // un piquage (début ou fin de réseau posé sur un autre réseau du même type) est raccordé à la conduite principale
+    if (layer === 'plumb') for (const i of [0, pts.length - 1]) {
+      const pt = pts[i], end = i === 0 ? segs[0]?.a : segs[segs.length - 1]?.b
+      if (!end) continue
+      for (const o of p.networks ?? []) {
+        if (o === n || o.type !== n.type) continue
+        const hit = o.points.slice(1).findIndex((b2, j) => distToSeg(pt.q, o.points[j], b2) < 0.12)
+        if (hit < 0) continue
+        const pc = lineFor(o.points[hit], o.points[hit + 1])
+        const M = pc ? onLine(pc, pt.q) : snap(pt.q.x, pt.q.z)
+        const from = V(M.x, pt.y, M.z)
+        if (from.distanceTo(end) > 1e-3) { line(g, i === 0 ? routeH(from, end, layer, r, under) : routeH(end, from, layer, r, under), r, m); joint(g, from, r, m) }
+        break
+      }
+    }
     pts.forEach((pt, i) => {
       const at0 = segs[i]?.a ?? segs[i - 1]?.b ?? V(pt.s.x, pt.y, pt.s.z)
       joint(g, at0, r, m)
@@ -195,7 +220,53 @@ function buildNetworks(p: Project): THREE.Group[] {
       }
     }
   }
+  groups.plumb.userData.segs = segs3.filter((x) => x.type === 'cold' || x.type === 'hot' || x.type === 'drain')
+  groups.elec.userData.segs = segs3.filter((x) => !groups.plumb.userData.segs.includes(x))
   return [groups.elec, groups.plumb]
+}
+
+/** Voie de chaque réseau dans l'épaisseur du mur (m, depuis l'axe) : jamais deux réseaux d'eau au même endroit. */
+const LANES: Record<string, number> = { drain: -0.08, stack: -0.1, cold: 0, hot: 0.055 }
+
+export interface NetSeg { a: THREE.Vector3; b: THREE.Vector3; r: number; type: string; net: string }
+
+function segDist(p1: THREE.Vector3, q1: THREE.Vector3, p2: THREE.Vector3, q2: THREE.Vector3) {
+  const d1 = q1.clone().sub(p1), d2 = q2.clone().sub(p2), r = p1.clone().sub(p2)
+  const a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r)
+  let s = 0, t = 0
+  if (a < 1e-9 && e < 1e-9) return p1.distanceTo(p2)
+  if (a < 1e-9) t = Math.min(1, Math.max(0, f / e))
+  else {
+    const c = d1.dot(r)
+    if (e < 1e-9) s = Math.min(1, Math.max(0, -c / a))
+    else {
+      const b = d1.dot(d2), den = a * e - b * b
+      s = den > 1e-9 ? Math.min(1, Math.max(0, (b * f - c * e) / den)) : 0
+      t = (b * s + f) / e
+      if (t < 0) { t = 0; s = Math.min(1, Math.max(0, -c / a)) } else if (t > 1) { t = 1; s = Math.min(1, Math.max(0, (b - c) / a)) }
+    }
+  }
+  return p1.clone().addScaledVector(d1, s).distanceTo(p2.clone().addScaledVector(d2, t))
+}
+
+/** Contrôle automatique : tuyaux de réseaux différents qui se touchent ou se traversent. */
+export function networkClashes(p: Project, withElec = false): { a: string; b: string; at: THREE.Vector3 }[] {
+  const [elec, plumb] = buildNetworks(p)
+  const pl = plumb.userData.segs as NetSeg[]
+  const all = withElec ? [...pl, ...(elec.userData.segs as NetSeg[])] : pl
+  const out: { a: string; b: string; at: THREE.Vector3 }[] = []
+  for (let i = 0; i < pl.length; i++) for (let j = withElec ? 0 : i + 1; j < all.length; j++) {
+    const s = pl[i], t = all[j]
+    if (s === t || s.type === t.type) continue
+    if (segDist(s.a, s.b, t.a, t.b) < s.r + t.r - 0.002) out.push({ a: s.type, b: t.type, at: s.a.clone().add(s.b).multiplyScalar(0.5) })
+  }
+  return out
+}
+
+function distToSeg(q: { x: number; z: number }, a: { x: number; z: number }, b: { x: number; z: number }) {
+  const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz
+  const t = L2 > 1e-9 ? Math.min(1, Math.max(0, ((q.x - a.x) * dx + (q.z - a.z) * dz) / L2)) : 0
+  return Math.hypot(q.x - a.x - dx * t, q.z - a.z - dz * t)
 }
 
 const fm = (v: number) => v.toFixed(2).replace('.', ',')
