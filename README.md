@@ -11,10 +11,20 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
   - Exports : dossier de plans PDF à l'échelle avec cartouche (A3/A4), IFC (murs, portes, fenêtres, mobilier), DXF par calques, OBJ.
 - `.github/workflows/web-deploy.yml` : publie la WebApp sur Firebase Hosting (si le secret `FIREBASE_SERVICE_ACCOUNT` existe) et sur GitHub Pages (si activé).
 
-## Installer l'app sur l'iPhone (Windows, Apple ID gratuit)
+## Installer l'app sur l'iPhone avec SideStore (recommandé, mises à jour en un geste)
+
+Chaque build réussi sur `main` publie l'IPA dans une GitHub Release et met à jour la source SideStore :
+
+`https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json`
+
+1. Installer SideStore une fois depuis le PC avec iloader (https://github.com/nab138/iloader/releases) et iTunes, plus l'app LocalDevVPN sur l'iPhone (App Store).
+2. Dans SideStore : onglet Sources, « + », coller l'adresse ci-dessus, puis installer 3DBat.
+3. Les nouvelles versions apparaissent dans l'onglet Mes apps (« Mettre à jour »). SideStore renouvelle l'app avant les 7 jours, LocalDevVPN connecté.
+
+## Installer l'app sur l'iPhone avec Sideloadly (Windows, Apple ID gratuit)
 
 1. Installer iTunes depuis le site d'Apple (pas la version Microsoft Store), puis Sideloadly (sideloadly.io).
-2. Sur GitHub, onglet **Actions**, ouvrir le dernier build réussi et télécharger l'artefact `3DBat-ipa-N`. Le dézipper pour obtenir `3DBat.ipa`.
+2. Télécharger `3DBat.ipa` dans la dernière release `ios-build-N` (onglet **Releases**), ou l'artefact `3DBat-ipa-N` dans l'onglet **Actions**.
 3. Brancher l'iPhone en USB, le déverrouiller et accepter « Faire confiance à cet ordinateur ».
 4. Dans Sideloadly : glisser `3DBat.ipa`, saisir l'Apple ID, cliquer sur **Start**.
 5. Sur l'iPhone : Réglages > Général > VPN et gestion de l'appareil > faire confiance au profil de l'Apple ID.

@@ -3,13 +3,20 @@ name: Build iOS (IPA non signée)
 on:
   push:
     branches: [main]
-    paths: ["ios/**", ".github/workflows/ios-build.yml"]
+    paths: ["ios/**", ".github/workflows/ios-build.yml", ".github/scripts/sidestore_source.py"]
   workflow_dispatch:
+
+# Une publication à la fois, pour que la source SideStore pointe toujours sur la dernière IPA.
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -58,3 +65,29 @@ jobs:
           name: 3DBat-ipa-${{ github.run_number }}
           path: ios/3DBat.ipa
           retention-days: 30
+
+      # Publication pour SideStore : l'IPA va dans une GitHub Release (téléchargeable sans
+      # compte GitHub) et la source source.json est remplacée dans la release fixe « sidestore ».
+      # Adresse de la source à ajouter dans SideStore :
+      # https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json
+      - name: Publier l'IPA et la source SideStore
+        if: github.ref == 'refs/heads/main'
+        working-directory: ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -e
+          TAG="ios-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" 3DBat.ipa --target "$GITHUB_SHA" \
+            --title "3DBat iOS, build ${GITHUB_RUN_NUMBER}" \
+            --notes "IPA non signée, à installer avec SideStore ou Sideloadly." --latest
+          IPA_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/3DBat.ipa"
+          python3 ../.github/scripts/sidestore_source.py \
+            build/Build/Products/Release-iphoneos/Bat3D.app 3DBat.ipa "$IPA_URL" source.json
+          if ! gh release view sidestore >/dev/null 2>&1; then
+            gh release create sidestore --target "$GITHUB_SHA" --title "Source SideStore" \
+              --notes "Source SideStore de 3DBat, mise à jour à chaque build. Adresse : https://github.com/${GITHUB_REPOSITORY}/releases/download/sidestore/source.json" \
+              --latest=false
+          fi
+          gh release upload sidestore source.json --clobber
