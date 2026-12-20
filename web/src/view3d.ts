@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
@@ -343,7 +346,7 @@ interface DimItem {
   a: THREE.Vector3
   b: THREE.Vector3
   obj: CSS2DObject
-  line?: THREE.LineSegments
+  line?: LineSegments2
   w: number
   h: number
 }
@@ -433,6 +436,7 @@ export class Viewer3D {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
     this.renderer.setSize(w, h)
     this.labels.setSize(w, h)
+    for (const m of this.dimMats.values()) m.resolution.set(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
   }
@@ -667,14 +671,45 @@ export class Viewer3D {
     const big = it.cls.includes('room')
     const item: DimItem = { ...it, obj, w: it.text.length * (big ? 8.2 : 7) + (big ? 26 : 16), h: big ? 28 : 21 }
     if (line?.length) {
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3))
-      item.line = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: it.cls.includes('h') ? 0x6d4bc2 : 0x3f7782 }))
+      const g = new LineSegmentsGeometry().setPositions(line)
+      item.line = new LineSegments2(g, this.dimMat(it.cls.includes('h') ? 0x6d4bc2 : it.cls.includes('op') ? 0x2f6670 : 0x1d3b3f))
+      item.line.renderOrder = 20
       item.line.visible = false
       this.dims!.add(item.line)
     }
     div.addEventListener('click', () => this.selectDim(it.sel))
     this.dimItems.push(item)
+  }
+
+  private dimMats = new Map<number, LineMaterial>()
+  private dimMat(color: number) {
+    let m = this.dimMats.get(color)
+    if (!m) {
+      m = new LineMaterial({ color, linewidth: 1.5, depthTest: false, transparent: true })
+      m.resolution.set(this.host.clientWidth || 1, this.host.clientHeight || 1)
+      this.dimMats.set(color, m)
+    }
+    return m
+  }
+
+  /**
+   * Ligne de cote façon plan : lignes d'attache depuis les points mesurés, ligne de cote décalée de `off`,
+   * traits obliques aux extrémités. `side` sert de direction de décalage quand `off` est nul.
+   */
+  private dimSegs(A: THREE.Vector3, B: THREE.Vector3, off: THREE.Vector3, side?: THREE.Vector3) {
+    const D1 = A.clone().add(off), D2 = B.clone().add(off)
+    const dir = D2.clone().sub(D1).normalize()
+    const od = off.lengthSq() > 1e-6 ? off.clone().normalize() : (side ?? new THREE.Vector3(0, 1, 0)).clone().normalize()
+    const seg: number[] = []
+    const push = (p: THREE.Vector3, q: THREE.Vector3) => seg.push(p.x, p.y, p.z, q.x, q.y, q.z)
+    if (off.lengthSq() > 1e-6) {
+      const L = off.length()
+      for (const P of [A, B]) push(P.clone().addScaledVector(od, Math.min(0.06, L * 0.2)), P.clone().addScaledVector(od, L + 0.08))
+    }
+    push(D1.clone().addScaledVector(dir, -0.06), D2.clone().addScaledVector(dir, 0.06))
+    const t = dir.clone().add(od).normalize().multiplyScalar(0.075)
+    for (const P of [D1, D2]) push(P.clone().sub(t), P.clone().add(t))
+    return { seg, D1, D2, mid: D1.clone().add(D2).multiplyScalar(0.5) }
   }
 
   private buildDims() {
@@ -684,17 +719,23 @@ export class Viewer3D {
     this.dimItems = []
     const wallRoom = new Map<string, string>()
     p.rooms.forEach((r) => r.walls.forEach((w) => wallRoom.set(w.id, r.id)))
+    const extOf = new Map<string, number>()
+    for (const pc of wallPieces(p)) if (pc.ext) extOf.set(pc.wallId, pc.t)
     for (const f of wallFrames(p)) {
       const room = p.rooms[f.i]
       const nIn = { x: -f.n.x, z: -f.n.z }
-      const o = 0.3, y = 0.03
-      const a = { x: f.a.x + nIn.x * o, z: f.a.z + nIn.z * o }, b = { x: f.b.x + nIn.x * o, z: f.b.z + nIn.z * o }
-      this.addItem({ kind: 'wall', cls: '', text: fm(f.L), pri: 1, rooms: [room.id], walls: [f.w.id], sel: { kind: 'wall', id: f.w.id }, a: new THREE.Vector3(a.x, y, a.z), b: new THREE.Vector3(b.x, y, b.z) },
-        (a.x + b.x) / 2, 0.08, (a.z + b.z) / 2, [a.x, y, a.z, b.x, y, b.z, a.x, y, a.z, a.x, y + 0.12, a.z, b.x, y, b.z, b.x, y + 0.12, b.z])
+      // longueur : cote en haut du mur, à l'extérieur pour les façades, côté pièce pour les cloisons
+      const nI = new THREE.Vector3(nIn.x, 0, nIn.z)
+      const top = f.h + 0.02
+      const te = extOf.get(f.w.id)
+      const w = this.dimSegs(new THREE.Vector3(f.a.x, top, f.a.z), new THREE.Vector3(f.b.x, top, f.b.z), nI.clone().multiplyScalar(te != null ? -(te + 0.55) : 0.4))
+      this.addItem({ kind: 'wall', cls: '', text: fm(f.L), pri: 1, rooms: [room.id], walls: [f.w.id], sel: { kind: 'wall', id: f.w.id }, a: w.D1, b: w.D2 },
+        w.mid.x, w.mid.y, w.mid.z, w.seg)
       // hauteur sous plafond, au milieu de chaque mur (montrée par pièce ou pour le mur choisi)
-      const c = { x: (f.a.x + f.b.x) / 2 + nIn.x * 0.12, z: (f.a.z + f.b.z) / 2 + nIn.z * 0.12 }
-      this.addItem({ kind: 'hsp', cls: 'h', text: `HSP ${fm(f.h)}`, pri: 2, rooms: [room.id], walls: [f.w.id], sel: { kind: 'room', id: room.id }, a: new THREE.Vector3(c.x, 0, c.z), b: new THREE.Vector3(c.x, f.h, c.z) },
-        c.x, f.h / 2, c.z, [c.x, 0, c.z, c.x, f.h, c.z, c.x - 0.08, f.h, c.z, c.x + 0.08, f.h, c.z, c.x - 0.08, 0, c.z, c.x + 0.08, 0, c.z])
+      const c = { x: (f.a.x + f.b.x) / 2, z: (f.a.z + f.b.z) / 2 }
+      const hd = this.dimSegs(new THREE.Vector3(c.x, 0, c.z), new THREE.Vector3(c.x, f.h, c.z), nI.clone().multiplyScalar(0.25))
+      this.addItem({ kind: 'hsp', cls: 'h', text: `HSP ${fm(f.h)}`, pri: 2, rooms: [room.id], walls: [f.w.id], sel: { kind: 'room', id: room.id }, a: hd.D1, b: hd.D2 },
+        hd.mid.x, hd.mid.y, hd.mid.z, hd.seg)
     }
     for (const pc of wallPieces(p)) for (const sg of pc.segs) {
       if (sg.kind === 'wall') continue
@@ -712,13 +753,21 @@ export class Viewer3D {
       const l = at(pc, sg.s0, inSide), r = at(pc, sg.s1, inSide)
       const kindName = sg.kind === 'door' ? 'P' : sg.kind === 'window' ? 'F' : 'B'
       const sel = { kind: 'op' as const, id: op.id }
-      this.addItem({ kind: 'op', cls: 'op', text: `${kindName} ${fm(sg.s1 - sg.s0)} × ${fm(op.y1 - op.y0)}`, pri: 3, rooms, walls, ops: [op.id], sel, a: new THREE.Vector3(l.x, op.y1, l.z), b: new THREE.Vector3(r.x, op.y1, r.z) },
-        c.x, Math.min(pc.h - 0.1, op.y1 + 0.15), c.z, [l.x, op.y1 + 0.05, l.z, r.x, op.y1 + 0.05, r.z])
+      const L = new THREE.Vector3(l.x, op.y1, l.z), R = new THREE.Vector3(r.x, op.y1, r.z)
+      const u = R.clone().sub(L).normalize()
+      const up = Math.max(0.08, Math.min(0.2, (pc.h - op.y1) * 0.6))
+      const wd = this.dimSegs(L, R, new THREE.Vector3(0, up, 0))
+      this.addItem({ kind: 'op', cls: 'op', text: `${kindName} ${fm(sg.s1 - sg.s0)} × ${fm(op.y1 - op.y0)}`, pri: 3, rooms, walls, ops: [op.id], sel, a: wd.D1, b: wd.D2 },
+        wd.mid.x, wd.mid.y, wd.mid.z, wd.seg)
       // détail réservé à la sélection : allège et hauteur
-      if (op.y0 > 0.05) this.addItem({ kind: 'detail', cls: 'op', text: `allège ${fm(op.y0)}`, pri: 4, rooms, walls, ops: [op.id], sel, a: new THREE.Vector3(c.x, 0, c.z), b: new THREE.Vector3(c.x, op.y0, c.z) },
-        c.x, op.y0 / 2, c.z, [c.x, 0, c.z, c.x, op.y0, c.z])
-      this.addItem({ kind: 'detail', cls: 'h', text: `haut. ${fm(op.y1)}`, pri: 4, rooms, walls, ops: [op.id], sel, a: new THREE.Vector3(r.x, 0, r.z), b: new THREE.Vector3(r.x, op.y1, r.z) },
-        r.x, op.y1 * 0.7, r.z, [r.x, 0, r.z, r.x, op.y1, r.z])
+      if (op.y0 > 0.05) {
+        const al = this.dimSegs(new THREE.Vector3(c.x, 0, c.z), new THREE.Vector3(c.x, op.y0, c.z), new THREE.Vector3(), u)
+        this.addItem({ kind: 'detail', cls: 'op', text: `allège ${fm(op.y0)}`, pri: 4, rooms, walls, ops: [op.id], sel, a: al.D1, b: al.D2 },
+          al.mid.x, al.mid.y, al.mid.z, al.seg)
+      }
+      const hh = this.dimSegs(new THREE.Vector3(r.x, 0, r.z), new THREE.Vector3(r.x, op.y1, r.z), u.clone().multiplyScalar(0.2))
+      this.addItem({ kind: 'detail', cls: 'h', text: `haut. ${fm(op.y1)}`, pri: 4, rooms, walls, ops: [op.id], sel, a: hh.D1, b: hh.D2 },
+        hh.mid.x, hh.mid.y, hh.mid.z, hh.seg)
     }
     for (const r of p.rooms) {
       const c = roomLabelPoint(r)
@@ -749,8 +798,8 @@ export class Viewer3D {
       const a = proj(it.a), b = proj(it.b)
       if (a.z > 1 || b.z > 1) return false
       const L = Math.hypot(a.x - b.x, a.y - b.y)
-      if (it.kind === 'wall') return L > 120
-      if (it.kind === 'op') return L > 70
+      if (it.kind === 'wall') return L > 55
+      if (it.kind === 'op') return L > 55
       if (it.kind === 'hsp') return L > 170 && it === this.dimItems.find((x) => x.kind === 'hsp' && x.rooms[0] === it.rooms[0])
       return false
     }

@@ -204,7 +204,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .view3d { flex: 1; margin: 14px; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--line); position: relative; background: linear-gradient(180deg, #EEF3F3, #E2E8E7); }
 .view3d canvas { display: block; touch-action: none; }
 .labels3d { position: absolute; inset: 0; pointer-events: none; }
-.lbl3d { pointer-events: auto; cursor: pointer; background: rgba(255,255,255,.95); color: #2F6670; font: 600 11.5px var(--font); padding: 2px 7px; border-radius: 6px; box-shadow: var(--sh-1); border: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lbl3d { pointer-events: auto; cursor: pointer; background: rgba(255,255,255,.96); color: #1D3B3F; font: 600 11.5px var(--font); padding: 1px 5px; border-radius: 3px; border: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lbl3d.h { color: #6D4BC2; }
 .lbl3d.op { color: var(--p-600); font-size: 11px; }
 .lbl3d.room { background: var(--p-900); border-color: var(--p-900); color: #fff; font-size: 12.5px; padding: 4px 10px; font-weight: 600; }
