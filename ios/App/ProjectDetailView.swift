@@ -22,7 +22,7 @@ struct ProjectDetailView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { showFullPlan = true }
                 HStack(spacing: 12) {
-                    legend(.primary, "Mur"); legend(.orange, "Porte"); legend(.cyan, "Fenêtre"); legend(.green, "Ouverture")
+                    legend(Color(red: 0.36, green: 0.23, blue: 0.1), "Mur"); legend(.orange, "Porte"); legend(.cyan, "Fenêtre"); legend(.green, "Ouverture")
                 }
                 .font(.caption2)
             }
@@ -51,7 +51,7 @@ struct ProjectDetailView: View {
                     Button {
                         previewURL = store.modelURL(project)
                     } label: {
-                        Label("Voir en 3D", systemImage: "cube")
+                        Label("Voir en 3D", systemImage: "cube.fill")
                     }
                     ShareLink(item: store.modelURL(project)) {
                         Label("Partager le modèle 3D (USDZ)", systemImage: "square.and.arrow.up")
@@ -69,6 +69,8 @@ struct ProjectDetailView: View {
                 Button("Supprimer le projet", role: .destructive) { confirmDelete = true }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.sand.ignoresSafeArea())
         .navigationTitle(project.name)
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($previewURL)

@@ -8,6 +8,8 @@ struct Bat3DApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .tint(Theme.leaf)
+                .fontDesign(.rounded)
         }
     }
 }

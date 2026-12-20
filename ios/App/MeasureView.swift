@@ -90,9 +90,9 @@ struct MeasureView: View {
                 Spacer()
                 HStack(spacing: 16) {
                     Button("Effacer") { model.reset() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.candySky)
                     Button("Ajouter un point") { model.addPoint() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.candySun)
                 }
                 .controlSize(.large)
                 .padding(.bottom, 40)

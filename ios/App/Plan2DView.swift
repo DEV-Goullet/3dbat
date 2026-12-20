@@ -38,7 +38,7 @@ struct Plan2DView: View {
                     path.move(to: tr(CGPoint(x: CGFloat(poly[0][0]), y: CGFloat(poly[0][2]))))
                     for c in poly.dropFirst() { path.addLine(to: tr(CGPoint(x: CGFloat(c[0]), y: CGFloat(c[2])))) }
                     path.closeSubpath()
-                    ctx.fill(path, with: .color(.blue.opacity(0.08)))
+                    ctx.fill(path, with: .color(Theme.sky.opacity(0.25)))
                 }
             }
 
@@ -47,7 +47,7 @@ struct Plan2DView: View {
                 let (a, b) = w.endpoints2D
                 var path = Path()
                 path.move(to: tr(a)); path.addLine(to: tr(b))
-                ctx.stroke(path, with: .color(.primary), style: StrokeStyle(lineWidth: 4, lineCap: .square))
+                ctx.stroke(path, with: .color(Color(red: 0.36, green: 0.23, blue: 0.1)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
             }
 
             // Ouvertures
@@ -71,7 +71,7 @@ struct Plan2DView: View {
                     let dx = pb.x - pa.x, dy = pb.y - pa.y
                     let len = max(sqrt(dx * dx + dy * dy), 0.001)
                     let normal = CGPoint(x: -dy / len * 14, y: dx / len * 14)
-                    let label = Text(fmt(w.width, "m")).font(.system(size: 10, weight: .medium)).foregroundColor(.red)
+                    let label = Text(fmt(w.width, "m")).font(.system(size: 10, weight: .medium)).foregroundColor(Color(red: 0.88, green: 0.11, blue: 0.28))
                     ctx.draw(label, at: CGPoint(x: mid.x + normal.x, y: mid.y + normal.y))
                 }
             }

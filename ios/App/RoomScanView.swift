@@ -91,7 +91,7 @@ struct RoomScanView: View {
                     switch controller.phase {
                     case .scanning:
                         Button("Terminer cette pièce") { controller.finishRoom() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.candySun)
                     case .processing:
                         ProgressView("Calcul de la pièce…")
                             .padding()
@@ -99,7 +99,7 @@ struct RoomScanView: View {
                     case .reviewing:
                         HStack(spacing: 16) {
                             Button("Pièce suivante") { controller.startRoom() }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.candySky)
                             Button(saving ? "Enregistrement…" : "Enregistrer") {
                                 saving = true
                                 Task {
@@ -107,7 +107,7 @@ struct RoomScanView: View {
                                     dismiss()
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.candyLeaf)
                             .disabled(saving || controller.rooms.isEmpty)
                         }
                     }
