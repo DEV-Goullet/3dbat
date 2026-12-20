@@ -46,6 +46,30 @@ Le robot ajoute les domaines des trois sites aux domaines autorisés de la conne
 
 Authentication > « Commencer » > Sign-in method > Google > Activer > choisir l'e-mail d'assistance > Enregistrer. Les domaines `dbat-d2b5d.web.app` et `dbat-d2b5d.firebaseapp.com` sont autorisés d'office, `x3dbat.web.app` et `x3dbat-test.web.app` sont ajoutés par le robot.
 
+Autres modes de connexion (choix du parent du 20/12/2026), dans la fenêtre « Se connecter » :
+
+- E-mail : mot de passe (créer un compte, se connecter, mot de passe oublié) ou lien de connexion reçu par e-mail. Activé par le robot (étape « Modes de connexion » de `web-deploy.yml`), rien à faire.
+- Comptes reliés : une même adresse e-mail donne un seul compte. Si la personne essaie un autre mode pour une adresse déjà connue, la WebApp lui demande de se connecter avec le mode d'origine, puis relie le nouveau automatiquement.
+- Facebook : reporté (pas de compte développeur Meta pour l'instant). Instagram ne propose pas de connexion.
+
+### Connexion Microsoft (une fois, environ 10 minutes)
+
+1. Ouvrir https://entra.microsoft.com (ou https://portal.azure.com) avec un compte Microsoft. Si le portail demande de créer un annuaire ou un abonnement, l'offre gratuite suffit.
+2. « Inscriptions d'applications » (App registrations) > « Nouvelle inscription ».
+   - Nom : `3DBat`.
+   - Types de comptes pris en charge : « Comptes dans un annuaire organisationnel et comptes Microsoft personnels ».
+   - URI de redirection : plateforme « Web », adresse `https://dbat-d2b5d.firebaseapp.com/__/auth/handler`.
+   - « S'inscrire ».
+3. Sur la page de l'application, copier « ID d'application (client) ».
+4. « Certificats et secrets » > « Nouveau secret client » > durée 24 mois > « Ajouter ». Copier tout de suite la colonne « Valeur » (elle ne s'affiche qu'une fois).
+5. GitHub, dépôt `DEV-Goullet/3dbat` > Settings > Secrets and variables > Actions > « New repository secret », deux fois :
+   - `MS_CLIENT_ID` : l'ID d'application ;
+   - `MS_CLIENT_SECRET` : la valeur du secret.
+   Ne pas les envoyer à Claude.
+6. Actions > « WebApp (build et mise en ligne) » > « Run workflow ». Le robot active la connexion Microsoft ; le résumé de l'action affiche « Connexion Microsoft activée ».
+
+Le secret expire au bout de 24 mois : en créer un nouveau (étape 4) et remplacer `MS_CLIENT_SECRET`.
+
 ## 5. Base Firestore
 
 Firestore Database > « Créer une base de données » > édition Standard > emplacement en Europe (l'emplacement ne peut plus changer ensuite) > mode production. Les règles sont publiées par le robot (étape 7). S'il n'en a pas encore le droit, les coller à la main : onglet Règles, remplacer tout par le contenu de `firestore.rules`, Publier.

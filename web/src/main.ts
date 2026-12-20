@@ -138,7 +138,7 @@ settingsSync.push = (at, data) => { if (cloud.user) cloud.pushSettings(at, data)
 cloud.onUser((u) => {
   const btn = $<HTMLButtonElement>('#loginBtn')
   btn.innerHTML = u ? `${ic('logout')}<span class="lbl">Déconnexion</span>` : `${ic('user')}<span class="lbl">Se connecter</span>`
-  btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Connexion Google pour retrouver vos projets partout'
+  btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Se connecter pour retrouver vos projets partout'
   if (u) syncAll().then(() => cloud.watchInbox(receiveScan)).catch(() => {})
   else { cloud.stopInbox(); setSyncState('Local (non connecté)') }
 })
@@ -207,9 +207,9 @@ async function openPhoneLink() {
   document.body.append(back)
 
   if (!cloud.user) {
-    body.innerHTML = `<p class="pl-lead">Pour recevoir les scans automatiquement, connectez-vous d’abord avec votre compte Google.</p>
+    body.innerHTML = `<p class="pl-lead">Pour recevoir les scans automatiquement, connectez-vous d’abord à votre compte.</p>
       <div class="ne-foot"><button class="btn primary pl-login">${ic('user')} Se connecter</button></div>`
-    body.querySelector('.pl-login')!.addEventListener('click', () => { cloud.login().then(() => { close(); openPhoneLink() }).catch((e) => alert('Connexion impossible : ' + e.message)) })
+    body.querySelector('.pl-login')!.addEventListener('click', () => { close(); openLogin({ then: () => openPhoneLink() }) })
     return
   }
   body.innerHTML = `<p class="pl-lead">Préparation du code…</p>`
@@ -248,8 +248,79 @@ if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: rece
 
 $('#loginBtn').addEventListener('click', () => {
   if (cloud.user) cloud.logout()
-  else cloud.login().catch((e) => alert('Connexion impossible : ' + e.message))
+  else openLogin()
 })
+
+const GOOGLE_LOGO = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.9-4.7l-7.8-6A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.7l7.9-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6C6.6 42.6 14.6 48 24 48z"/></svg>'
+const MS_LOGO = '<svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true"><rect x="1" y="1" width="9" height="9" fill="#F25022"/><rect x="11" y="1" width="9" height="9" fill="#7FBA00"/><rect x="1" y="11" width="9" height="9" fill="#00A4EF"/><rect x="11" y="11" width="9" height="9" fill="#FFB900"/></svg>'
+
+/** Fenêtre de connexion : Google, Microsoft ou e-mail (mot de passe ou lien reçu par e-mail). */
+function openLogin(opts: { then?: () => void; needEmail?: boolean } = {}) {
+  document.querySelector('.login-back')?.remove()
+  const back = document.createElement('div')
+  back.className = 'ne-back login-back'
+  back.innerHTML = `<div class="ne-sheet login-sheet" role="dialog" aria-label="Se connecter">
+    <div class="ne-head"><h3>${ic('user')} Se connecter</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div>
+    <div class="ne-body login-body">
+      <p class="login-lead">${opts.needEmail ? 'Pour terminer la connexion, confirmez l’adresse e-mail à laquelle le lien a été envoyé.' : 'Vos projets sont sauvegardés sur votre compte et vous les retrouvez sur tous vos appareils. Sans compte, ils restent dans ce navigateur.'}</p>
+      ${opts.needEmail ? '' : `<button class="btn login-prov" data-p="google">${GOOGLE_LOGO}<span>Continuer avec Google</span></button>
+      <button class="btn login-prov" data-p="microsoft">${MS_LOGO}<span>Continuer avec Microsoft</span></button>
+      <div class="login-sep"><span>ou avec votre e-mail</span></div>`}
+      <label class="login-field"><span>Adresse e-mail</span><input type="email" class="login-email" autocomplete="email" inputmode="email" placeholder="nom@exemple.fr"></label>
+      ${opts.needEmail ? '' : `<label class="login-field"><span>Mot de passe</span><input type="password" class="login-pw" autocomplete="current-password" placeholder="6 caractères au moins"></label>`}
+      <p class="login-msg" role="status"></p>
+      <div class="login-actions">
+        ${opts.needEmail ? `<button class="btn primary" data-a="finish">${ic('check')} Terminer la connexion</button>` : `<button class="btn primary" data-a="login">Se connecter</button>
+        <button class="btn" data-a="signup">Créer un compte</button>`}
+      </div>
+      ${opts.needEmail ? '' : `<div class="login-links">
+        <button class="linkbtn" data-a="link">${ic('mail', 15)} Recevoir un lien de connexion par e-mail</button>
+        <button class="linkbtn" data-a="reset">Mot de passe oublié</button>
+      </div>`}
+    </div></div>`
+  const $$ = <T extends Element>(sel: string) => back.querySelector(sel) as T
+  const msg = $$<HTMLElement>('.login-msg')
+  const email = $$<HTMLInputElement>('.login-email')
+  const pw = back.querySelector('.login-pw') as HTMLInputElement | null
+  const close = () => back.remove()
+  const say = (text: string, ok = false) => { msg.textContent = text; msg.classList.toggle('ok', ok) }
+  const done = () => { close(); opts.then?.() }
+  const run = async (btn: HTMLButtonElement, fn: () => Promise<unknown>) => {
+    say('')
+    back.querySelectorAll('button').forEach((b) => (b.disabled = b === btn ? true : b.disabled))
+    try { await fn() } catch (e) { say((e as Error).message) } finally { btn.disabled = false }
+  }
+  const needMail = () => { if (!email.value.trim()) { say('Saisissez votre adresse e-mail.'); email.focus(); return true } return false }
+  back.querySelector('.ne-x')!.addEventListener('click', close)
+  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  back.querySelectorAll<HTMLButtonElement>('.login-prov').forEach((b) => b.addEventListener('click', () => run(b, async () => {
+    const r = b.dataset.p === 'google' ? await cloud.login() : await cloud.loginMicrosoft()
+    if (r) done()
+  })))
+  back.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((b) => b.addEventListener('click', () => run(b, async () => {
+    const a = b.dataset.a
+    if (needMail()) return
+    if (a === 'finish') { if (await cloud.finishLink(email.value.trim()) === 'done') done(); return }
+    if (a === 'link') { await cloud.sendLink(email.value); say(`Lien envoyé à ${email.value.trim()}. Ouvrez-le sur cet appareil pour vous connecter (pensez aux courriers indésirables).`, true); return }
+    if (a === 'reset') { await cloud.resetPassword(email.value); say(`Si un compte existe pour ${email.value.trim()}, un e-mail pour choisir un nouveau mot de passe vient d’être envoyé.`, true); return }
+    if (!pw?.value) { say('Saisissez votre mot de passe.'); pw?.focus(); return }
+    if (a === 'signup') await cloud.signupEmail(email.value, pw.value)
+    else await cloud.loginEmail(email.value, pw.value)
+    done()
+  })))
+  back.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') close()
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') (back.querySelector('[data-a="finish"], [data-a="login"]') as HTMLButtonElement).click()
+  })
+  document.body.append(back)
+  setTimeout(() => (opts.needEmail ? email : null)?.focus(), 50)
+}
+
+// retour depuis un lien de connexion reçu par e-mail
+cloud.finishLink().then((r) => {
+  if (r === 'done') toast('Vous êtes connecté.', null, 'check', 5000)
+  if (r === 'need-email') openLogin({ needEmail: true })
+}).catch((e) => toast('Connexion impossible : ' + (e as Error).message, null, 'user', 10000))
 
 $('#deleteBtn').addEventListener('click', () => {
   const p = current()

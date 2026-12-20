@@ -81,6 +81,33 @@ jobs:
           R=$(curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" -H "Content-Type: application/json" "$URL?updateMask=authorizedDomains" -d "$BODY")
           echo "$R" | jq -e '.authorizedDomains' >/dev/null && echo "Domaines autorisés pour la connexion Google : $(echo "$R" | jq -r '.authorizedDomains | join(", ")')" >> "$GITHUB_STEP_SUMMARY" || { echo "::error::Ajout des domaines refusé : $(echo "$R" | jq -r '.error.message')"; exit 1; }
 
+      - name: Modes de connexion (e-mail, Microsoft)
+        continue-on-error: true
+        env:
+          MS_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
+        run: |
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" >/dev/null 2>&1
+          TOKEN=$(gcloud auth print-access-token)
+          H=(-H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" -H "Content-Type: application/json")
+          API="https://identitytoolkit.googleapis.com/admin/v2/projects/dbat-d2b5d"
+          # e-mail : mot de passe et lien de connexion
+          CUR=$(curl -s "${H[@]}" "$API/config")
+          if [ "$(echo "$CUR" | jq -r '(.signIn.email.enabled == true) and (.signIn.email.passwordRequired != true)')" != "true" ]; then
+            R=$(curl -s -X PATCH "${H[@]}" "$API/config?updateMask=signIn.email.enabled,signIn.email.passwordRequired" -d '{"signIn":{"email":{"enabled":true,"passwordRequired":false}}}')
+            echo "$R" | jq -e '.signIn.email.enabled' >/dev/null && echo "Connexion par e-mail activée (mot de passe et lien)" >> "$GITHUB_STEP_SUMMARY" || { echo "::error::Connexion par e-mail : $(echo "$R" | jq -r '.error.message')"; echo "Connexion par e-mail NON activée : $(echo "$R" | jq -r '.error.message')" >> "$GITHUB_STEP_SUMMARY"; }
+          else
+            echo "Connexion par e-mail déjà active" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Microsoft : seulement quand les secrets MS_CLIENT_ID et MS_CLIENT_SECRET existent (docs/CONFIGURATION.md)
+          if [ -z "$MS_ID" ] || [ -z "$MS_SECRET" ]; then echo "Connexion Microsoft en attente des secrets MS_CLIENT_ID et MS_CLIENT_SECRET" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          BODY=$(jq -n --arg i "$MS_ID" --arg s "$MS_SECRET" '{enabled: true, clientId: $i, clientSecret: $s}')
+          R=$(curl -s -X PATCH "${H[@]}" "$API/defaultSupportedIdpConfigs/microsoft.com?updateMask=enabled,clientId,clientSecret" -d "$BODY")
+          if ! echo "$R" | jq -e '.name' >/dev/null; then
+            R=$(curl -s -X POST "${H[@]}" "$API/defaultSupportedIdpConfigs?idpId=microsoft.com" -d "$BODY")
+          fi
+          echo "$R" | jq -e '.name' >/dev/null && echo "Connexion Microsoft activée" >> "$GITHUB_STEP_SUMMARY" || { echo "::error::Connexion Microsoft : $(echo "$R" | jq -r '.error.message')"; exit 1; }
+
   # 2. Contrôle visuel automatique sur le site d'essai (ordinateur, tablette, téléphone)
   qa:
     needs: staging

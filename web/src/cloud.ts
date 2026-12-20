@@ -1,7 +1,10 @@
 // Synchronisation des projets avec Firebase (connexion Google + Firestore).
 // Sans connexion, la WebApp fonctionne en local (stockage du navigateur).
 import { initializeApp } from 'firebase/app'
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged, type User } from 'firebase/auth'
+import {
+  getAuth, GoogleAuthProvider, OAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut,
+  signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendSignInLinkToEmail,
+  isSignInWithEmailLink, signInWithEmailLink, linkWithCredential, type AuthCredential, type AuthProvider, onAuthStateChanged, type User } from 'firebase/auth'
 import { getFirestore, collection, doc, getDocs, setDoc, deleteDoc, serverTimestamp, query, where, onSnapshot, type Unsubscribe } from 'firebase/firestore'
 import type { Project } from './types'
 
@@ -24,13 +27,51 @@ export function onUser(cb: (u: User | null) => void) {
   onAuthStateChanged(auth, (u) => { user = u; cb(u) })
 }
 
-getRedirectResult(auth).catch(() => {})
+auth.languageCode = 'fr'
 
-export async function login() {
-  const provider = new GoogleAuthProvider()
-  provider.setCustomParameters({ prompt: 'select_account' })
+// Connexion avec un autre mode pour une adresse déjà connue : on garde l'identifiant
+// en attente et on le relie au compte dès que la personne s'est connectée avec le mode d'origine.
+let pending: AuthCredential | null = null
+const PENDING_NAME = 'bat3d.pendingProvider'
+async function linkPending() {
+  if (!pending || !auth.currentUser) return
+  const c = pending
+  pending = null
+  sessionStorage.removeItem(PENDING_NAME)
+  await linkWithCredential(auth.currentUser, c).catch(() => {})
+}
+
+export class AuthMessage extends Error {}
+
+function explain(e: unknown, provider?: string): never {
+  const code = (e as { code?: string }).code ?? ''
+  if (code === 'auth/account-exists-with-different-credential') {
+    pending = OAuthProvider.credentialFromError(e as never) ?? null
+    if (pending && provider) sessionStorage.setItem(PENDING_NAME, provider)
+    throw new AuthMessage(`Cette adresse e-mail est déjà utilisée avec un autre mode de connexion. Connectez-vous avec celui-ci : ${provider ?? 'ce mode'} y sera relié automatiquement.`)
+  }
+  const msg: Record<string, string> = {
+    'auth/operation-not-allowed': 'Ce mode de connexion n’est pas encore activé.',
+    'auth/invalid-email': 'Adresse e-mail invalide.',
+    'auth/missing-password': 'Saisissez votre mot de passe.',
+    'auth/weak-password': 'Mot de passe trop court : 6 caractères au moins.',
+    'auth/email-already-in-use': 'Un compte existe déjà avec cette adresse : utilisez « Se connecter » ou « Mot de passe oublié ».',
+    'auth/invalid-credential': 'Adresse ou mot de passe incorrect.',
+    'auth/wrong-password': 'Adresse ou mot de passe incorrect.',
+    'auth/user-not-found': 'Aucun compte avec cette adresse : utilisez « Créer un compte ».',
+    'auth/too-many-requests': 'Trop d’essais. Réessayez dans quelques minutes.',
+    'auth/network-request-failed': 'Pas de connexion Internet.',
+    'auth/invalid-action-code': 'Ce lien a expiré ou a déjà servi. Demandez-en un nouveau.',
+    'auth/unauthorized-domain': 'Cette adresse du site n’est pas autorisée pour la connexion.',
+  }
+  throw new AuthMessage(msg[code] ?? (e as Error).message)
+}
+
+async function withPopup(provider: AuthProvider, name: string) {
   try {
-    return await signInWithPopup(auth, provider)
+    const r = await signInWithPopup(auth, provider)
+    await linkPending()
+    return r
   } catch (e) {
     const code = (e as { code?: string }).code ?? ''
     // fenêtre bloquée ou non prise en charge : connexion dans la page elle-même
@@ -39,9 +80,58 @@ export async function login() {
       return null
     }
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return null
-    throw e
+    explain(e, name)
   }
 }
+
+getRedirectResult(auth).then((r) => { if (r) return linkPending() }).catch(() => {})
+
+export function login() {
+  const p = new GoogleAuthProvider()
+  p.setCustomParameters({ prompt: 'select_account' })
+  return withPopup(p, 'Google')
+}
+
+export function loginMicrosoft() {
+  const p = new OAuthProvider('microsoft.com')
+  p.setCustomParameters({ prompt: 'select_account' })
+  return withPopup(p, 'Microsoft')
+}
+
+export async function loginEmail(email: string, password: string) {
+  try { await signInWithEmailAndPassword(auth, email.trim(), password); await linkPending() } catch (e) { explain(e) }
+}
+
+export async function signupEmail(email: string, password: string) {
+  try { await createUserWithEmailAndPassword(auth, email.trim(), password); await linkPending() } catch (e) { explain(e) }
+}
+
+export async function resetPassword(email: string) {
+  try { await sendPasswordResetEmail(auth, email.trim(), { url: location.origin }) } catch (e) { explain(e) }
+}
+
+const LINK_EMAIL = 'bat3d.linkEmail'
+export async function sendLink(email: string) {
+  try {
+    await sendSignInLinkToEmail(auth, email.trim(), { url: location.origin + '/', handleCodeInApp: true })
+    localStorage.setItem(LINK_EMAIL, email.trim())
+  } catch (e) { explain(e) }
+}
+
+/** Retour depuis le lien reçu par e-mail. Renvoie 'done', 'need-email' (autre appareil) ou null. */
+export async function finishLink(email?: string): Promise<'done' | 'need-email' | null> {
+  if (!isSignInWithEmailLink(auth, location.href)) return null
+  const mail = email ?? localStorage.getItem(LINK_EMAIL)
+  if (!mail) return 'need-email'
+  try {
+    await signInWithEmailLink(auth, mail, location.href)
+    localStorage.removeItem(LINK_EMAIL)
+    history.replaceState(null, '', location.pathname)
+    await linkPending()
+    return 'done'
+  } catch (e) { explain(e) }
+}
+
 export const logout = () => signOut(auth)
 
 const col = (uid: string) => collection(db, 'users', uid, 'projects')
