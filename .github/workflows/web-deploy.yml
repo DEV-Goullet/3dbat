@@ -61,6 +61,34 @@ jobs:
         run: |
           echo "$SA" > "$RUNNER_TEMP/sa.json"
           echo "Compte de service du robot : \`$(jq -r .client_email "$RUNNER_TEMP/sa.json")\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Adresse lisible (second site Hosting)
+        continue-on-error: true
+        run: |
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          FB="npx -y firebase-tools@13"
+          SITE=""
+          for s in mon3dbat app3dbat dbat3d monbat3d; do
+            if $FB hosting:sites:get "$s" --project dbat-d2b5d --non-interactive >/dev/null 2>&1; then SITE=$s; break; fi
+            if $FB hosting:sites:create "$s" --project dbat-d2b5d --non-interactive 2>&1 | tee -a site.log | grep -qi "success\|created"; then SITE=$s; break; fi
+          done
+          if [ -z "$SITE" ]; then echo "::error::Création du site impossible : $(grep -i error site.log | tail -1)"; echo "Adresse lisible NON créée" >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          jq --arg s "$SITE" '.hosting.site = $s | del(.firestore) | del(.storage)' firebase.json > firebase.alt.json
+          $FB deploy --only hosting --config firebase.alt.json --project dbat-d2b5d --non-interactive
+          echo "Adresse lisible : https://$SITE.web.app" >> "$GITHUB_STEP_SUMMARY"
+          echo "SITE=$SITE" >> "$GITHUB_ENV"
+      - name: Domaine autorisé pour la connexion Google
+        if: env.SITE != ''
+        continue-on-error: true
+        run: |
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" >/dev/null 2>&1
+          TOKEN=$(gcloud auth print-access-token)
+          URL="https://identitytoolkit.googleapis.com/admin/v2/projects/dbat-d2b5d/config"
+          CUR=$(curl -s -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" "$URL")
+          echo "$CUR" | jq -e '.authorizedDomains' >/dev/null || { echo "::error::Lecture des domaines autorisés refusée : $(echo "$CUR" | jq -r '.error.message')"; echo "Domaine $SITE.web.app à autoriser à la main (Authentication > Paramètres > Domaines autorisés)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          if echo "$CUR" | jq -e --arg d "$SITE.web.app" '.authorizedDomains | index($d)' >/dev/null; then echo "Domaine déjà autorisé" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          BODY=$(echo "$CUR" | jq --arg a "$SITE.web.app" --arg b "$SITE.firebaseapp.com" '{authorizedDomains: (.authorizedDomains + [$a, $b] | unique)}')
+          R=$(curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: dbat-d2b5d" -H "Content-Type: application/json" "$URL?updateMask=authorizedDomains" -d "$BODY")
+          echo "$R" | jq -e '.authorizedDomains' >/dev/null && echo "Domaine $SITE.web.app autorisé pour la connexion Google" >> "$GITHUB_STEP_SUMMARY" || { echo "::error::Ajout du domaine refusé : $(echo "$R" | jq -r '.error.message')"; echo "Domaine $SITE.web.app à autoriser à la main (Authentication > Paramètres > Domaines autorisés)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
       - name: Règles Firestore
         continue-on-error: true
         run: |
