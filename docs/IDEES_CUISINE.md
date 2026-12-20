@@ -22,3 +22,12 @@ Demande du parent (20/12/2026) : les standards du marché restent IKEA et Leroy 
 | Électroménager | niches de 60 cm (four, lave-vaisselle, frigo intégrable), plaque 60 ou 80 cm, évier 60 à 120 cm |
 
 Ces valeurs sont des repères généraux. Avant le développement, relever les vraies dimensions des deux gammes (fiches techniques publiques) et faire valider le tableau par le parent.
+
+## Méthode retenue (20/12/2026)
+
+Demande du parent : partir de modèles existants pour modéliser avec précision.
+
+- Les cotes viennent des fiches techniques publiques des modèles existants (largeur, hauteur, profondeur, pieds, plinthe, épaisseur de façade et de plan, cotes de niche de l'électroménager).
+- Chaque module est redessiné dans 3DBat, en géométrie paramétrique, à ces cotes exactes.
+- On ne télécharge pas les fichiers 3D des marques et on ne recopie pas le dessin propre de leurs façades (poignées, moulures, motifs). Les façades de 3DBat restent génériques : lisse, cadre, rainurée, avec un choix de couleurs.
+- Le tableau des cotes relevées (source, date) est ajouté à ce fichier et validé par le parent avant le développement.
