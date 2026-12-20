@@ -63,7 +63,12 @@ Si SideStore affiche « REVOKED » : My Apps, appui long sur SideStore, « Resig
 
 1. Onglet Sources > « + » > coller :
    `https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json`
-2. Ouvrir la source et installer 3DBat. Si l'ancienne version installée par Sideloadly est encore là, la supprimer.
+2. Ouvrir la source et installer 3DBat (bouton « FREE »). Si l'ancienne version installée par Sideloadly est encore là, la supprimer.
+
+Si l'installation échoue avec « VPN tunnel iface is up but tunnel peer IP is not yet reachable… DeviceEndpointNotInitialized » :
+
+1. Couper puis rallumer le tunnel dans WireGuard, et réessayer.
+2. Sinon : SideStore > Settings > « Connection Configuration », « Use Local VPN » activé, section « User Configuration » > « Device IP » : `10.7.0.1`, enregistrer. La ligne « Active » doit passer au vert.
 
 ## Ensuite, au quotidien
 
