@@ -1,7 +1,7 @@
 // Synchronisation des projets avec Firebase (connexion Google + Firestore).
 // Sans connexion, la WebApp fonctionne en local (stockage du navigateur).
 import { initializeApp } from 'firebase/app'
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, type User } from 'firebase/auth'
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged, type User } from 'firebase/auth'
 import { getFirestore, collection, doc, getDocs, setDoc, deleteDoc, serverTimestamp, query, where, onSnapshot, type Unsubscribe } from 'firebase/firestore'
 import type { Project } from './types'
 
@@ -24,7 +24,24 @@ export function onUser(cb: (u: User | null) => void) {
   onAuthStateChanged(auth, (u) => { user = u; cb(u) })
 }
 
-export const login = () => signInWithPopup(auth, new GoogleAuthProvider())
+getRedirectResult(auth).catch(() => {})
+
+export async function login() {
+  const provider = new GoogleAuthProvider()
+  provider.setCustomParameters({ prompt: 'select_account' })
+  try {
+    return await signInWithPopup(auth, provider)
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? ''
+    // fenêtre bloquée ou non prise en charge : connexion dans la page elle-même
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
+      await signInWithRedirect(auth, provider)
+      return null
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return null
+    throw e
+  }
+}
 export const logout = () => signOut(auth)
 
 const col = (uid: string) => collection(db, 'users', uid, 'projects')
