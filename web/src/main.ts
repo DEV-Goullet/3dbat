@@ -7,6 +7,7 @@ import { PlanEditor } from './plan'
 import { Viewer3D } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
+import * as cloud from './cloud'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -18,10 +19,73 @@ let tab = 'plan'
 
 const current = () => projects.find((p) => p.id === currentId) ?? null
 
+let syncTimer: number | undefined
+
 function persist() {
+  const p = current()
+  if (p) p.updatedAt = new Date().toISOString()
   saveProjects(projects)
   if (currentId) localStorage.setItem('bat3d.current', currentId)
+  if (p && cloud.user) {
+    clearTimeout(syncTimer)
+    setSyncState('Enregistrement…')
+    syncTimer = window.setTimeout(() => {
+      cloud.pushProject(p).then(() => setSyncState('Enregistré dans le cloud')).catch((e) => setSyncState('Erreur cloud : ' + e.message))
+    }, 1200)
+  }
 }
+
+function setSyncState(text: string) { $('#syncState').textContent = text }
+
+// ---------- Compte et synchronisation ----------
+
+async function syncAll() {
+  try {
+    setSyncState('Synchronisation…')
+    const remote = await cloud.fetchProjects()
+    for (const r of remote) {
+      const i = projects.findIndex((x) => x.id === r.id)
+      if (i < 0) projects.push(r)
+      else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) projects[i] = r
+    }
+    const remoteIds = new Set(remote.map((r) => r.id))
+    for (const p of projects) {
+      const r = remote.find((x) => x.id === p.id)
+      if (!remoteIds.has(p.id) || (p.updatedAt ?? '') > (r?.updatedAt ?? '')) await cloud.pushProject(p)
+    }
+    projects.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    saveProjects(projects)
+    if (!current() && projects.length) currentId = projects[0].id
+    renderProjectSelect()
+    refreshTab()
+    editor.fit()
+    setSyncState('Synchronisé')
+  } catch (e) {
+    setSyncState('Erreur cloud : ' + (e as Error).message)
+  }
+}
+
+cloud.onUser((u) => {
+  const btn = $<HTMLButtonElement>('#loginBtn')
+  btn.textContent = u ? 'Déconnexion' : 'Se connecter'
+  btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Connexion Google pour retrouver vos projets partout'
+  if (u) syncAll()
+  else setSyncState('Local (non connecté)')
+})
+
+$('#loginBtn').addEventListener('click', () => {
+  if (cloud.user) cloud.logout()
+  else cloud.login().catch((e) => alert('Connexion impossible : ' + e.message))
+})
+
+$('#deleteBtn').addEventListener('click', () => {
+  const p = current()
+  if (!p || !confirm(`Supprimer le projet « ${p.name} » ?`)) return
+  projects = projects.filter((x) => x.id !== p.id)
+  cloud.removeProject(p.id).catch(() => {})
+  openProject(projects[0]?.id ?? null)
+  saveProjects(projects)
+})
 
 const editor = new PlanEditor($('#planHost'), current, () => { persist(); editor.render(); renderInspector() })
 let viewer: Viewer3D | null = null
@@ -51,6 +115,7 @@ function addProject(p: Project) {
     projects[i] = p
   } else projects.unshift(p)
   openProject(p.id)
+  persist()
 }
 
 $('#projectSelect').addEventListener('change', (e) => openProject((e.target as HTMLSelectElement).value))

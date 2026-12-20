@@ -6,8 +6,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="icon" href="./favicon.svg" />
   <title>3DBat</title>
-  <script type="module" crossorigin src="./assets/index-BuG-1RaC.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BWGhJAgE.css">
+  <script type="module" crossorigin src="./assets/index-Ce7Eb_Ck.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BhdbOEU8.css">
 </head>
 <body>
   <header class="top">
@@ -15,7 +15,10 @@
     <select id="projectSelect" title="Projet"></select>
     <label class="btn">Importer un scan<input id="importInput" type="file" accept=".json,application/json" hidden /></label>
     <button id="demoBtn" class="btn ghost">Projet de démo</button>
+    <button id="deleteBtn" class="btn ghost" title="Supprimer le projet affiché">Supprimer</button>
     <span class="spacer"></span>
+    <span id="syncState" class="sync"></span>
+    <button id="loginBtn" class="btn ghost">Se connecter</button>
     <nav class="tabs">
       <button data-tab="plan" class="active">Plan</button>
       <button data-tab="view3d">3D</button>

@@ -61,3 +61,4 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .tab { position: static; }
   .plan-host { position: static; height: 95vh; }
 }
+.sync { font-size: 12px; color: #b0bec5; }
