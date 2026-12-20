@@ -160,14 +160,14 @@ export const defaultSettings: Settings = {
 export interface EquipmentDef { type: string; label: string; symbol: string; h: number; color: string }
 
 export const ELEC_EQUIPMENT: EquipmentDef[] = [
-  { type: 'socket', label: 'Prise 16 A', symbol: 'P', h: 0.3, color: '#e53935' },
-  { type: 'socket_double', label: 'Prise double', symbol: 'P2', h: 0.3, color: '#e53935' },
-  { type: 'socket_32a', label: 'Sortie 32 A (plaque)', symbol: '32', h: 0.3, color: '#b71c1c' },
-  { type: 'switch', label: 'Interrupteur', symbol: 'I', h: 1.1, color: '#8e24aa' },
+  { type: 'socket', label: 'Prise 16 A', symbol: 'P', h: 0.3, color: '#fb8c00' },
+  { type: 'socket_double', label: 'Prise double', symbol: 'P2', h: 0.3, color: '#fb8c00' },
+  { type: 'socket_32a', label: 'Sortie 32 A (plaque)', symbol: '32', h: 0.3, color: '#e65100' },
+  { type: 'switch', label: 'Interrupteur', symbol: 'I', h: 1.1, color: '#f9a825' },
   { type: 'light_ceiling', label: 'Point lumineux plafond', symbol: 'L', h: 2.5, color: '#fbc02d' },
   { type: 'light_wall', label: 'Applique', symbol: 'A', h: 1.8, color: '#fbc02d' },
-  { type: 'rj45', label: 'Prise RJ45', symbol: 'RJ', h: 0.3, color: '#1e88e5' },
-  { type: 'appliance', label: 'Appareil (lave-linge, four…)', symbol: 'Ap', h: 0.3, color: '#6d4c41' },
+  { type: 'rj45', label: 'Prise RJ45', symbol: 'RJ', h: 0.3, color: '#43a047' },
+  { type: 'appliance', label: 'Appareil (lave-linge, four…)', symbol: 'Ap', h: 0.3, color: '#a1887f' },
   { type: 'panel', label: 'Tableau électrique', symbol: 'TE', h: 1.3, color: '#212121' },
 ]
 
@@ -183,18 +183,18 @@ export const PLUMB_EQUIPMENT: EquipmentDef[] = [
   { type: 'manifold_hot', label: 'Nourrice eau chaude', symbol: 'NC', h: 0.3, color: '#c62828' },
   { type: 'valve', label: 'Vanne', symbol: 'V', h: 0.3, color: '#2e7d32' },
   { type: 'water_heater', label: 'Ballon eau chaude', symbol: 'ECS', h: 1.0, color: '#c62828' },
-  { type: 'stack', label: 'Chute / descente', symbol: 'Ch', h: 0, color: '#4e342e' },
+  { type: 'stack', label: 'Chute / descente', symbol: 'Ch', h: 0, color: '#8e24aa' },
 ]
 
 export interface NetworkDef { type: string; label: string; color: string; dash?: string; detail: string }
 
 export const ELEC_NETWORKS: NetworkDef[] = [
   { type: 'light', label: 'Circuit éclairage', color: '#f9a825', detail: '1,5 mm² · 16 A · 8 points max' },
-  { type: 'sockets16', label: 'Circuit prises 16 A', color: '#e53935', detail: '1,5 mm² · 16 A · 8 prises max' },
-  { type: 'sockets20', label: 'Circuit prises 20 A', color: '#c62828', detail: '2,5 mm² · 20 A · 12 prises max' },
-  { type: 'dedicated', label: 'Circuit spécialisé', color: '#6d4c41', detail: '2,5 mm² · 20 A · 1 appareil' },
-  { type: 'cooktop', label: 'Circuit plaque de cuisson', color: '#b71c1c', detail: '6 mm² · 32 A · 1 sortie' },
-  { type: 'network', label: 'Réseau RJ45', color: '#1e88e5', dash: '4 2', detail: 'Câble cat. 6' },
+  { type: 'sockets16', label: 'Circuit prises 16 A', color: '#fb8c00', detail: '1,5 mm² · 16 A · 8 prises max' },
+  { type: 'sockets20', label: 'Circuit prises 20 A', color: '#ef6c00', detail: '2,5 mm² · 20 A · 12 prises max' },
+  { type: 'dedicated', label: 'Circuit spécialisé', color: '#a1887f', detail: '2,5 mm² · 20 A · 1 appareil' },
+  { type: 'cooktop', label: 'Circuit plaque de cuisson', color: '#e65100', detail: '6 mm² · 32 A · 1 sortie' },
+  { type: 'network', label: 'Réseau RJ45', color: '#43a047', dash: '4 2', detail: 'Câble cat. 6' },
 ]
 
 export const PLUMB_NETWORKS: NetworkDef[] = [

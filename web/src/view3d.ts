@@ -28,11 +28,91 @@ function buildNetworks(p: Project): THREE.Group[] {
       const dx = x - pc.a.x, dz = z - pc.a.z
       const sAlong = dx * pc.u.x + dz * pc.u.z
       const d = dx * pc.n.x + dz * pc.n.z
-      if (sAlong < -0.05 || sAlong > pc.L + 0.05 || d < -0.2 || d > pc.t + 0.05) continue
-      const e = Math.abs(d - pc.t / 2)
-      if (e < bd) { bd = e; const sc = Math.min(Math.max(sAlong, 0), pc.L); best = { x: pc.a.x + pc.u.x * sc + pc.n.x * pc.t / 2, z: pc.a.z + pc.u.z * sc + pc.n.z * pc.t / 2 } }
+      const mid = (pc.off0 + pc.off1) / 2
+      if (sAlong < pc.s0 - 0.05 || sAlong > pc.s1 + 0.05 || d < pc.off0 - 0.2 || d > pc.off1 + 0.2) continue
+      const e = Math.abs(d - mid)
+      if (e < bd) { bd = e; const sc = Math.min(Math.max(sAlong, pc.s0), pc.s1); best = { x: pc.a.x + pc.u.x * sc + pc.n.x * mid, z: pc.a.z + pc.u.z * sc + pc.n.z * mid } }
     }
     return best ? { ...best, wall: true } : { x, z, wall: false }
+  }
+  // ouvertures (portes, fenêtres, baies) que les réseaux doivent contourner
+  const ops = pieces.flatMap((pc) => pc.segs.filter((sg) => sg.op).map((sg) => ({ pc, s0: sg.s0, s1: sg.s1, y0: sg.op!.y0, y1: sg.op!.y1 })))
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+  /** Hauteur de contournement : sous le sol pour l'eau, au-dessus (ou sous l'allège) pour l'électricité. */
+  const detourY = (layer: LayerKind, o: { y0: number; y1: number }, ceil: number, under: number) =>
+    layer === 'plumb' ? under : o.y1 + 0.1 <= ceil - 0.05 ? o.y1 + 0.1 : o.y0 > 0.35 ? o.y0 - 0.12 : -0.06
+  /** Tronçon horizontal A → B : s'il traverse une ouverture, il passe dessous ou dessus. */
+  const routeH = (A: THREE.Vector3, B: THREE.Vector3, layer: LayerKind, r: number, under = -0.1): THREE.Vector3[] => {
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 1e-3) return [A, B]
+    const dx = (B.x - A.x) / len, dz = (B.z - A.z) / len
+    const cuts: { t0: number; t1: number; y: number }[] = []
+    for (const o of ops) {
+      if (A.y < o.y0 - r - 0.03 || A.y > o.y1 + r + 0.03) continue
+      const pc = o.pc, mid = (pc.off0 + pc.off1) / 2
+      const sA = (A.x - pc.a.x) * pc.u.x + (A.z - pc.a.z) * pc.u.z, dA = (A.x - pc.a.x) * pc.n.x + (A.z - pc.a.z) * pc.n.z
+      const sB = (B.x - pc.a.x) * pc.u.x + (B.z - pc.a.z) * pc.u.z, dB = (B.x - pc.a.x) * pc.n.x + (B.z - pc.a.z) * pc.n.z
+      const inWall = (d: number) => d > pc.off0 - 0.06 && d < pc.off1 + 0.06
+      let t0: number, t1: number
+      if (inWall(dA) && inWall(dB) && Math.abs(dx * pc.n.x + dz * pc.n.z) < 0.1) {
+        // le long du mur
+        const lo = o.s0 - 0.1, hi = o.s1 + 0.1
+        if (Math.max(sA, sB) <= o.s0 || Math.min(sA, sB) >= o.s1) continue
+        const ta = (lo - sA) / (sB - sA), tb = (hi - sA) / (sB - sA)
+        t0 = Math.min(ta, tb); t1 = Math.max(ta, tb)
+      } else {
+        // à travers le mur
+        if ((dA - mid) * (dB - mid) > 0) continue
+        const t = (mid - dA) / (dB - dA)
+        const sx = sA + (sB - sA) * t
+        if (sx <= o.s0 || sx >= o.s1) continue
+        t0 = t - 0.2 / len; t1 = t + 0.2 / len
+      }
+      cuts.push({ t0: Math.max(0, t0), t1: Math.min(1, t1), y: detourY(layer, o, ceilAt((A.x + B.x) / 2, (A.z + B.z) / 2), under) })
+    }
+    if (!cuts.length) return [A, B]
+    cuts.sort((a, b) => a.t0 - b.t0)
+    const pts = [A]
+    const P = (t: number, y: number) => V(A.x + (B.x - A.x) * t, y, A.z + (B.z - A.z) * t)
+    for (const c of cuts) pts.push(P(c.t0, A.y), P(c.t0, c.y), P(c.t1, c.y), P(c.t1, A.y))
+    pts.push(B)
+    return pts
+  }
+  /** Montée ou descente dans un mur : si une ouverture est sur le passage, on la longe sur le côté. */
+  const routeV = (A: THREE.Vector3, yTo: number): THREE.Vector3[] => {
+    const lo = Math.min(A.y, yTo), hi = Math.max(A.y, yTo)
+    for (const o of ops) {
+      const pc = o.pc
+      const sA = (A.x - pc.a.x) * pc.u.x + (A.z - pc.a.z) * pc.u.z, dA = (A.x - pc.a.x) * pc.n.x + (A.z - pc.a.z) * pc.n.z
+      if (dA < pc.off0 - 0.06 || dA > pc.off1 + 0.06 || sA <= o.s0 - 0.03 || sA >= o.s1 + 0.03 || hi <= o.y0 || lo >= o.y1) continue
+      const sE = sA - o.s0 < o.s1 - sA ? o.s0 - 0.1 : o.s1 + 0.1
+      const E = (y: number) => V(A.x + pc.u.x * (sE - sA), y, A.z + pc.u.z * (sE - sA))
+      return [A, E(A.y), E(yTo), V(A.x, yTo, A.z)]
+    }
+    return [A, V(A.x, yTo, A.z)]
+  }
+  /** Mur le long duquel file un tronçon (les deux points dans son épaisseur, direction parallèle). */
+  const lineFor = (A: { x: number; z: number }, B: { x: number; z: number }) => {
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 0.05) return null
+    let best: (typeof pieces)[number] | null = null, bd = Infinity
+    for (const pc of pieces) {
+      if (Math.abs(((B.x - A.x) * pc.n.x + (B.z - A.z) * pc.n.z) / len) > 0.1) continue
+      const mid = (pc.off0 + pc.off1) / 2
+      const d = (P: { x: number; z: number }) => (P.x - pc.a.x) * pc.n.x + (P.z - pc.a.z) * pc.n.z
+      const sv = (P: { x: number; z: number }) => (P.x - pc.a.x) * pc.u.x + (P.z - pc.a.z) * pc.u.z
+      const dA = d(A), dB = d(B)
+      if (dA < pc.off0 - 0.25 || dA > pc.off1 + 0.25 || dB < pc.off0 - 0.25 || dB > pc.off1 + 0.25) continue
+      const lo = Math.min(sv(A), sv(B)), hi = Math.max(sv(A), sv(B))
+      if (hi < pc.s0 - 0.3 || lo > pc.s1 + 0.3) continue
+      const e = Math.abs(dA - mid) + Math.abs(dB - mid)
+      if (e < bd) { bd = e; best = pc }
+    }
+    return best
+  }
+  const onLine = (pc: (typeof pieces)[number], P: { x: number; z: number }) => {
+    const sAlong = (P.x - pc.a.x) * pc.u.x + (P.z - pc.a.z) * pc.u.z, mid = (pc.off0 + pc.off1) / 2
+    return { x: pc.a.x + pc.u.x * sAlong + pc.n.x * mid, z: pc.a.z + pc.u.z * sAlong + pc.n.z * mid }
   }
   const groups: Record<LayerKind, THREE.Group> = { elec: new THREE.Group(), plumb: new THREE.Group() }
   groups.elec.name = 'elec'
@@ -57,6 +137,9 @@ function buildNetworks(p: Project): THREE.Group[] {
     s.position.copy(v)
     g.add(s)
   }
+  const line = (g: THREE.Group, pts: THREE.Vector3[], r: number, m: THREE.Material) => {
+    pts.forEach((q, i) => { if (i) { tube(g, pts[i - 1], q, r, m); joint(g, q, r, m) } })
+  }
   for (const e of p.equipments ?? []) {
     const def = eqDef(e.type)
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshStandardMaterial({ color: def?.color ?? '#000' }))
@@ -75,30 +158,42 @@ function buildNetworks(p: Project): THREE.Group[] {
     const r = n.type === 'drain' ? 0.04 : n.layer === 'plumb' ? 0.02 : 0.016
     const lift = n.layer === 'elec' ? (k++ % 6) * 0.035 : 0
     const base = n.type === 'drain' ? 0.06 : n.type === 'hot' ? 0.32 : n.type === 'cold' ? 0.22 : 0
-    const verts = n.points.map((q) => {
+    const pts = n.points.map((q) => {
       const s = snap(q.x, q.z)
       const ceil = ceilAt(q.x, q.z)
       const y = n.layer === 'plumb' ? base : s.wall ? Math.min(2.3, ceil - 0.2) - lift : ceil - 0.04 - lift / 2
       const eq = (p.equipments ?? []).find((e) => (q.eq ? e.id === q.eq : e.layer === n.layer && Math.hypot(e.x - q.x, e.z - q.z) < 0.12))
-      return { v: new THREE.Vector3(s.x, y, s.z), wall: s.wall, eq }
+      return { q, s, y, wall: s.wall, eq }
     })
-    verts.forEach((a, i) => {
-      joint(g, a.v, r, m)
-      if (a.eq && a.eq.type !== 'stack') {
-        const to = new THREE.Vector3(a.v.x, a.eq.h, a.v.z)
-        tube(g, a.v, to, r, m)
-        joint(g, to, r, m)
-      }
-      const b = verts[i + 1]
-      if (!b) return
-      if (Math.abs(a.v.y - b.v.y) < 1e-3) { tube(g, a.v, b.v, r, m); return }
+    const layer: LayerKind = n.layer === 'plumb' ? 'plumb' : 'elec'
+    const under = n.type === 'drain' ? -0.1 : n.type === 'hot' ? -0.26 : -0.19
+    // chaque tronçon qui longe un mur est ramené sur l'axe de ce mur (aux angles, un raccord relie les deux murs)
+    const segs = pts.slice(1).map((pb, i) => {
+      const pa = pts[i]
+      const pc = lineFor(pa.q, pb.q)
+      const A = pc ? onLine(pc, pa.q) : pa.s, B = pc ? onLine(pc, pb.q) : pb.s
+      return { a: V(A.x, pa.y, A.z), b: V(B.x, pb.y, B.z), wa: pa.wall, wb: pb.wall }
+    })
+    pts.forEach((pt, i) => {
+      const at0 = segs[i]?.a ?? segs[i - 1]?.b ?? V(pt.s.x, pt.y, pt.s.z)
+      joint(g, at0, r, m)
+      if (pt.eq && pt.eq.type !== 'stack') line(g, routeV(at0, pt.eq.h), r, m)
+      const prev = segs[i - 1]?.b
+      if (prev && segs[i] && prev.distanceTo(segs[i].a) > 1e-3) line(g, routeH(prev, segs[i].a, layer, r, under), r, m)
+    })
+    for (const { a: A, b: B, wa, wb } of segs) {
+      if (Math.abs(A.y - B.y) < 1e-3) { line(g, routeH(A, B, layer, r, under), r, m); continue }
       // changement de hauteur : on monte ou descend dans le mur, puis on file à l'horizontale
-      const atA = a.wall || !b.wall
-      const mid = atA ? new THREE.Vector3(a.v.x, b.v.y, a.v.z) : new THREE.Vector3(b.v.x, a.v.y, b.v.z)
-      tube(g, a.v, mid, r, m)
-      joint(g, mid, r, m)
-      tube(g, mid, b.v, r, m)
-    })
+      if (wa || !wb) {
+        const up = routeV(A, B.y)
+        line(g, up, r, m)
+        line(g, routeH(up[up.length - 1], B, layer, r, under), r, m)
+      } else {
+        const h = routeH(A, V(B.x, A.y, B.z), layer, r, under)
+        line(g, h, r, m)
+        line(g, routeV(h[h.length - 1], B.y), r, m)
+      }
+    }
   }
   return [groups.elec, groups.plumb]
 }
@@ -272,6 +367,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
       ? new THREE.MeshStandardMaterial({ map: finishTexture(`floor.${fk}`), side: THREE.DoubleSide, roughness: fk === 'tile' ? 0.4 : 0.6 })
       : new THREE.MeshStandardMaterial({ color: floorColor(r.name), side: THREE.DoubleSide, roughness: 0.85 })
     const mesh = new THREE.Mesh(geo, fmat)
+    mesh.userData.floor = true
     mesh.position.y = 0.001
     mesh.receiveShadow = true
     group.add(mesh)
@@ -412,6 +508,7 @@ export class Viewer3D {
     ground.position.y = -0.02
     ground.receiveShadow = true
     this.scene.add(ground)
+    this.ground = ground
     this.avatar.g.visible = false
     this.scene.add(this.avatar.g)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
@@ -510,19 +607,23 @@ export class Viewer3D {
   }
 
   /** Calques visibles (mobilier, électricité, eau) et murs transparents, sur les deux scènes. */
+  private ground: THREE.Mesh | null = null
   applyLayers() {
+    // murs transparents : le sol extérieur descend pour laisser voir les passages sous la dalle
+    if (this.ground) this.ground.position.y = this.xray ? -0.35 : -0.02
     for (const c of [this.content, this.before]) {
       if (!c) continue
       const vis: Record<string, boolean> = { furn: this.showFurn, elec: this.showElec, plumb: this.showPlumb }
       for (const n in vis) { const g = c.getObjectByName(n); if (g) g.visible = vis[n] }
       c.traverse((o) => {
         const mesh = o as THREE.Mesh
-        if (!mesh.isMesh || !mesh.userData.wallId) return
-        mesh.castShadow = !this.xray
+        if (!mesh.isMesh || !(mesh.userData.wallId || mesh.userData.floor)) return
+        const fl = !!mesh.userData.floor
+        if (!fl) mesh.castShadow = !this.xray
         for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
           const o0 = (m.userData.xo ??= { t: m.transparent, o: m.opacity, d: m.depthWrite }) as { t: boolean; o: number; d: boolean }
           m.transparent = this.xray || o0.t
-          m.opacity = this.xray ? Math.min(o0.o, 0.16) : o0.o
+          m.opacity = this.xray ? Math.min(o0.o, fl ? 0.55 : 0.16) : o0.o
           m.depthWrite = this.xray ? false : o0.d
           m.needsUpdate = true
         }

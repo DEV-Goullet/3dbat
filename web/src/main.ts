@@ -18,7 +18,7 @@ import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
 import { renderQuote, settingsSync, mergeSettings } from './quote'
-import { doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
+import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -243,7 +243,7 @@ async function openPhoneLink() {
   }
 }
 $('#phoneBtn').addEventListener('click', openPhoneLink)
-if (location.search.includes('e2e')) (window as unknown as { __receiveScan: typeof receiveScan }).__receiveScan = receiveScan
+if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: receiveScan, __v3: () => viewer, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
 
 $('#loginBtn').addEventListener('click', () => {
   if (cloud.user) cloud.logout()

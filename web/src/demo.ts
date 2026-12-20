@@ -81,13 +81,12 @@ export function demoProject(): Project {
     f('counter', 4.1, 6.69, 180, { w: 1.0 }),
     f('kitchen_sink', 5.2, 6.69, 180),
     f('cooktop_unit', 6.1, 6.69, 180),
-    f('fridge', 6.67, 5.0, 90),
-    f('island', 5.0, 5.45),
-    f('wardrobe', 7.95, 6.68, 180, { w: 1.0 }),
+    f('fridge', 6.67, 5.6, 90),
+    f('wardrobe', 7.23, 5.9, -90, { w: 0.8, d: 0.45, label: 'Placard' }),
     f('bed_double', 8.05, 1.5, -90),
     f('nightstand', 7.22, 0.45, -90),
     f('nightstand', 7.22, 2.55, -90),
-    f('wardrobe', 9.7, 2.2, 90),
+    f('wardrobe', 9.7, 1.9, 90),
     f('bed_single', 11.03, 1.4, -90),
     f('desk', 12.7, 2.2, 90),
     f('desk', 14.5, 0.3),
@@ -189,7 +188,19 @@ export function demoNetworks(eqs: Equipment[]): Network[] {
 
 /** Démo enregistrée avant l'ajout des réseaux : on les ajoute. */
 export function upgradeDemo(p: Project) {
-  if (p.id !== DEMO_ID || p.networks?.length) return false
+  if (p.id !== DEMO_ID) return false
+  // meubles qui gênaient une porte ou un passage
+  const near = (f: Furniture, x: number, z: number) => Math.abs(f.x - x) < 0.01 && Math.abs(f.z - z) < 0.01
+  let changed = false
+  const furn = p.furniture ?? []
+  const keep = furn.filter((f) => !(f.type === 'island' && near(f, 5.0, 5.45)))
+  if (keep.length !== furn.length) { p.furniture = keep; changed = true }
+  for (const f of p.furniture ?? []) {
+    if (f.type === 'fridge' && near(f, 6.67, 5.0)) { f.z = 5.6; changed = true }
+    if (f.type === 'wardrobe' && near(f, 9.7, 2.2)) { f.z = 1.9; changed = true }
+    if (f.type === 'wardrobe' && near(f, 7.95, 6.68)) { Object.assign(f, { x: 7.23, z: 5.9, rot: -90, w: 0.8, d: 0.45, label: 'Placard' }); changed = true }
+  }
+  if (p.networks?.length) return changed
   p.equipments = [...(p.equipments ?? []), ...demoExtraEquipments()]
   p.networks = demoNetworks(p.equipments)
   return true

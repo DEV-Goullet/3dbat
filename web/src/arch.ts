@@ -355,3 +355,27 @@ export function doorOutById(p: Project, id: string): boolean {
   for (const pc of wallPieces(p)) for (const sg of pc.segs) if (sg.op?.id === id) return sg.op.inside !== doorIntoInside(p, sg.op, pc)
   return !!p.openingProps?.[id]?.out
 }
+
+/** Meubles posés dans le débattement d'une porte ou d'une baie (des deux côtés du mur). */
+export function doorBlockers(p: Project): { furn: string; op: string }[] {
+  const out: { furn: string; op: string }[] = []
+  const furn = (p.furniture ?? []).filter((f) => (f.y ?? 0) < 1 && f.type !== 'rug' && f.type !== 'mezzanine')
+  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+    if (sg.kind !== 'door' && sg.kind !== 'opening') continue
+    const w = sg.kind === 'opening' ? 0.5 : Math.min(0.9, sg.s1 - sg.s0)
+    for (const f of furn) {
+      const th = (f.rot * Math.PI) / 180, c = Math.cos(th), s = Math.sin(th)
+      const inF = (q: P2) => {
+        const dx = q.x - f.x, dz = q.z - f.z
+        return Math.abs(dx * c + dz * s) < f.w / 2 && Math.abs(-dx * s + dz * c) < f.d / 2
+      }
+      let hit = false
+      for (let i = 0; i <= 6 && !hit; i++) for (let j = 0; j <= 6 && !hit; j++) {
+        const sAlong = sg.s0 + 0.05 + ((sg.s1 - sg.s0 - 0.1) * i) / 6
+        for (const off of [pc.off0 - 0.02 - (w * j) / 6, pc.off1 + 0.02 + (w * j) / 6]) if (inF(at(pc, sAlong, off))) { hit = true; break }
+      }
+      if (hit) out.push({ furn: f.id, op: sg.op!.id })
+    }
+  }
+  return out
+}
