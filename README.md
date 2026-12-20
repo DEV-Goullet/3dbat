@@ -11,6 +11,8 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
   - Exports : dossier de plans PDF à l'échelle avec cartouche (A3/A4), IFC (murs, portes, fenêtres, mobilier), DXF par calques, OBJ.
 - `.github/workflows/web-deploy.yml` : publie la WebApp sur Firebase Hosting (si le secret `FIREBASE_SERVICE_ACCOUNT` existe) et sur GitHub Pages (si activé).
 
+Configuration complète (Firebase, GitHub, droits du robot, liaison iPhone) : [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
 ## Installer l'app sur l'iPhone avec SideStore (recommandé, mises à jour en un geste)
 
 Chaque build réussi sur `main` publie l'IPA dans une GitHub Release et met à jour la source SideStore :

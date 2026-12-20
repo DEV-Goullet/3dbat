@@ -1,0 +1,82 @@
+# Configuration de 3DBat, de zéro
+
+Chemin suivi pour mettre en place 3DBat (décembre 2026), remis dans l'ordre qui marche du premier coup. À suivre tel quel si tout est à refaire (nouveau compte, nouveau projet Firebase, nouveau dépôt).
+
+Rien de secret n'est écrit ici. La clé du compte de service ne doit jamais être envoyée à Claude ni versionnée : elle vit seulement dans le secret GitHub `FIREBASE_SERVICE_ACCOUNT`.
+
+## Vue d'ensemble
+
+| Élément | Valeur actuelle |
+|---|---|
+| Dépôt GitHub | `DEV-Goullet/3dbat` (public, gratuit), branche `main` |
+| Projet Firebase | `dbat-d2b5d`, formule Blaze |
+| WebApp | https://dbat-d2b5d.web.app (Firebase Hosting) |
+| App iPhone | identifiant `com.devgoullet.bat3d`, IPA non signée compilée par GitHub Actions |
+| Installation iPhone | SideStore, voir [sidestore/INSTALLATION.md](sidestore/INSTALLATION.md) |
+
+Chaque push sur `main` déclenche deux robots (`.github/workflows/`) :
+- `web-deploy.yml` : compile la WebApp, la publie sur Firebase Hosting, puis publie les règles Firestore et Storage ;
+- `ios-build.yml` : compile l'IPA sur un Mac de GitHub et met à jour la source SideStore.
+
+## 1. GitHub
+
+1. Créer le dépôt (public : les minutes de Mac de GitHub Actions sont gratuites pour un dépôt public).
+2. Installer l'app GitHub de Claude sur ce dépôt (https://github.com/apps/claude) et connecter GitHub à claude.ai, pour que Claude puisse pousser le code.
+3. Réglages du dépôt > Actions > General > Workflow permissions : « Read and write permissions » (le robot iOS publie des releases).
+
+## 2. Projet Firebase
+
+1. https://console.firebase.google.com > « Ajouter un projet » > nom `3DBat` (l'identifiant généré est `dbat-d2b5d`). Google Analytics : inutile.
+2. Passer en formule Blaze (Utilisation et facturation > Modifier la formule). Facturation à l'usage, gratuite à notre échelle.
+3. Paramètres du projet > Général > « Vos applications » > icône Web `</>` : nom `3DBat web`, cocher « Firebase Hosting ». Copier l'objet `firebaseConfig` affiché et le donner à Claude : il va dans `web/src/cloud.ts` et dans `ios/App/CloudLink.swift` (clé API). Cette configuration n'est pas secrète.
+
+## 3. Hosting
+
+Rien à faire dans la console : le site par défaut `dbat-d2b5d.web.app` suffit. `firebase.json` est dans le dépôt.
+
+## 4. Connexion Google
+
+Authentication > « Commencer » > Sign-in method > Google > Activer > choisir l'e-mail d'assistance > Enregistrer. Les domaines `dbat-d2b5d.web.app` et `dbat-d2b5d.firebaseapp.com` sont autorisés d'office.
+
+## 5. Base Firestore
+
+Firestore Database > « Créer une base de données » > édition Standard > emplacement en Europe (l'emplacement ne peut plus changer ensuite) > mode production. Les règles sont publiées par le robot (étape 7). S'il n'en a pas encore le droit, les coller à la main : onglet Règles, remplacer tout par le contenu de `firestore.rules`, Publier.
+
+Storage n'est pas utilisé pour l'instant (les scans passent par Firestore). S'il le faut un jour : Storage > Commencer, même emplacement.
+
+## 6. Clé du robot de mise en ligne (secret GitHub)
+
+1. Paramètres du projet > Comptes de service > « Générer une nouvelle clé privée ». Un fichier JSON se télécharge.
+2. GitHub > dépôt > Settings > Secrets and variables > Actions > New repository secret : nom `FIREBASE_SERVICE_ACCOUNT`, valeur = tout le contenu du fichier JSON.
+3. Supprimer le fichier JSON de l'ordinateur. Ne jamais l'envoyer par message.
+
+## 7. Droits du robot pour publier les règles (une fois)
+
+Sans cette étape, le robot publie le site mais pas les règles (erreur 403 « The caller does not have permission » dans le journal).
+
+1. Repérer l'adresse du robot : GitHub > Actions > dernier « WebApp (build et mise en ligne) » > résumé en bas de page, ligne « Compte de service du robot » (elle finit par `iam.gserviceaccount.com`).
+2. Ouvrir https://console.cloud.google.com/iam-admin/iam?project=dbat-d2b5d (même compte Google que Firebase).
+3. Sur la ligne de cette adresse, cliquer sur le crayon (Modifier le compte principal).
+4. « Ajouter un autre rôle » > chercher et choisir **Administrateur Firebase**.
+5. « Ajouter un autre rôle » > chercher et choisir **Consommateur Service Usage**.
+6. Enregistrer.
+7. Relancer le robot : Actions > « WebApp (build et mise en ligne) » > « Run workflow ». Le résumé doit afficher « Règles Firestore publiées ».
+
+## 8. App iPhone
+
+Rien à configurer dans Firebase pour l'iPhone : l'app n'a pas de compte, elle utilise le jeton de liaison donné par la WebApp (étape 9). L'installation se fait avec SideStore : [sidestore/INSTALLATION.md](sidestore/INSTALLATION.md).
+
+## 9. Relier l'iPhone à la WebApp (envoi automatique des scans)
+
+1. Sur le PC ou l'iPad : ouvrir la WebApp, « Se connecter » avec Google.
+2. Bouton « iPhone » en haut > un QR code s'affiche.
+3. Viser le QR code avec l'appareil photo de l'iPhone > « Ouvrir dans 3DBat » > « Connecter ».
+4. L'accueil de l'app affiche « WebApp connectée ». Chaque scan enregistré arrive tout seul dans la WebApp.
+
+Fonctionnement : la WebApp crée un jeton secret dans `links/{jeton}` (lié au compte Google). L'iPhone dépose le projet en morceaux sous `links/{jeton}/scans/…` (droit d'écriture seulement). La WebApp connectée les reçoit en direct, crée ou met à jour le projet, puis efface le dépôt. « Déconnecter les iPhone liés » dans la WebApp supprime le jeton.
+
+## Pièges rencontrés
+
+- Le robot n'avait pas le droit de publier les règles (étape 7) : coller les règles à la main en attendant.
+- Compte Apple : après plusieurs connexions ratées, Apple bloque quelques heures. Attendre au moins 30 minutes entre deux essais (détails dans le guide SideStore).
+- Les règles ne sont pas publiées par l'action Hosting officielle : ce sont les deux étapes « Règles Firestore » et « Règles Storage » du robot qui s'en chargent.

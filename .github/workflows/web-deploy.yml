@@ -58,19 +58,23 @@ jobs:
       - name: Préparer les identifiants
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: echo "$SA" > "$RUNNER_TEMP/sa.json"
+        run: |
+          echo "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "Compte de service du robot : \`$(jq -r .client_email "$RUNNER_TEMP/sa.json")\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Règles Firestore
         continue-on-error: true
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
           npx -y firebase-tools@13 deploy --only firestore:rules --project dbat-d2b5d --non-interactive 2>&1 | tee fs.log
-          test ${PIPESTATUS[0]} -eq 0 || { echo "::error::Firestore : $(grep -i error fs.log | tail -1)"; exit 1; }
+          test ${PIPESTATUS[0]} -eq 0 || { echo "::error::Firestore : $(grep -i error fs.log | tail -1). Rôle Administrateur Firebase manquant ? Voir docs/CONFIGURATION.md"; echo "Règles Firestore NON publiées (voir docs/CONFIGURATION.md, étape 6)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          echo "Règles Firestore publiées" >> "$GITHUB_STEP_SUMMARY"
       - name: Règles Storage
         continue-on-error: true
         run: |
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
           npx -y firebase-tools@13 deploy --only storage --project dbat-d2b5d --non-interactive 2>&1 | tee st.log
-          test ${PIPESTATUS[0]} -eq 0 || { echo "::error::Storage : $(grep -i error st.log | tail -1)"; exit 1; }
+          test ${PIPESTATUS[0]} -eq 0 || { echo "::error::Storage : $(grep -i error st.log | tail -1)"; echo "Règles Storage NON publiées" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          echo "Règles Storage publiées" >> "$GITHUB_STEP_SUMMARY"
 
   pages:
     needs: build
