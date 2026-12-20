@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
-import type { Project } from './types'
+import type { Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
 import { doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
@@ -9,6 +9,96 @@ import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
+
+/** Réseaux en 3D : tracés ramenés dans l'épaisseur des murs, descentes vers les équipements. */
+function buildNetworks(p: Project): THREE.Group[] {
+  const pieces = wallPieces(p)
+  const polys = p.rooms.map((r) => ({ poly: roomPoly(r), h: Math.max(2.2, ...r.walls.map((w) => w.height)) }))
+  const ceilAt = (x: number, z: number) => {
+    let h = Infinity
+    for (const { poly, h: rh } of polys) if (poly && [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]].some(([dx, dz]) => pointInPoly({ x: x + dx, z: z + dz }, poly))) h = Math.min(h, rh)
+    return Number.isFinite(h) ? h : ceilingHeight(p)
+  }
+  const snap = (x: number, z: number): { x: number; z: number; wall: boolean } => {
+    let best: { x: number; z: number } | null = null, bd = Infinity
+    for (const pc of pieces) {
+      const dx = x - pc.a.x, dz = z - pc.a.z
+      const sAlong = dx * pc.u.x + dz * pc.u.z
+      const d = dx * pc.n.x + dz * pc.n.z
+      if (sAlong < -0.05 || sAlong > pc.L + 0.05 || d < -0.2 || d > pc.t + 0.05) continue
+      const e = Math.abs(d - pc.t / 2)
+      if (e < bd) { bd = e; const sc = Math.min(Math.max(sAlong, 0), pc.L); best = { x: pc.a.x + pc.u.x * sc + pc.n.x * pc.t / 2, z: pc.a.z + pc.u.z * sc + pc.n.z * pc.t / 2 } }
+    }
+    return best ? { ...best, wall: true } : { x, z, wall: false }
+  }
+  const groups: Record<LayerKind, THREE.Group> = { elec: new THREE.Group(), plumb: new THREE.Group() }
+  groups.elec.name = 'elec'
+  groups.plumb.name = 'plumb'
+  const mats = new Map<string, THREE.Material>()
+  const mat = (c: string) => {
+    let m = mats.get(c)
+    if (!m) { m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.25, roughness: 0.5 }); mats.set(c, m) }
+    return m
+  }
+  const up = new THREE.Vector3(0, 1, 0)
+  const tube = (g: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material) => {
+    const len = a.distanceTo(b)
+    if (len < 1e-3) return
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 10), m)
+    c.position.copy(a).add(b).multiplyScalar(0.5)
+    c.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize())
+    g.add(c)
+  }
+  const joint = (g: THREE.Group, v: THREE.Vector3, r: number, m: THREE.Material) => {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), m)
+    s.position.copy(v)
+    g.add(s)
+  }
+  for (const e of p.equipments ?? []) {
+    const def = eqDef(e.type)
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshStandardMaterial({ color: def?.color ?? '#000' }))
+    m.position.set(e.x, e.h, e.z)
+    groups[e.layer === 'plumb' ? 'plumb' : 'elec'].add(m)
+    if (e.type === 'stack') {
+      const q = snap(e.x, e.z)
+      tube(groups.plumb, new THREE.Vector3(q.x, 0, q.z), new THREE.Vector3(q.x, ceilAt(e.x, e.z), q.z), 0.05, mat(netDef('drain')?.color ?? '#8e24aa'))
+    }
+  }
+  let k = 0
+  for (const n of p.networks ?? []) {
+    const def = netDef(n.type)
+    const g = groups[n.layer === 'plumb' ? 'plumb' : 'elec']
+    const m = mat(def?.color ?? '#000')
+    const r = n.type === 'drain' ? 0.04 : n.layer === 'plumb' ? 0.02 : 0.016
+    const lift = n.layer === 'elec' ? (k++ % 6) * 0.035 : 0
+    const base = n.type === 'drain' ? 0.06 : n.type === 'hot' ? 0.32 : n.type === 'cold' ? 0.22 : 0
+    const verts = n.points.map((q) => {
+      const s = snap(q.x, q.z)
+      const ceil = ceilAt(q.x, q.z)
+      const y = n.layer === 'plumb' ? base : s.wall ? Math.min(2.3, ceil - 0.2) - lift : ceil - 0.04 - lift / 2
+      const eq = (p.equipments ?? []).find((e) => (q.eq ? e.id === q.eq : e.layer === n.layer && Math.hypot(e.x - q.x, e.z - q.z) < 0.12))
+      return { v: new THREE.Vector3(s.x, y, s.z), wall: s.wall, eq }
+    })
+    verts.forEach((a, i) => {
+      joint(g, a.v, r, m)
+      if (a.eq && a.eq.type !== 'stack') {
+        const to = new THREE.Vector3(a.v.x, a.eq.h, a.v.z)
+        tube(g, a.v, to, r, m)
+        joint(g, to, r, m)
+      }
+      const b = verts[i + 1]
+      if (!b) return
+      if (Math.abs(a.v.y - b.v.y) < 1e-3) { tube(g, a.v, b.v, r, m); return }
+      // changement de hauteur : on monte ou descend dans le mur, puis on file à l'horizontale
+      const atA = a.wall || !b.wall
+      const mid = atA ? new THREE.Vector3(a.v.x, b.v.y, a.v.z) : new THREE.Vector3(b.v.x, a.v.y, b.v.z)
+      tube(g, a.v, mid, r, m)
+      joint(g, mid, r, m)
+      tube(g, mid, b.v, r, m)
+    })
+  }
+  return [groups.elec, groups.plumb]
+}
 
 const fm = (v: number) => v.toFixed(2).replace('.', ',')
 
@@ -189,24 +279,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
   for (const f of p.furniture ?? []) furn.add(furnitureObject(f))
   group.add(furn)
 
-  if (opts.tech) {
-    const tech = new THREE.Group()
-    tech.name = 'tech'
-    const H = ceilingHeight(p)
-    for (const e of p.equipments ?? []) {
-      const def = eqDef(e.type)
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshStandardMaterial({ color: def?.color ?? '#000' }))
-      m.position.set(e.x, e.h, e.z)
-      tech.add(m)
-    }
-    for (const n of p.networks ?? []) {
-      const def = netDef(n.type)
-      const y = n.layer === 'elec' ? H - 0.05 : 0.05
-      const pts = n.points.map((q) => new THREE.Vector3(q.x, y, q.z))
-      tech.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: def?.color ?? '#000' })))
-    }
-    group.add(tech)
-  }
+  if (opts.tech) for (const g of buildNetworks(p)) group.add(g)
   // corniches : profil en deux gradins le long de chaque mur
   const corniceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 })
   for (const f of wallFrames(p)) {
@@ -290,7 +363,9 @@ export class Viewer3D {
   controls: OrbitControls
   mode: 'orbit' | 'walk' = 'orbit'
   showDims = false
-  showTech = true
+  showElec = true
+  showPlumb = true
+  xray = false
   private project: Project | null = null
   private content: THREE.Group | null = null
   private dims: THREE.Group | null = null
@@ -374,13 +449,9 @@ export class Viewer3D {
     if (this.split != null) {
       this.before = buildScene(p, { tech: true, after: false })
       this.before.visible = false
-      for (const n of ['tech', 'furn']) { const g = this.before.getObjectByName(n); if (g) g.visible = n === 'tech' ? this.showTech : this.showFurn }
       this.scene.add(this.before)
     }
-    const tech = this.content.getObjectByName('tech')
-    if (tech) tech.visible = this.showTech
-    const fg = this.content?.getObjectByName('furn')
-    if (fg) fg.visible = this.showFurn
+    this.applyLayers()
     this.scene.add(this.content)
     this.colliders = [...wallColliders(p), ...(p.furniture ?? []).filter((f) => furnDef(f.type).solid !== false && (f.y ?? 0) < 1).map((f) => {
       const th = (f.rot * Math.PI) / 180
@@ -431,12 +502,39 @@ export class Viewer3D {
   showFurn = true
   setFurn(on: boolean) {
     this.showFurn = on
-    for (const c of [this.content, this.before]) { const f = c?.getObjectByName('furn'); if (f) f.visible = on }
+    this.applyLayers()
   }
 
-  setTech(on: boolean) {
-    this.showTech = on
-    for (const c of [this.content, this.before]) { const t = c?.getObjectByName('tech'); if (t) t.visible = on }
+  /** Calques visibles (mobilier, électricité, eau) et murs transparents, sur les deux scènes. */
+  applyLayers() {
+    for (const c of [this.content, this.before]) {
+      if (!c) continue
+      const vis: Record<string, boolean> = { furn: this.showFurn, elec: this.showElec, plumb: this.showPlumb }
+      for (const n in vis) { const g = c.getObjectByName(n); if (g) g.visible = vis[n] }
+      c.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (!mesh.isMesh || !mesh.userData.wallId) return
+        mesh.castShadow = !this.xray
+        for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
+          const o0 = (m.userData.xo ??= { t: m.transparent, o: m.opacity, d: m.depthWrite }) as { t: boolean; o: number; d: boolean }
+          m.transparent = this.xray || o0.t
+          m.opacity = this.xray ? Math.min(o0.o, 0.16) : o0.o
+          m.depthWrite = this.xray ? false : o0.d
+          m.needsUpdate = true
+        }
+      })
+    }
+  }
+
+  setLayer(name: 'elec' | 'plumb', on: boolean) {
+    if (name === 'elec') this.showElec = on
+    else this.showPlumb = on
+    this.applyLayers()
+  }
+
+  setXray(on: boolean) {
+    this.xray = on
+    this.applyLayers()
   }
 
   setDims(on: boolean) {

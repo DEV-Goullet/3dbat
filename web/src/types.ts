@@ -200,7 +200,7 @@ export const ELEC_NETWORKS: NetworkDef[] = [
 export const PLUMB_NETWORKS: NetworkDef[] = [
   { type: 'cold', label: 'Alimentation eau froide', color: '#1565c0', detail: 'PER / multicouche 16 mm' },
   { type: 'hot', label: 'Alimentation eau chaude', color: '#c62828', detail: 'PER / multicouche 16 mm' },
-  { type: 'drain', label: 'Évacuation', color: '#5d4037', dash: '6 3', detail: 'PVC, pente 1 à 3 cm/m' },
+  { type: 'drain', label: 'Évacuation', color: '#8e24aa', dash: '6 3', detail: 'PVC, pente 1 à 3 cm/m' },
 ]
 
 export const eqDef = (type: string): EquipmentDef | undefined =>

@@ -4,7 +4,7 @@ import { ic, hydrateIcons } from './icons'
 import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings } from './types'
 import { loadProjects, saveProjects, validateProject } from './store'
-import { demoProject, DEMO_ID, isStaleDemo } from './demo'
+import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
 import { PlanEditor } from './plan'
 import { Viewer3D } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
@@ -28,6 +28,7 @@ let projects: Project[] = loadProjects().filter((p) => !isStaleDemo(p))
 projects.forEach(ensureFurniture)
 // Démo : la plante était posée devant la porte du séjour
 for (const p of projects) if (p.id === DEMO_ID) for (const f of p.furniture ?? []) if (f.type === 'plant' && Math.abs(f.x - 6.55) < 0.01 && Math.abs(f.z - 4.0) < 0.01) f.z = 0.45
+if (projects.some((p) => upgradeDemo(p) && (p.updatedAt = new Date().toISOString()))) saveProjects(projects)
 let currentId: string | null = localStorage.getItem('bat3d.current')
 let tab = 'plan'
 
@@ -109,6 +110,7 @@ async function syncAll() {
     for (const r of remote) {
       const i = projects.findIndex((x) => x.id === r.id)
       ensureFurniture(r)
+      if (upgradeDemo(r)) r.updatedAt = new Date().toISOString()
       if (i < 0) projects.push(r)
       else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) projects[i] = r
     }
@@ -791,7 +793,9 @@ $('#v3dDims').addEventListener('click', (e) => {
 })
 $('#v3dFurn').addEventListener('click', (e) => { if (!viewer) return; v3().setFurn(!v3().showFurn); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showFurn) })
 $('#furnBtn').addEventListener('click', (e) => { editor.showFurniture = !editor.showFurniture; (e.currentTarget as HTMLElement).classList.toggle('off', !editor.showFurniture); (e.currentTarget as HTMLElement).innerHTML = ic(editor.showFurniture ? 'eye' : 'eyeOff'); editor.render() })
-$('#v3dTech').addEventListener('click', (e) => { if (!viewer) return; v3().setTech(!v3().showTech); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showTech) })
+$('#v3dElec').addEventListener('click', (e) => { if (!viewer) return; v3().setLayer('elec', !v3().showElec); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showElec) })
+$('#v3dPlumb').addEventListener('click', (e) => { if (!viewer) return; v3().setLayer('plumb', !v3().showPlumb); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showPlumb) })
+$('#v3dXray').addEventListener('click', (e) => { if (!viewer) return; v3().setXray(!v3().xray); (e.currentTarget as HTMLElement).classList.toggle('active', v3().xray) })
 function setAfterUI(on: boolean) {
   $('#v3dAfter').classList.toggle('active', on)
   const b = $('#v3dBadge')

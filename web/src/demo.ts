@@ -1,4 +1,4 @@
-import type { Project, Room, Equipment, Furniture } from './types'
+import type { Project, Room, Equipment, Furniture, Network, LayerKind } from './types'
 import { makeSurface, type P2 } from './geometry'
 import { furnDef } from './furniture'
 
@@ -119,6 +119,7 @@ export function demoProject(): Project {
     e('plumb', 'wc', 9.4, 6.94, 0.2), e('plumb', 'bathtub', 11.0, 6.94, 0.2), e('plumb', 'basin', 12.85, 6.94, 0.6),
     e('plumb', 'shower', 13.44, 5.25, 0.1), e('elec', 'socket', 12.2, 6.94, 1.1), e('plumb', 'washer', 14.2, 6.94, 0.6),
     e('plumb', 'water_heater', 15.94, 5.3, 1.0), e('elec', 'socket', 14.85, 6.94, 0.6),
+    ...demoExtraEquipments(),
   ]
   return {
     format: 'bat3d',
@@ -128,7 +129,7 @@ export function demoProject(): Project {
     createdAt: new Date().toISOString(),
     rooms,
     equipments,
-    networks: [],
+    networks: demoNetworks(equipments),
     furniture,
     sections: [],
   }
@@ -137,4 +138,59 @@ export function demoProject(): Project {
 /** Ancienne démo jamais modifiée : à nettoyer. */
 export function isStaleDemo(p: Project) {
   return p.name === OLD_DEMO_NAME && !(p.equipments?.length) && !(p.networks?.length) && !(p.furniture?.length)
+}
+
+/** Équipements ajoutés avec les réseaux de la démo (points lumineux, chute). */
+export function demoExtraEquipments(): Equipment[] {
+  const e = (layer: LayerKind, type: string, x: number, z: number, h: number): Equipment => ({ id: crypto.randomUUID(), layer, type, x, z, h })
+  return [
+    e('elec', 'light_ceiling', 11.5, 1.8, 2.5), e('elec', 'light_ceiling', 14.5, 1.8, 2.5),
+    e('elec', 'light_ceiling', 9.4, 5.9, 2.5), e('elec', 'light_ceiling', 11.75, 5.9, 2.5),
+    e('plumb', 'stack', 10.0, 6.88, 0),
+  ]
+}
+
+type Run = [LayerKind, string, string, [number, number][]]
+const RUNS: Run[] = [
+  // Électricité : départs du tableau de l'entrée, passages dans les murs et le plafond
+  ['elec', 'light', 'Éclairage chambre 1', [[8.74, 5.6], [8.74, 4.8], [9.75, 4.8], [9.75, 3.54], [8.5, 3.54], [8.5, 1.8]]],
+  ['elec', 'light', 'Éclairage couloir et chambre 2', [[8.74, 5.6], [8.74, 4.8], [11.5, 4.8], [11.5, 4.2], [12.55, 4.2], [12.55, 3.54], [11.5, 3.54], [11.5, 1.8]]],
+  ['elec', 'light', 'Éclairage bureau, WC et salle de bain', [[8.74, 5.6], [8.8, 5.9], [9.4, 5.9], [11.75, 5.9], [11.75, 4.8], [15.35, 4.8], [15.35, 3.54], [14.5, 3.54], [14.5, 1.8]]],
+  ['elec', 'light', 'Éclairage séjour et cuisine', [[8.74, 5.6], [8.74, 6.94], [8.4, 6.94], [7, 6.94], [7, 5.6], [5.2, 5.6], [5.2, 4.5], [6.94, 4.5], [6.94, 3.3], [4.5, 3.3], [4.5, 2.2]]],
+  ['elec', 'sockets16', 'Prises séjour', [[8.74, 5.6], [8.74, 4.8], [7, 4.8], [6.94, 1.8], [6.94, 0.06], [4.0, 0.06], [3.0, 0.06], [0.06, 0.06], [0.06, 0.6]]],
+  ['elec', 'sockets16', 'Prises chambres', [[8.74, 5.6], [8.74, 4.75], [7.06, 4.75], [7.06, 2.9], [7.06, 0.2], [7.06, 0.06], [10.06, 0.06], [10.06, 0.6], [12.94, 0.6], [12.94, 2.2]]],
+  ['elec', 'sockets20', 'Prises cuisine', [[8.74, 5.6], [8.7, 6.9], [7.05, 6.9], [6.94, 6.94], [6.6, 6.94], [4.0, 6.94]]],
+  ['elec', 'cooktop', 'Plaque de cuisson', [[8.74, 5.6], [8.66, 6.86], [7.1, 6.86], [6.1, 6.94]]],
+  ['elec', 'dedicated', 'Lave-linge', [[8.74, 5.6], [8.74, 4.85], [14.85, 4.85], [14.85, 6.94]]],
+  // Eau froide : arrivée en buanderie, ballon, puis appareils
+  ['plumb', 'cold', 'Eau froide ballon', [[16, 6.6], [15.94, 6.6], [15.94, 5.3]]],
+  ['plumb', 'cold', 'Eau froide appareils', [[15.94, 6.6], [15.94, 6.94], [14.2, 6.94], [13.44, 6.94], [12.85, 6.94], [11.0, 6.94], [9.4, 6.94], [7, 6.94], [5.2, 6.94], [4.5, 6.94]]],
+  ['plumb', 'cold', 'Eau froide douche', [[13.44, 6.94], [13.44, 5.25]]],
+  // Eau chaude : départ du ballon
+  ['plumb', 'hot', 'Eau chaude', [[15.94, 5.3], [15.86, 5.3], [15.86, 6.86], [12.85, 6.86], [11.0, 6.86], [7, 6.86], [5.2, 6.86]]],
+  ['plumb', 'hot', 'Eau chaude douche', [[13.52, 6.86], [13.52, 5.25], [13.44, 5.25]]],
+  // Évacuations vers la chute
+  ['plumb', 'drain', 'Évacuation salle de bain', [[12.85, 6.94], [11.0, 6.94], [10.0, 6.88]]],
+  ['plumb', 'drain', 'Évacuation douche et lave-linge', [[14.2, 6.94], [13.44, 6.94], [13.44, 5.25]]],
+  ['plumb', 'drain', 'Évacuation WC', [[9.4, 6.94], [10.0, 6.88]]],
+  ['plumb', 'drain', 'Évacuation cuisine', [[4.5, 6.94], [5.2, 6.94], [7, 6.98], [10.0, 6.88]]],
+]
+
+/** Réseaux de la démo, accrochés aux équipements placés aux mêmes points. */
+export function demoNetworks(eqs: Equipment[]): Network[] {
+  return RUNS.map(([layer, type, name, pts]) => ({
+    id: crypto.randomUUID(), layer, type, name,
+    points: pts.map(([x, z]) => {
+      const q = eqs.find((e) => e.layer === layer && Math.abs(e.x - x) < 0.01 && Math.abs(e.z - z) < 0.01)
+      return q ? { x, z, eq: q.id } : { x, z }
+    }),
+  }))
+}
+
+/** Démo enregistrée avant l'ajout des réseaux : on les ajoute. */
+export function upgradeDemo(p: Project) {
+  if (p.id !== DEMO_ID || p.networks?.length) return false
+  p.equipments = [...(p.equipments ?? []), ...demoExtraEquipments()]
+  p.networks = demoNetworks(p.equipments)
+  return true
 }
