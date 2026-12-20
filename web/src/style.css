@@ -103,3 +103,78 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .plan-host { position: static; height: 95vh; box-shadow: none; background-image: none; }
 }
 @media (max-width: 1500px) { .sync { display: none; } }
+
+/* ---- Outils pro ---- */
+.tool-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tool-row .tool { justify-content: center; padding: 8px 4px; font-size: 13px; }
+.sub-title { font-size: 12px; font-weight: 800; color: var(--muted); margin: 6px 4px 4px; text-transform: uppercase; letter-spacing: .04em; }
+.furn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ftool { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: 16px; font-size: 11px; line-height: 1.15; background: #fff; text-align: center; }
+.ftool span { font-size: 22px; }
+.ftool.active { background: var(--leaf); color: #fff; box-shadow: 0 3px 0 var(--leaf-d); }
+.thick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: #fff; padding: 8px 10px; border-radius: 16px; font-size: 13px; font-weight: 700; }
+.thick input { width: 56px; padding: 4px 6px; border-radius: 10px; border: 2px solid var(--sand-2); font: inherit; margin-left: 4px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.grid2 label { margin: 6px 0 !important; font-size: 12px; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.row button { font-size: 13px; padding: 7px 12px; background: var(--sand-2); }
+.wide { width: 100%; margin-top: 8px; }
+.plan .wall, .plan .op, .plan .furn, .plan .secmark { cursor: pointer; }
+.plan .furn:hover rect { filter: brightness(.97); }
+.plan .archi.locked { pointer-events: none; }
+.plan text { font-family: 'Nunito', system-ui, sans-serif; }
+
+#tab-view3d { position: absolute; }
+.view3d { position: relative; }
+.labels3d { position: absolute; inset: 0; pointer-events: none; }
+.lbl3d { background: #fff; color: #be123c; font: 800 12px 'Nunito', sans-serif; padding: 2px 7px; border-radius: 999px; box-shadow: 0 2px 0 rgba(0,0,0,.12); white-space: nowrap; }
+.lbl3d.h { color: #7c3aed; }
+.lbl3d.op { color: #0f766e; font-size: 11px; }
+.lbl3d.room { background: var(--sky-dd); color: #fff; font-size: 14px; padding: 4px 12px; }
+.v3d-bar { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; background: rgba(255,255,255,.85); padding: 6px; border-radius: 999px; box-shadow: var(--shadow); flex-wrap: wrap; justify-content: center; max-width: calc(100% - 40px); z-index: 2; }
+.v3d-bar button { font-size: 14px; padding: 7px 12px; box-shadow: none; background: transparent; }
+.v3d-bar button.active { background: var(--sun); color: var(--bark); box-shadow: 0 3px 0 var(--sun-d); }
+.cut-panel { position: absolute; top: 84px; right: 24px; background: #fff; border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); display: none; flex-direction: column; gap: 8px; width: 270px; font-size: 13px; font-weight: 700; z-index: 2; }
+.cut-panel.show { display: flex; }
+.cut-panel select { font: inherit; border-radius: 10px; padding: 3px 6px; border: 2px solid var(--sand-2); margin-left: 4px; }
+.mini { padding: 3px 8px; font-size: 13px; background: var(--sand-2); }
+.walk-help { position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--leaf); color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; display: none; box-shadow: 0 4px 0 var(--leaf-d); max-width: 70%; text-align: center; z-index: 2; }
+.walk-help.show { display: block; }
+.joy { position: absolute; left: 26px; bottom: 26px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.55); border: 4px solid rgba(255,255,255,.9); display: none; touch-action: none; z-index: 2; box-shadow: var(--shadow); }
+.joy .knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: var(--sun); box-shadow: 0 4px 0 var(--sun-d); pointer-events: none; }
+.view3d.walking .joy { display: block; }
+.view3d canvas { display: block; touch-action: none; }
+
+.sec-host { background-image: none; display: flex; flex-direction: column; }
+.sec-host svg { flex: 1; min-height: 0; }
+.sec-title { font-family: 'Baloo 2', sans-serif; font-size: 22px; font-weight: 800; color: var(--bark); padding: 14px 22px 0; }
+.sec-empty { margin: auto; text-align: center; font-size: 18px; color: var(--muted); font-weight: 700; }
+.sec-empty::first-line { font-size: 48px; }
+
+.print-card { max-width: 640px; margin-bottom: 10px; }
+.chks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 10px; font-size: 14px; font-weight: 700; }
+.print-card select { font: inherit; font-weight: 700; border-radius: 999px; padding: 6px 12px; border: 2px solid var(--sand-2); }
+.print-card .row button { background: var(--leaf); color: #fff; box-shadow: 0 3px 0 var(--leaf-d); }
+
+/* ---- Planches imprimées ---- */
+#printRoot { display: none; }
+@media print {
+  body.printing > *:not(#printRoot) { display: none !important; }
+  html, body.printing { display: block; background: #fff !important; }
+  .sheet { background: #fff; }
+  body.printing #printRoot { display: block; }
+  .sheet { box-sizing: border-box; display: flex; flex-direction: column; page-break-after: always; break-after: page; overflow: hidden; }
+  .sheet-draw { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  .cartouche { display: flex; border: 0.4mm solid #000; font-family: Arial, sans-serif; color: #000; margin-top: 3mm; align-self: flex-end; width: 100%; }
+  .cartouche > div { border-right: 0.3mm solid #000; padding: 2mm 3mm; display: flex; flex-direction: column; justify-content: center; }
+  .c-logo { font-weight: 900; font-size: 5mm; width: 28mm; align-items: center; }
+  .c-main { flex: 1; }
+  .c-proj { font-size: 3mm; }
+  .c-title { font-size: 4.5mm; font-weight: 700; }
+  .c-legend { font-size: 2.4mm; display: flex; flex-wrap: wrap; gap: 1mm 4mm; margin-top: 1mm; }
+  .c-legend .lg { display: inline-flex; align-items: center; gap: 1mm; }
+  .c-legend b { display: inline-flex; align-items: center; justify-content: center; min-width: 4mm; height: 4mm; border: 0.4mm solid; border-radius: 50%; font-size: 1.8mm; }
+  .c-legend i { display: inline-block; width: 6mm; height: 0.8mm; }
+  .c-meta { font-size: 2.6mm; width: 40mm; }
+  .north { align-self: center; margin: 0 3mm; }
+}

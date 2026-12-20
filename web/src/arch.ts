@@ -1,0 +1,307 @@
+// Modèle architectural : murs épais découpés en tronçons (mur plein, porte, fenêtre, passage).
+// Le scan donne les faces intérieures des pièces ; l'épaisseur est ajoutée vers l'extérieur,
+// et les cloisons communes à deux pièces ne sont comptées qu'une fois.
+import type { Project, Room, Surface } from './types'
+import { defaultSettings } from './types'
+import { endpoints, center, axisX, type P2 } from './geometry'
+
+export type SegKind = 'wall' | 'door' | 'window' | 'opening'
+
+export interface OpeningInfo {
+  id: string
+  kind: 'door' | 'window' | 'opening'
+  s0: number
+  s1: number
+  y0: number
+  y1: number
+  /** l'ouverture appartient à la pièce de ce mur (sinon à la pièce voisine) */
+  inside: boolean
+  surf: Surface
+}
+
+export interface Seg { kind: SegKind; s0: number; s1: number; op?: OpeningInfo }
+
+export interface WallPiece {
+  wallId: string
+  roomIdx: number
+  ext: boolean
+  /** origine (s = 0) sur la face intérieure, axe u, normale n vers l'extérieur de la pièce */
+  a: P2
+  u: P2
+  n: P2
+  L: number
+  s0: number
+  s1: number
+  off0: number
+  off1: number
+  h: number
+  t: number
+  segs: Seg[]
+}
+
+export interface WallFrame {
+  i: number
+  w: Surface
+  a: P2
+  b: P2
+  u: P2
+  n: P2
+  L: number
+  h: number
+}
+
+const dot = (a: P2, b: P2) => a.x * b.x + a.z * b.z
+const sub = (a: P2, b: P2): P2 => ({ x: a.x - b.x, z: a.z - b.z })
+export const at = (pc: { a: P2; u: P2; n: P2 }, s: number, off: number): P2 => ({
+  x: pc.a.x + pc.u.x * s + pc.n.x * off,
+  z: pc.a.z + pc.u.z * s + pc.n.z * off,
+})
+
+export function settingsOf(p: Project) {
+  return { ...defaultSettings, ...p.settings }
+}
+
+/** Niveau du sol fini : bas des murs le plus bas. */
+export function floorLevel(p: Project) {
+  const ys = p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2))
+  return ys.length ? Math.min(...ys) : 0
+}
+
+export function pointInPoly(pt: P2, poly: number[][]) {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], zi = poly[i][2], xj = poly[j][0], zj = poly[j][2]
+    if ((zi > pt.z) !== (zj > pt.z) && pt.x < ((xj - xi) * (pt.z - zi)) / (zj - zi) + xi) inside = !inside
+  }
+  return inside
+}
+
+export function roomPoly(r: Room): number[][] | null {
+  const f = r.floors.find((f) => f.polygon && f.polygon.length >= 3)
+  if (f?.polygon) return f.polygon
+  if (r.walls.length < 3) return null
+  return r.walls.map((w) => { const [a] = endpoints(w); return [a.x, 0, a.z] })
+}
+
+export function polyCentroid(poly: number[][]): P2 {
+  let A = 0, cx = 0, cz = 0
+  for (let i = 0; i < poly.length; i++) {
+    const [x0, , z0] = poly[i], [x1, , z1] = poly[(i + 1) % poly.length]
+    const c = x0 * z1 - x1 * z0
+    A += c; cx += (x0 + x1) * c; cz += (z0 + z1) * c
+  }
+  if (Math.abs(A) < 1e-9) {
+    return { x: poly.reduce((s, q) => s + q[0], 0) / poly.length, z: poly.reduce((s, q) => s + q[2], 0) / poly.length }
+  }
+  return { x: cx / (3 * A), z: cz / (3 * A) }
+}
+
+/** Point d'étiquette d'une pièce : centroïde s'il est dedans, sinon un point intérieur. */
+export function roomLabelPoint(r: Room): P2 {
+  const poly = roomPoly(r)
+  if (!poly) return { x: 0, z: 0 }
+  const c = polyCentroid(poly)
+  if (pointInPoly(c, poly)) return c
+  let best = c, bd = -1
+  const xs = poly.map((q) => q[0]), zs = poly.map((q) => q[2])
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+  for (let i = 1; i < 12; i++) for (let j = 1; j < 12; j++) {
+    const q = { x: x0 + ((x1 - x0) * i) / 12, z: z0 + ((z1 - z0) * j) / 12 }
+    if (!pointInPoly(q, poly)) continue
+    const d = Math.min(...poly.map((v) => Math.hypot(v[0] - q.x, v[2] - q.z)))
+    if (d > bd) { bd = d; best = q }
+  }
+  return best
+}
+
+export function wallFrames(p: Project): WallFrame[] {
+  const out: WallFrame[] = []
+  p.rooms.forEach((r, i) => {
+    const poly = roomPoly(r)
+    const rc = poly ? polyCentroid(poly) : { x: 0, z: 0 }
+    for (const w of r.walls) {
+      const [a, b] = endpoints(w)
+      const L = Math.hypot(b.x - a.x, b.z - a.z)
+      if (L < 0.01) continue
+      const u = { x: (b.x - a.x) / L, z: (b.z - a.z) / L }
+      let n = { x: -u.z, z: u.x }
+      const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }
+      const probe = { x: mid.x - n.x * 0.05, z: mid.z - n.z * 0.05 }
+      const probe2 = { x: mid.x + n.x * 0.05, z: mid.z + n.z * 0.05 }
+      let flip: boolean
+      if (poly && pointInPoly(probe, poly) !== pointInPoly(probe2, poly)) flip = pointInPoly(probe2, poly)
+      else flip = dot(sub(rc, mid), n) > 0
+      if (flip) n = { x: -n.x, z: -n.z }
+      out.push({ i, w, a, b, u, n, L, h: w.height })
+    }
+  })
+  return out
+}
+
+interface OpRaw { surf: Surface; kind: 'door' | 'window' | 'opening'; roomIdx: number }
+
+function allOpenings(p: Project): OpRaw[] {
+  const out: OpRaw[] = []
+  p.rooms.forEach((r, roomIdx) => {
+    r.doors.forEach((surf) => out.push({ surf, kind: 'door', roomIdx }))
+    r.windows.forEach((surf) => out.push({ surf, kind: 'window', roomIdx }))
+    r.openings.forEach((surf) => out.push({ surf, kind: 'opening', roomIdx }))
+  })
+  return out
+}
+
+let cacheKey = ''
+let cacheVal: WallPiece[] = []
+
+export function wallPieces(p: Project): WallPiece[] {
+  const key = JSON.stringify([p.rooms, p.settings, p.wallThickness])
+  if (key === cacheKey) return cacheVal
+  const s = settingsOf(p)
+  const fy = floorLevel(p)
+  const frames = wallFrames(p)
+  const ops = allOpenings(p)
+  const polys = p.rooms.map(roomPoly)
+  const tOf = (id: string) => p.wallThickness?.[id]
+  const pieces: WallPiece[] = []
+
+  frames.forEach((f, fi) => {
+    const shared: { s0: number; s1: number; g: number; own: boolean; other: WallFrame }[] = []
+    frames.forEach((g2, gi) => {
+      if (g2.i === f.i) return
+      if (Math.abs(dot(g2.u, f.u)) < 0.995) return
+      if (dot(g2.n, f.n) > -0.9) return
+      const da = dot(sub(g2.a, f.a), f.n), db = dot(sub(g2.b, f.a), f.n)
+      if (Math.abs(da - db) > 0.06) return
+      const g = (da + db) / 2
+      if (g < -0.06 || g > 0.6) return
+      const sa = dot(sub(g2.a, f.a), f.u), sb = dot(sub(g2.b, f.a), f.u)
+      const lo = Math.max(0, Math.min(sa, sb)), hi = Math.min(f.L, Math.max(sa, sb))
+      if (hi - lo < 0.05) return
+      shared.push({ s0: lo, s1: hi, g: Math.max(0, g), own: fi < gi, other: g2 })
+    })
+    shared.sort((x, y) => x.s0 - y.s0)
+    // intervalles extérieurs = [0, L] moins l'union des intervalles communs
+    const ext: [number, number][] = []
+    let cur = 0
+    for (const sh of shared) {
+      if (sh.s0 > cur + 0.02) ext.push([cur, sh.s0])
+      cur = Math.max(cur, sh.s1)
+    }
+    if (f.L > cur + 0.02) ext.push([cur, f.L])
+
+    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number) => {
+      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h: f.h, t: off1 - off0, segs: [] }
+      // prolongement aux angles saillants pour fermer le coin
+      if (isExt) {
+        const r = p.rooms[f.i]
+        const cornerExt = (pt: P2, sign: number) => {
+          for (const w of r.walls) {
+            if (w.id === f.w.id) continue
+            const [wa, wb] = endpoints(w)
+            const near = Math.hypot(wa.x - pt.x, wa.z - pt.z) < 0.05 ? wb : Math.hypot(wb.x - pt.x, wb.z - pt.z) < 0.05 ? wa : null
+            if (!near) continue
+            const d = sub(near, pt)
+            const l = Math.hypot(d.x, d.z) || 1
+            if (Math.abs(dot(d, f.u)) / l > 0.99) continue
+            if (dot(d, f.n) >= 0) continue // angle rentrant
+            const probe = { x: pt.x + f.u.x * sign * off1 / 2 + f.n.x * off1 / 2, z: pt.z + f.u.z * sign * off1 / 2 + f.n.z * off1 / 2 }
+            if (polys.some((pl, k) => k !== f.i && pl && pointInPoly(probe, pl))) continue
+            return off1
+          }
+          return 0
+        }
+        if (s0 < 0.01) pc.s0 = -cornerExt(f.a, -1)
+        if (s1 > f.L - 0.01) pc.s1 = f.L + cornerExt(f.b, 1)
+      }
+      // ouvertures portées par ce tronçon
+      const found: OpeningInfo[] = []
+      for (const o of ops) {
+        const ax = axisX(o.surf)
+        if (Math.abs(ax.x * f.u.x + ax.z * f.u.z) < 0.98) continue
+        const c = center(o.surf)
+        const d = dot(sub({ x: c.x, z: c.z }, f.a), f.n)
+        if (d < -0.3 || d > Math.max(gap, isExt ? off1 : 0) + 0.3) continue
+        const sc = dot(sub({ x: c.x, z: c.z }, f.a), f.u)
+        const lo = Math.max(s0, sc - o.surf.width / 2), hi = Math.min(s1, sc + o.surf.width / 2)
+        if (hi - lo < 0.05) continue
+        const y0 = c.y - o.surf.height / 2 - fy
+        found.push({ id: o.surf.id, kind: o.kind, s0: lo, s1: hi, y0, y1: y0 + o.surf.height, inside: o.roomIdx === f.i, surf: o.surf })
+      }
+      found.sort((x, y) => x.s0 - y.s0)
+      const merged: OpeningInfo[] = []
+      for (const o of found) {
+        const last = merged[merged.length - 1]
+        if (last && o.s0 < last.s1 - 0.02) {
+          const ov = Math.min(last.s1, o.s1) - Math.max(last.s0, o.s0)
+          if (ov > 0.5 * Math.min(last.s1 - last.s0, o.s1 - o.s0)) {
+            if (!last.inside && o.inside) { o.s0 = Math.min(o.s0, last.s0); o.s1 = Math.max(o.s1, last.s1); merged[merged.length - 1] = o }
+            else { last.s1 = Math.max(last.s1, o.s1) }
+            continue
+          }
+          o.s0 = last.s1
+          if (o.s1 - o.s0 < 0.05) continue
+        }
+        merged.push(o)
+      }
+      let c = pc.s0
+      for (const o of merged) {
+        if (o.s0 > c + 0.005) pc.segs.push({ kind: 'wall', s0: c, s1: o.s0 })
+        pc.segs.push({ kind: o.kind, s0: o.s0, s1: o.s1, op: o })
+        c = o.s1
+      }
+      if (pc.s1 > c + 0.005) pc.segs.push({ kind: 'wall', s0: c, s1: pc.s1 })
+      pieces.push(pc)
+    }
+
+    const tExt = tOf(f.w.id) ?? s.wallExt ?? 0.2
+    for (const [a0, a1] of ext) make(a0, a1, 0, tExt, true, 0)
+    for (const sh of shared) {
+      if (!sh.own) continue
+      const t = tOf(f.w.id) ?? tOf(sh.other.w.id) ?? Math.max(s.wallInt ?? 0.1, sh.g)
+      const c = sh.g / 2
+      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g)
+    }
+  })
+  cacheKey = key
+  cacheVal = pieces
+  return pieces
+}
+
+export function segQuad(pc: WallPiece, s0: number, s1: number, off0 = pc.off0, off1 = pc.off1): P2[] {
+  return [at(pc, s0, off0), at(pc, s1, off0), at(pc, s1, off1), at(pc, s0, off1)]
+}
+
+export interface Collider { c: P2; u: P2; hw: number; hd: number }
+
+/** Rectangles infranchissables (murs et allèges de fenêtres). */
+export function wallColliders(p: Project): Collider[] {
+  const out: Collider[] = []
+  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+    if (sg.kind === 'door' || sg.kind === 'opening') continue
+    const sm = (sg.s0 + sg.s1) / 2, om = (pc.off0 + pc.off1) / 2
+    out.push({ c: at(pc, sm, om), u: pc.u, hw: (sg.s1 - sg.s0) / 2, hd: (pc.off1 - pc.off0) / 2 })
+  }
+  return out
+}
+
+/** Emprise globale du bâti (murs épais compris). */
+export function archBounds(p: Project) {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity
+  const add = (q: P2) => { minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x); minZ = Math.min(minZ, q.z); maxZ = Math.max(maxZ, q.z) }
+  for (const pc of wallPieces(p)) segQuad(pc, pc.s0, pc.s1).forEach(add)
+  for (const f of p.furniture ?? []) add(f)
+  if (!isFinite(minX)) return { minX: -5, minZ: -5, maxX: 5, maxZ: 5 }
+  return { minX, minZ, maxX, maxZ }
+}
+
+/** Mur le plus proche d'un point : renvoie la pièce, le mur et l'abscisse. */
+export function nearestWall(p: Project, pt: P2, maxDist = 0.6) {
+  let best: { f: WallFrame; s: number; d: number } | null = null
+  for (const f of wallFrames(p)) {
+    const s = Math.max(0, Math.min(f.L, dot(sub(pt, f.a), f.u)))
+    const q = { x: f.a.x + f.u.x * s, z: f.a.z + f.u.z * s }
+    const d = Math.hypot(q.x - pt.x, q.z - pt.z)
+    if (d < maxDist && (!best || d < best.d)) best = { f, s, d }
+  }
+  return best
+}

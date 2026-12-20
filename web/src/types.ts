@@ -60,6 +60,38 @@ export interface Settings {
   floorWaste: number // %
   cableMargin: number // %
   ceilingRoute: boolean
+  /** épaisseur des murs extérieurs (m) */
+  wallExt?: number
+  /** épaisseur des cloisons entre deux pièces (m) */
+  wallInt?: number
+}
+
+export interface Furniture {
+  id: string
+  type: string
+  x: number
+  z: number
+  w: number
+  d: number
+  h: number
+  /** rotation en degrés (plan, sens horaire) */
+  rot: number
+  /** hauteur du dessous (meubles hauts) */
+  y?: number
+  label?: string
+}
+
+export interface Section {
+  id: string
+  name: string
+  a: { x: number; z: number }
+  b: { x: number; z: number }
+  kind?: 'section' | 'facade'
+}
+
+export interface OpeningProps {
+  hinge?: 'start' | 'end'
+  out?: boolean
 }
 
 export interface Project {
@@ -74,6 +106,11 @@ export interface Project {
   equipments?: Equipment[]
   networks?: Network[]
   settings?: Settings
+  furniture?: Furniture[]
+  sections?: Section[]
+  /** épaisseur imposée par mur (id du mur -> m) */
+  wallThickness?: Record<string, number>
+  openingProps?: Record<string, OpeningProps>
 }
 
 export const defaultSettings: Settings = {
@@ -82,6 +119,8 @@ export const defaultSettings: Settings = {
   floorWaste: 10,
   cableMargin: 10,
   ceilingRoute: true,
+  wallExt: 0.2,
+  wallInt: 0.1,
 }
 
 // ---- Catalogues ----

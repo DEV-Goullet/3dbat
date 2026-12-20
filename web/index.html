@@ -16,6 +16,7 @@
     <strong class="logo"><img src="./favicon.svg" alt="" />3DBat</strong>
     <select id="projectSelect" title="Projet"></select>
     <label class="btn">📥 Importer un scan<input id="importInput" type="file" accept=".json,application/json" hidden /></label>
+    <button id="newBtn" class="btn ghost" title="Nouveau projet vide, à dessiner">➕ Nouveau</button>
     <button id="demoBtn" class="btn ghost">🏡 Démo</button>
     <button id="deleteBtn" class="btn ghost" title="Supprimer le projet affiché">🗑️</button>
     <span class="spacer"></span>
@@ -24,6 +25,7 @@
     <nav class="tabs">
       <button data-tab="plan" class="active">📐 Plan</button>
       <button data-tab="view3d">🧊 3D</button>
+      <button data-tab="sections">✂️ Coupes</button>
       <button data-tab="metres">🧮 Métrés</button>
       <button data-tab="export">📦 Exports</button>
     </nav>
@@ -48,7 +50,32 @@
         <div id="hint" class="hint"></div>
       </div>
     </section>
-    <section id="tab-view3d" class="tab"><div id="view3dHost" class="view3d"></div></section>
+    <section id="tab-view3d" class="tab">
+      <div id="view3dHost" class="view3d"></div>
+      <div class="v3d-bar">
+        <button data-mode="orbit" class="active">🏠 Maquette</button>
+        <button data-mode="walk">🚶 Visite</button>
+        <button id="v3dTop">⬆️ Dessus</button>
+        <button id="v3dDims">📏 Cotes</button>
+        <button id="v3dCut">✂️ Coupe</button>
+        <button id="v3dTech" class="active">⚡💧 Réseaux</button>
+        <button id="v3dShot">📸 Image</button>
+      </div>
+      <div id="cutPanel" class="cut-panel">
+        <label><input type="checkbox" id="cutHOn" /> Coupe horizontale <span id="cutHVal"></span></label>
+        <input type="range" id="cutH" min="0.2" max="3" step="0.05" value="1.2" />
+        <label>Coupe verticale
+          <select id="cutAxis"><option value="">Aucune</option><option value="x">Est-Ouest</option><option value="z">Nord-Sud</option></select>
+          <button id="cutFlip" class="mini">↔️</button>
+        </label>
+        <input type="range" id="cutPos" min="0" max="1" step="0.01" value="0.5" />
+      </div>
+      <div id="walkHelp" class="walk-help">ZQSD ou flèches pour marcher, Maj pour courir, glisser pour regarder, molette pour reculer</div>
+    </section>
+    <section id="tab-sections" class="tab">
+      <aside class="tools" id="secList"></aside>
+      <div class="plan-wrap"><div id="secHost" class="plan-host sec-host"></div></div>
+    </section>
     <section id="tab-metres" class="tab"><div id="metres" class="doc"></div></section>
     <section id="tab-export" class="tab"><div id="exports" class="doc"></div></section>
     <div id="empty" class="empty">

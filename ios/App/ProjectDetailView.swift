@@ -60,7 +60,7 @@ struct ProjectDetailView: View {
                 ShareLink(item: store.shareableJSON(project)) {
                     Label("Envoyer vers la WebApp (fichier .bat3d.json)", systemImage: "arrow.up.doc")
                 }
-                Link(destination: URL(string: "https://dev-goullet.github.io/3dbat/")!) {
+                Link(destination: URL(string: "https://dbat-d2b5d.web.app/")!) {
                     Label("Ouvrir la WebApp", systemImage: "safari")
                 }
             }
