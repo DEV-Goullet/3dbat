@@ -13,6 +13,7 @@ import * as cloud from './cloud'
 import { FURNITURE, furnDef, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
+import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
 import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
@@ -468,6 +469,8 @@ function refreshTab() {
     const lb = $<HTMLButtonElement>('#v3dLidar')
     lb.hidden = !p?.meshInfo
     if (changedProj) { lidarOn = false; lb.classList.remove('active'); viewer.setLidar(null) }
+    $('#v3dFlat').hidden = !p?.meshInfo && p?.id !== DEMO_ID
+    if (changedProj) setFlat(false)
     updateCutRanges()
   }
   if (tab === 'sections') renderSections()
@@ -939,6 +942,39 @@ $('#v3dLidar').addEventListener('click', async (e) => {
   if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez le fichier .bat3d.json reçu de l'iPhone ici."); lidarOn = false; b.classList.remove('active'); return }
   v3().setLidar(meshObject(p, m))
 })
+let flatOn = false
+async function setFlat(on: boolean) {
+  const p = current(), card = $('#flatCard')
+  flatOn = on
+  $('#v3dFlat').classList.toggle('active', on)
+  if (!on || !viewer || !p) { viewer?.setFlat(null); card.hidden = true; return }
+  const demo = p.id === DEMO_ID
+  const m = demo ? demoFlatMesh(p) : await loadMesh(p.id)
+  if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez le fichier .bat3d.json reçu de l'iPhone ici."); setFlat(false); return }
+  if (!flatOn) return
+  const surfs = analyzeFlatness(p, m)
+  v3().setFlat(flatnessObject(surfs))
+  $('#wallSheet').classList.remove('show')
+  const finds = flatFindings(surfs)
+  const legend: [string, string][] = [[flatColor(-0.012), 'Creux > 1 cm'], [flatColor(-0.007), 'Creux 5 à 10 mm'], [flatColor(0), '± 5 mm'], [flatColor(0.007), 'Bosse 5 à 10 mm'], [flatColor(0.012), 'Bosse > 1 cm']]
+  card.innerHTML = `
+    <div class="fc-head"><button class="fc-fold" title="Replier">${ic('scan', 16)}Planéité <em>indicative</em><span class="chev">${ic('chevron', 14)}</span></button><button class="fc-x" title="Fermer">${ic('x', 16)}</button></div>
+    <div class="fc-body">
+      <div class="fc-legend">${legend.map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('')}</div>
+      <p class="fc-note">Écart de chaque zone de 15 cm au plan moyen de la surface. Le LiDAR de l'iPhone mesure à 1 à 2 cm près : à confirmer à la règle de 2 m avant un ragréage ou un enduit.${demo ? ' Démo : maillage simulé.' : ''}</p>
+      ${finds.length ? `<h6>À vérifier sur place</h6><ul>${finds.slice(0, 5).map((f, i) => `<li data-i="${i}" title="Voir cette surface"><b>${esc(f.text)}</b><span>${f.detail}</span></li>`).join('')}</ul>${finds.length > 5 ? `<p class="fc-more">et ${finds.length - 5} autres surfaces</p>` : ''}` : '<p class="fc-ok">Aucun écart de plus de 8 mm relevé.</p>'}
+    </div>`
+  card.hidden = false
+  card.classList.toggle('folded', matchMedia('(max-width: 760px)').matches)
+  card.querySelectorAll<HTMLElement>('li[data-i]').forEach((li) => (li.onclick = () => {
+    const f = finds[+li.dataset.i!].surf.focus
+    v3().focusOn(f.at, f.from)
+    if (matchMedia('(max-width: 760px)').matches) card.classList.add('folded')
+  }))
+  card.querySelector<HTMLButtonElement>('.fc-x')!.onclick = () => setFlat(false)
+  card.querySelector<HTMLButtonElement>('.fc-fold')!.onclick = () => card.classList.toggle('folded')
+}
+$('#v3dFlat').addEventListener('click', () => setFlat(!flatOn))
 $('#v3dCut').addEventListener('click', (e) => { const on = $('#cutPanel').classList.toggle('show'); $('#cutPanel').classList.remove('folded'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
 $('#cutFold').addEventListener('click', () => $('#cutPanel').classList.toggle('folded'))
 $('#cutClose').addEventListener('click', () => { $('#cutPanel').classList.remove('show'); $('#v3dCut').classList.remove('active') })

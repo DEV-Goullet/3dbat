@@ -674,3 +674,28 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .fs-quote { align-self: flex-start; margin-top: 12px; }
 .fs-pick button.on { background: var(--p-700); border-color: var(--p-700); color: #fff; font-weight: 600; }
 @media (min-width: 761px) { .v3d-badge { right: auto; left: 28px; } }
+.flat-card { position: absolute; left: 28px; bottom: 76px; z-index: 3; width: 300px; max-height: calc(100% - 180px); overflow: auto; background: rgba(255,255,255,.97); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--sh-2); padding: 8px 14px 14px; font-size: 13px; }
+.flat-card[hidden] { display: none; }
+.fc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fc-fold { border: 0; background: transparent; padding: 0 4px; font-weight: 650; display: inline-flex; align-items: center; gap: 6px; min-height: 30px; }
+.fc-fold em { font-style: normal; font-weight: 500; color: var(--ink-3); }
+.fc-fold .chev { display: inline-flex; transition: transform .2s; }
+.flat-card.folded .chev { transform: rotate(180deg); }
+.flat-card.folded .fc-body { display: none; }
+.flat-card.folded { width: auto; padding-bottom: 8px; }
+.fc-x { width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; background: var(--surface-2); }
+.fc-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; margin: 8px 0 10px; }
+.fc-legend span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; }
+.fc-legend i { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.fc-note { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
+.flat-card h6 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+.flat-card ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.flat-card li { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); cursor: pointer; }
+.flat-card li:hover { background: var(--p-50, #e6f2f3); }
+.flat-card li b { font-weight: 600; font-size: 12.5px; }
+.flat-card li span { font-size: 12px; color: var(--ink-2); }
+.fc-more, .fc-ok { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+@media (max-width: 760px) {
+  .flat-card { left: 14px; right: 14px; bottom: 70px; width: auto; max-height: 46%; }
+  .flat-card.folded { right: auto; }
+}

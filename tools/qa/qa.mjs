@@ -66,6 +66,10 @@ for (const s of sizes) {
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')
   await click('#v3dXray'); await shot('12-3d-xray'); await click('#v3dFurn'); await shot('13-3d-xray-sansmob'); await click('#v3dFurn'); await click('#v3dXray')
   await click('#v3dCut'); await shot('14-3d-coupe'); await click('#v3dCut')
+  // carte de planéité (maillage simulé de la démo)
+  await click('#v3dFlat'); await wait(1500)
+  if (!(await pg.evaluate(() => { const c = document.querySelector('#flatCard'); return c && !c.hidden }))) problems.push(`${s} : la carte de planéité ne s'affiche pas`)
+  else { await shot('14b-3d-planeite'); await click('#v3dFlat') }
   await click('#v3dAfter'); await wait(1500); await shot('15-3d-apres'); await click('#v3dAfter')
   await click('.tabs button[data-tab="sections"]'); await wait(800); await shot('20-coupes')
   await click('.tabs button[data-tab="metres"]'); await shot('30-metres')

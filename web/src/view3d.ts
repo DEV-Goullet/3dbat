@@ -814,6 +814,21 @@ export class Viewer3D {
     if (obj) this.scene.add(obj)
   }
 
+  private flat: THREE.Object3D | null = null
+  setFlat(obj: THREE.Object3D | null) {
+    if (this.flat) this.scene.remove(this.flat)
+    this.flat = obj
+    if (obj) this.scene.add(obj)
+  }
+
+  /** Place la caméra en orbite sur un point précis. */
+  focusOn(at: [number, number, number], from: [number, number, number]) {
+    this.setMode('orbit')
+    this.controls.target.set(...at)
+    this.camera.position.set(...from)
+    this.controls.update()
+  }
+
   after = false
   setAfter(on: boolean) {
     this.after = on
