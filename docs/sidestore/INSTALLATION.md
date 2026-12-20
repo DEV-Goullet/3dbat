@@ -63,7 +63,17 @@ Si SideStore affiche « REVOKED » : My Apps, appui long sur SideStore, « Resig
 
 1. Onglet Sources > « + » > coller :
    `https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json`
-2. Ouvrir la source et installer 3DBat. Si l'ancienne version installée par Sideloadly est encore là, la supprimer.
+2. Ouvrir la source et installer 3DBat (bouton « FREE »). Si l'ancienne version installée par Sideloadly est encore là, la supprimer.
+
+Si l'installation échoue avec « VPN tunnel iface is up but tunnel peer IP is not yet reachable… DeviceEndpointNotInitialized » : refaire l'étape 3 (« Placer » le fichier de jumelage avec iloader), fermer SideStore, couper et rallumer WireGuard, rouvrir SideStore. Dans Settings > « Connection Configuration », la ligne « Reachable » doit indiquer « Yes » en vert.
+
+## Après toute réinstallation ou re-signature de SideStore
+
+Une réinstallation peut effacer le fichier de jumelage, la connexion au compte Apple et la clé du certificat. Dans cet ordre :
+
+1. Replacer le fichier de jumelage avec iloader (étape 3), puis couper et rallumer WireGuard.
+2. Vérifier « Reachable » = « Yes » dans « Connection Configuration ». Ne rien révoquer tant que ce n'est pas vert.
+3. Se connecter une seule fois au compte Apple, « Revoke », puis « Revoke and Resign Now ». Ne jamais choisir « Resign Later », et ne pas toucher « Cancel » sur la révocation : SideStore ne peut plus signer sans elle.
 
 ## Ensuite, au quotidien
 
@@ -77,3 +87,5 @@ Si SideStore affiche « REVOKED » : My Apps, appui long sur SideStore, « Resig
 - Connexion au compte Apple dans iloader : erreur 503, puis fenêtre de code à deux facteurs bloquée.
 - SideStore installé par Sideloadly avec son plug-in : refuse de démarrer.
 - « Resign Later » après la révocation : SideStore passe en « REVOKED ».
+- Révoquer alors que « Reachable » est rouge : SideStore ne peut pas se re-signer.
+- Enchaîner les connexions au compte Apple : Apple répond 503 pendant un long moment. Une tentative, puis attendre au moins 30 minutes, voire le lendemain.
