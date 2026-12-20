@@ -121,7 +121,10 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
     group.add(mesh)
   }
 
-  for (const f of p.furniture ?? []) group.add(furnitureObject(f))
+  const furn = new THREE.Group()
+  furn.name = 'furn'
+  for (const f of p.furniture ?? []) furn.add(furnitureObject(f))
+  group.add(furn)
 
   if (opts.tech) {
     const tech = new THREE.Group()
@@ -305,6 +308,8 @@ export class Viewer3D {
     this.content = buildScene(p)
     const tech = this.content.getObjectByName('tech')
     if (tech) tech.visible = this.showTech
+    const fg = this.content?.getObjectByName('furn')
+    if (fg) fg.visible = this.showFurn
     this.scene.add(this.content)
     this.colliders = [...wallColliders(p), ...(p.furniture ?? []).filter((f) => furnDef(f.type).solid !== false && (f.y ?? 0) < 1).map((f) => {
       const th = (f.rot * Math.PI) / 180
@@ -344,6 +349,13 @@ export class Viewer3D {
     if (this.lidar) this.scene.remove(this.lidar)
     this.lidar = obj
     if (obj) this.scene.add(obj)
+  }
+
+  showFurn = true
+  setFurn(on: boolean) {
+    this.showFurn = on
+    const f = this.content?.getObjectByName('furn')
+    if (f) f.visible = on
   }
 
   setTech(on: boolean) {

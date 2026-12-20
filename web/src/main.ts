@@ -452,7 +452,11 @@ function renderInspector() {
     $<HTMLInputElement>('#insN').onchange = (e) => { net.name = (e.target as HTMLInputElement).value; persist() }
   } else if (fu) {
     const def = furnDef(fu.type)
-    host.innerHTML = `<h4>${def.icon} ${esc(fu.label || def.label)}</h4>
+    const scanned = p.rooms.some((r) => r.objects.some((o) => o.id === fu.id))
+    const fixed = ['counter', 'cooktop_unit', 'kitchen_sink', 'wall_cabinet', 'fridge', 'island', 'bathtub', 'shower', 'wc', 'washbasin'].includes(fu.type)
+    host.innerHTML = `<h4>${ic('box')}${esc(fu.label || def.label)}</h4>
+      <p class="note tag">${fixed ? 'Équipement fixe' : 'Meuble'}${scanned ? ' repéré par le scan' : ''}</p>
+      <p class="note">Il ne compte ni dans les surfaces ni dans les murs. Touchez l'œil en haut du plan pour masquer tout le mobilier.</p>
       <div class="grid2">
         <label>Largeur (cm)<input id="fW" type="number" value="${cm(fu.w)}"></label>
         <label>Profondeur (cm)<input id="fD" type="number" value="${cm(fu.d)}"></label>
@@ -640,6 +644,8 @@ $('#v3dDims').addEventListener('click', (e) => {
   ;(e.currentTarget as HTMLElement).classList.toggle('active', v3().showDims)
   updateDimChip(null)
 })
+$('#v3dFurn').addEventListener('click', (e) => { if (!viewer) return; v3().setFurn(!v3().showFurn); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showFurn) })
+$('#furnBtn').addEventListener('click', (e) => { editor.showFurniture = !editor.showFurniture; (e.currentTarget as HTMLElement).classList.toggle('off', !editor.showFurniture); (e.currentTarget as HTMLElement).innerHTML = ic(editor.showFurniture ? 'eye' : 'eyeOff'); editor.render() })
 $('#v3dTech').addEventListener('click', (e) => { if (!viewer) return; v3().setTech(!v3().showTech); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showTech) })
 let lidarOn = false
 $('#v3dLidar').addEventListener('click', async (e) => {

@@ -29,6 +29,7 @@ export class PlanEditor {
   tool: Tool = { kind: 'select' }
   activeLayer: LayerKind | 'archi' = 'archi'
   selected: string | null = null
+  showFurniture = true
   onNichePlaced: (id: string) => void = () => {}
   private vb = { x: 0, y: 0, w: 10, h: 10 }
   private draft: Network | null = null
@@ -447,7 +448,7 @@ export class PlanEditor {
     const layerOpacity = (l: LayerKind) => (archi || this.activeLayer === l ? 1 : 0.25)
 
     const g = el('g', { class: archi ? 'archi' : 'archi locked', opacity: archi ? 1 : 0.55 }, this.svg)
-    g.innerHTML = planSvg(p, { fs, sel: this.selected, ids: archi })
+    g.innerHTML = planSvg(p, { fs, sel: this.selected, ids: archi, furniture: this.showFurniture })
 
     // Brouillons
     const c = this.cursor

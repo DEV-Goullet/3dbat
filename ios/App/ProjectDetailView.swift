@@ -44,7 +44,7 @@ struct ProjectDetailView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { showFullPlan = true }
                         HStack(spacing: 12) {
-                            legend(Color(red: 0.36, green: 0.23, blue: 0.1), "Mur"); legend(.orange, "Porte"); legend(.cyan, "Fenêtre"); legend(.green, "Passage")
+                            legend(Color(red: 0.36, green: 0.23, blue: 0.1), "Mur"); legend(.orange, "Porte"); legend(.cyan, "Fenêtre"); legend(.green, "Passage"); legend(Theme.sun, "Meuble")
                         }
                         .font(.caption2.bold()).foregroundStyle(Theme.bark.opacity(0.7))
                     }

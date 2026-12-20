@@ -49,13 +49,15 @@ export function newFurniture(type: string, x: number, z: number): Furniture {
 export function ensureFurniture(p: Project) {
   if (p.furniture) return
   const map: Record<string, string> = {
-    storage: 'wardrobe', refrigerator: 'fridge', stove: 'cooktop_unit', oven: 'cooktop_unit', bed: 'bed_double',
+    refrigerator: 'fridge', stove: 'cooktop_unit', oven: 'cooktop_unit', bed: 'bed_double',
     sink: 'kitchen_sink', washerDryer: 'washer', toilet: 'wc', bathtub: 'bathtub', dishwasher: 'counter',
     table: 'dining_table', sofa: 'sofa', chair: 'chair', fireplace: 'box', television: 'tv_unit', stairs: 'stairs',
   }
   const fy = floorLevel(p)
   p.furniture = p.rooms.flatMap((r) => r.objects.map((o) => {
     const t = o.transform
+    // rangements bas (meubles de cuisine) ou hauts (armoires)
+    if (o.category === 'storage') map.storage = o.height < 1.3 ? 'counter' : 'wardrobe'
     const rot = (Math.atan2(t[2], t[0]) * 180) / Math.PI
     const bottom = t[13] - o.height / 2 - fy
     return { id: o.id, type: map[o.category] ?? 'box', x: t[12], z: t[14], w: o.width, d: o.depth, h: o.height, rot, y: bottom > 0.3 ? bottom : undefined, label: undefined }

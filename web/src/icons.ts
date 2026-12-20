@@ -4,7 +4,7 @@ import {
   AppWindow, RectangleHorizontal, SquareDashed, Sparkles, Ruler, Undo2, Redo2, ZoomIn, ZoomOut, Maximize, Zap, Droplet,
   Building2, Rotate3d, Footprints, Camera, Waypoints, Eye, Pencil, Split, ArrowLeftRight, RefreshCw, Printer, FileBox, Save,
   X, ChevronDown, Check, BrickWall, Smartphone, Grid2x2, ScanLine, DraftingCompass, Cuboid, Spline, FileDown, Layers, Frame,
-  FlipHorizontal2, Cloud, PencilRuler,
+  FlipHorizontal2, Cloud, PencilRuler, EyeOff, Sofa,
 } from 'lucide'
 
 type Node = [string, Record<string, string | number>][]
@@ -15,7 +15,7 @@ const ICONS: Record<string, Node> = {
   zap: Zap, drop: Droplet, building: Building2, orbit: Rotate3d, walk: Footprints, camera: Camera, network: Waypoints, eye: Eye,
   pencil: Pencil, split: Split, flip: ArrowLeftRight, refresh: RefreshCw, print: Printer, filebox: FileBox, save: Save, x: X,
   chevron: ChevronDown, check: Check, wall: BrickWall, phone: Smartphone, grid: Grid2x2, scan: ScanLine, compass: DraftingCompass,
-  cube: Cuboid, spline: Spline, filedown: FileDown, layers: Layers, frame: Frame, swap: FlipHorizontal2, cloud: Cloud, plan: PencilRuler,
+  cube: Cuboid, spline: Spline, filedown: FileDown, layers: Layers, frame: Frame, swap: FlipHorizontal2, cloud: Cloud, plan: PencilRuler, eyeOff: EyeOff, sofa: Sofa,
 } as unknown as Record<string, Node>
 
 export function ic(name: string, size = 18, cls = '') {
