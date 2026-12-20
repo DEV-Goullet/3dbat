@@ -17,9 +17,9 @@ Chaque build réussi sur `main` publie l'IPA dans une GitHub Release et met à j
 
 `https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json`
 
-1. Installer SideStore une fois depuis le PC avec iloader (https://github.com/nab138/iloader/releases) et iTunes, plus l'app LocalDevVPN sur l'iPhone (App Store).
+1. Installer SideStore une fois en suivant [docs/sidestore/INSTALLATION.md](docs/sidestore/INSTALLATION.md) (chemin testé : WireGuard, Sideloadly, fichier de jumelage via iloader).
 2. Dans SideStore : onglet Sources, « + », coller l'adresse ci-dessus, puis installer 3DBat.
-3. Les nouvelles versions apparaissent dans l'onglet Mes apps (« Mettre à jour »). SideStore renouvelle l'app avant les 7 jours, LocalDevVPN connecté.
+3. Les nouvelles versions apparaissent dans l'onglet Mes apps (« Mettre à jour »). SideStore renouvelle l'app avant les 7 jours, tunnel WireGuard activé.
 
 ## Installer l'app sur l'iPhone avec Sideloadly (Windows, Apple ID gratuit)
 
