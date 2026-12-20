@@ -221,6 +221,7 @@ function refreshTab() {
   if (tab === 'view3d') {
     const first = !viewer
     viewer ??= new Viewer3D($('#view3dHost'))
+    ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
     viewer.show(p, first || viewerProject !== p?.id)
     viewerProject = p?.id ?? null
     updateCutRanges()
@@ -511,7 +512,22 @@ $('#v3dTop').addEventListener('click', () => {
   document.querySelectorAll('.v3d-bar [data-mode]').forEach((x) => x.classList.toggle('active', (x as HTMLElement).dataset.mode === 'orbit'))
   $('#walkHelp').classList.remove('show')
 })
-$('#v3dDims').addEventListener('click', (e) => { if (!viewer) return; v3().setDims(!v3().showDims); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showDims) })
+function updateDimChip(label: string | null) {
+  const chip = $('#dimChip')
+  const on = !!viewer?.showDims
+  chip.classList.toggle('show', on)
+  chip.classList.toggle('sel', !!label)
+  chip.innerHTML = label ? `📏 Cotes : <b>${esc(label)}</b> <button id="dimChipX" title="Tout revoir">×</button>` : '👆 Touchez une pièce, un mur ou une fenêtre'
+  const x = chip.querySelector<HTMLButtonElement>('#dimChipX')
+  if (x) x.onclick = () => v3().selectDim(null)
+}
+$('#v3dDims').addEventListener('click', (e) => {
+  if (!viewer) return
+  v3().onDimSelect = updateDimChip
+  v3().setDims(!v3().showDims)
+  ;(e.currentTarget as HTMLElement).classList.toggle('active', v3().showDims)
+  updateDimChip(null)
+})
 $('#v3dTech').addEventListener('click', (e) => { if (!viewer) return; v3().setTech(!v3().showTech); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showTech) })
 $('#v3dCut').addEventListener('click', (e) => { const on = $('#cutPanel').classList.toggle('show'); $('#cutPanel').classList.remove('folded'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
 $('#cutFold').addEventListener('click', () => $('#cutPanel').classList.toggle('folded'))

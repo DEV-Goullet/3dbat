@@ -127,10 +127,16 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 #tab-view3d { position: absolute; }
 .view3d { position: relative; }
 .labels3d { position: absolute; inset: 0; pointer-events: none; }
-.lbl3d { background: #fff; color: #be123c; font: 800 12px 'Nunito', sans-serif; padding: 2px 7px; border-radius: 999px; box-shadow: 0 2px 0 rgba(0,0,0,.12); white-space: nowrap; }
+.lbl3d { pointer-events: auto; cursor: pointer; background: #fff; color: #be123c; font: 800 12px 'Nunito', sans-serif; padding: 2px 7px; border-radius: 999px; box-shadow: 0 2px 0 rgba(0,0,0,.12); white-space: nowrap; }
 .lbl3d.h { color: #7c3aed; }
 .lbl3d.op { color: #0f766e; font-size: 11px; }
 .lbl3d.room { background: var(--sky-dd); color: #fff; font-size: 14px; padding: 4px 12px; }
+.lbl3d.sel { outline: 3px solid var(--sun); }
+.dim-chip { position: absolute; top: 80px; left: 50%; transform: translateX(-50%); background: rgba(255,255,255,.92); color: var(--bark); padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; box-shadow: var(--shadow); display: none; z-index: 2; white-space: nowrap; max-width: calc(100% - 30px); overflow: hidden; text-overflow: ellipsis; }
+.dim-chip.show { display: flex; align-items: center; gap: 6px; }
+.dim-chip.sel { background: var(--sun); }
+.dim-chip button { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: #fff; box-shadow: none; font-size: 16px; line-height: 1; }
+@media (max-width: 760px) { .dim-chip { top: 14px; font-size: 12px; } }
 .v3d-bar { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; background: rgba(255,255,255,.88); padding: 6px; border-radius: 999px; box-shadow: var(--shadow); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: calc(100% - 40px); z-index: 3; }
 .v3d-bar::-webkit-scrollbar { display: none; }
 .v3d-bar button { font-size: 14px; padding: 7px 12px; box-shadow: none; background: transparent; white-space: nowrap; flex: none; }

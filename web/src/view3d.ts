@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import type { Project } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
-import { wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, type WallPiece, type Collider } from './arch'
+import { wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 
@@ -37,15 +37,20 @@ export function buildScene(p: Project, opts: { tech: boolean } = { tech: true })
     mesh.castShadow = true
     mesh.receiveShadow = true
     group.add(mesh)
+    mesh.userData.wallId = pc.wallId
+    if (curOp && !isWall) mesh.userData.opId = curOp
     if (isWall) wallMeshes.push(mesh)
     return mesh
   }
+  let curOp: string | null = null
 
   for (const pc of wallPieces(p)) {
     const H = pc.h
     for (const sg of pc.segs) {
+      curOp = null
       if (sg.kind === 'wall') { boxOn(pc, sg.s0, sg.s1, 0, H, mats, pc.off0, pc.off1, true); continue }
       const op = sg.op!
+      curOp = op.id
       const y0 = Math.max(0, op.y0), y1 = Math.min(H, op.y1)
       boxOn(pc, sg.s0, sg.s1, y1, H, mats, pc.off0, pc.off1, true)
       const mid = (pc.off0 + pc.off1) / 2
@@ -152,6 +157,28 @@ function buildAvatar() {
   return { g, legs, arms }
 }
 
+interface DimItem {
+  kind: 'room' | 'wall' | 'hsp' | 'op' | 'detail'
+  cls: string
+  text: string
+  pri: number
+  rooms: string[]
+  walls: string[]
+  ops?: string[]
+  sel: { kind: 'room' | 'wall' | 'op'; id: string }
+  a: THREE.Vector3
+  b: THREE.Vector3
+  obj: CSS2DObject
+  line?: THREE.LineSegments
+  w: number
+  h: number
+}
+
+function segOverlap(g: { a: { x: number; z: number }; u: { x: number; z: number }; L: number }, _f: unknown, pt: { x: number; z: number }) {
+  const s = (pt.x - g.a.x) * g.u.x + (pt.z - g.a.z) * g.u.z
+  return s > -0.05 && s < g.L + 0.05
+}
+
 // ---------------- Visionneuse ----------------
 
 export class Viewer3D {
@@ -166,6 +193,10 @@ export class Viewer3D {
   private project: Project | null = null
   private content: THREE.Group | null = null
   private dims: THREE.Group | null = null
+  private dimItems: DimItem[] = []
+  private dimSel: { kind: 'room' | 'wall' | 'op'; id: string } | null = null
+  private dimTick = 0
+  onDimSelect: (label: string | null) => void = () => {}
   private sun = new THREE.DirectionalLight(0xffffff, 1.6)
   private clock = new THREE.Clock()
   private clip = { h: null as number | null, axis: null as 'x' | 'z' | null, pos: 0, flip: false }
@@ -212,9 +243,11 @@ export class Viewer3D {
       if (!this.host.offsetParent) return
       if (this.mode === 'walk') this.stepWalk(dt)
       else this.controls.update()
+      if (this.dims && ++this.dimTick % 3 === 0) this.layoutDims()
       this.renderer.render(this.scene, this.camera)
       this.labels.render(this.scene, this.camera)
     })
+    this.setupDimPick()
   }
 
   resize() {
@@ -232,6 +265,7 @@ export class Viewer3D {
     if (this.content) this.scene.remove(this.content)
     this.content = null
     this.clearDims()
+    if (refit && this.dimSel) { this.dimSel = null; this.onDimSelect(null) }
     if (!p) return
     this.content = buildScene(p)
     const tech = this.content.getObjectByName('tech')
@@ -306,54 +340,206 @@ export class Viewer3D {
     this.dims.traverse((o) => { if (o instanceof CSS2DObject) o.element.remove() })
     this.scene.remove(this.dims)
     this.dims = null
+    this.dimItems = []
   }
 
-  private label(text: string, x: number, y: number, z: number, cls = '') {
+  /** Sélection d'une pièce, d'un mur ou d'une ouverture : seules ses cotes s'affichent. */
+  selectDim(sel: { kind: 'room' | 'wall' | 'op'; id: string } | null) {
+    this.dimSel = sel
+    const p = this.project
+    let label: string | null = null
+    if (sel && p) {
+      if (sel.kind === 'room') label = p.rooms.find((r) => r.id === sel.id)?.name ?? null
+      else if (sel.kind === 'wall') { const r = p.rooms.find((r) => r.walls.some((w) => w.id === sel.id)); label = r ? `Mur de ${r.name}` : null }
+      else { const r = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((o) => o.id === sel.id)); const o = r && [...r.doors, ...r.windows, ...r.openings].find((o) => o.id === sel.id); label = o ? (o.category === 'door' ? 'Porte' : o.category === 'window' ? 'Fenêtre' : 'Baie') + ` de ${r!.name}` : null }
+    }
+    this.onDimSelect(label)
+    this.layoutDims()
+  }
+
+  private setupDimPick() {
+    const cv = this.renderer.domElement
+    let down: { x: number; y: number; t: number } | null = null
+    cv.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now() } })
+    cv.addEventListener('pointerup', (e) => {
+      if (!down || !this.dims || this.mode !== 'orbit') return
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y)
+      const dt = Date.now() - down.t
+      down = null
+      if (moved > 8 || dt > 600) return
+      this.selectDim(this.pickAt(e.clientX, e.clientY))
+    })
+  }
+
+  private pickAt(cx: number, cy: number): { kind: 'room' | 'wall' | 'op'; id: string } | null {
+    const p = this.project
+    if (!p || !this.content) return null
+    const r = this.renderer.domElement.getBoundingClientRect()
+    this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
+    const hits = this.ray.intersectObject(this.content, true)
+    for (const h of hits) {
+      if (!this.clipKeeps(h.point)) continue
+      let o: THREE.Object3D | null = h.object
+      while (o && !o.userData.wallId && !o.userData.opId && o !== this.content) o = o.parent
+      if (o?.userData.opId) return { kind: 'op', id: o.userData.opId }
+      if (o?.userData.wallId) {
+        // le mur touché appartient à la pièce de ce côté-ci
+        const fr = wallFrames(p).filter((f) => f.w.id === o!.userData.wallId)[0]
+        if (fr) {
+          const side = (h.point.x - fr.a.x) * fr.n.x + (h.point.z - fr.a.z) * fr.n.z
+          if (side > 0.02) {
+            const other = wallFrames(p).find((g) => g.w.id !== fr.w.id && Math.abs(g.n.x + fr.n.x) < 0.05 && Math.abs(g.n.z + fr.n.z) < 0.05 && Math.abs((g.a.x - fr.a.x) * fr.n.x + (g.a.z - fr.a.z) * fr.n.z) < 0.7 && segOverlap(g, fr, h.point))
+            if (other) return { kind: 'wall', id: other.w.id }
+          }
+        }
+        return { kind: 'wall', id: o.userData.wallId }
+      }
+      const room = p.rooms.find((rm) => { const q = roomPoly(rm); return q && pointInPoly({ x: h.point.x, z: h.point.z }, q) })
+      if (room) return { kind: 'room', id: room.id }
+    }
+    return null
+  }
+
+  private clipKeeps(pt: THREE.Vector3) {
+    for (const pl of this.renderer.clippingPlanes) if (pl.distanceToPoint(pt) < 0) return false
+    return true
+  }
+
+  private addItem(it: Omit<DimItem, 'obj' | 'w' | 'h' | 'line'>, x: number, y: number, z: number, line?: number[]) {
     const div = document.createElement('div')
-    div.className = 'lbl3d ' + cls
-    div.textContent = text
-    const o = new CSS2DObject(div)
-    o.position.set(x, y, z)
-    this.dims!.add(o)
+    div.className = 'lbl3d ' + it.cls
+    div.textContent = it.text
+    const obj = new CSS2DObject(div)
+    obj.position.set(x, y, z)
+    obj.visible = false
+    this.dims!.add(obj)
+    const big = it.cls.includes('room')
+    const item: DimItem = { ...it, obj, w: it.text.length * (big ? 8.2 : 7) + (big ? 26 : 16), h: big ? 28 : 21 }
+    if (line?.length) {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(line, 3))
+      item.line = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: it.cls.includes('h') ? 0x7c3aed : 0xe11d48 }))
+      item.line.visible = false
+      this.dims!.add(item.line)
+    }
+    div.addEventListener('click', () => this.selectDim(it.sel))
+    this.dimItems.push(item)
   }
 
   private buildDims() {
     const p = this.project
     if (!p) return
     this.dims = new THREE.Group()
-    const pts: number[] = []
-    const seg = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) => pts.push(x1, y1, z1, x2, y2, z2)
-    const firstOfRoom = new Set<number>()
+    this.dimItems = []
+    const wallRoom = new Map<string, string>()
+    p.rooms.forEach((r) => r.walls.forEach((w) => wallRoom.set(w.id, r.id)))
     for (const f of wallFrames(p)) {
+      const room = p.rooms[f.i]
       const nIn = { x: -f.n.x, z: -f.n.z }
       const o = 0.3, y = 0.03
       const a = { x: f.a.x + nIn.x * o, z: f.a.z + nIn.z * o }, b = { x: f.b.x + nIn.x * o, z: f.b.z + nIn.z * o }
-      seg(a.x, y, a.z, b.x, y, b.z)
-      seg(a.x, y, a.z, a.x, y + 0.12, a.z); seg(b.x, y, b.z, b.x, y + 0.12, b.z)
-      this.label(fm(f.L), (a.x + b.x) / 2, 0.08, (a.z + b.z) / 2)
-      if (!firstOfRoom.has(f.i)) {
-        firstOfRoom.add(f.i)
-        const c = { x: f.a.x + nIn.x * 0.25 + f.u.x * 0.25, z: f.a.z + nIn.z * 0.25 + f.u.z * 0.25 }
-        seg(c.x, 0, c.z, c.x, f.h, c.z)
-        seg(c.x - 0.08, f.h, c.z, c.x + 0.08, f.h, c.z)
-        this.label(`HSP ${fm(f.h)}`, c.x, f.h / 2, c.z, 'h')
-      }
+      this.addItem({ kind: 'wall', cls: '', text: fm(f.L), pri: 1, rooms: [room.id], walls: [f.w.id], sel: { kind: 'wall', id: f.w.id }, a: new THREE.Vector3(a.x, y, a.z), b: new THREE.Vector3(b.x, y, b.z) },
+        (a.x + b.x) / 2, 0.08, (a.z + b.z) / 2, [a.x, y, a.z, b.x, y, b.z, a.x, y, a.z, a.x, y + 0.12, a.z, b.x, y, b.z, b.x, y + 0.12, b.z])
+      // hauteur sous plafond, au milieu de chaque mur (montrée par pièce ou pour le mur choisi)
+      const c = { x: (f.a.x + f.b.x) / 2 + nIn.x * 0.12, z: (f.a.z + f.b.z) / 2 + nIn.z * 0.12 }
+      this.addItem({ kind: 'hsp', cls: 'h', text: `HSP ${fm(f.h)}`, pri: 2, rooms: [room.id], walls: [f.w.id], sel: { kind: 'room', id: room.id }, a: new THREE.Vector3(c.x, 0, c.z), b: new THREE.Vector3(c.x, f.h, c.z) },
+        c.x, f.h / 2, c.z, [c.x, 0, c.z, c.x, f.h, c.z, c.x - 0.08, f.h, c.z, c.x + 0.08, f.h, c.z, c.x - 0.08, 0, c.z, c.x + 0.08, 0, c.z])
     }
     for (const pc of wallPieces(p)) for (const sg of pc.segs) {
-      if (sg.kind !== 'window' && sg.kind !== 'door') continue
+      if (sg.kind === 'wall') continue
       const op = sg.op!
-      const c = at(pc, (sg.s0 + sg.s1) / 2, op.inside ? pc.off0 - 0.05 : pc.off1 + 0.05)
-      this.label(`${fm(sg.s1 - sg.s0)} × ${fm(op.y1 - op.y0)}`, c.x, Math.min(pc.h - 0.1, op.y1 + 0.15), c.z, 'op')
+      const owner = op.surf.parentId ?? pc.wallId
+      const rooms = [wallRoom.get(owner), wallRoom.get(pc.wallId)].filter(Boolean) as string[]
+      for (const off of [pc.off0 - 0.25, pc.off1 + 0.25]) {
+        const q = at(pc, (sg.s0 + sg.s1) / 2, off)
+        const rm = p.rooms.find((r) => { const poly = roomPoly(r); return poly && pointInPoly(q, poly) })
+        if (rm && !rooms.includes(rm.id)) rooms.push(rm.id)
+      }
+      const walls = [owner, pc.wallId]
+      const inSide = op.inside ? pc.off0 - 0.05 : pc.off1 + 0.05
+      const c = at(pc, (sg.s0 + sg.s1) / 2, inSide)
+      const l = at(pc, sg.s0, inSide), r = at(pc, sg.s1, inSide)
+      const kindName = sg.kind === 'door' ? 'P' : sg.kind === 'window' ? 'F' : 'B'
+      const sel = { kind: 'op' as const, id: op.id }
+      this.addItem({ kind: 'op', cls: 'op', text: `${kindName} ${fm(sg.s1 - sg.s0)} × ${fm(op.y1 - op.y0)}`, pri: 3, rooms, walls, ops: [op.id], sel, a: new THREE.Vector3(l.x, op.y1, l.z), b: new THREE.Vector3(r.x, op.y1, r.z) },
+        c.x, Math.min(pc.h - 0.1, op.y1 + 0.15), c.z, [l.x, op.y1 + 0.05, l.z, r.x, op.y1 + 0.05, r.z])
+      // détail réservé à la sélection : allège et hauteur
+      if (op.y0 > 0.05) this.addItem({ kind: 'detail', cls: 'op', text: `allège ${fm(op.y0)}`, pri: 4, rooms, walls, ops: [op.id], sel, a: new THREE.Vector3(c.x, 0, c.z), b: new THREE.Vector3(c.x, op.y0, c.z) },
+        c.x, op.y0 / 2, c.z, [c.x, 0, c.z, c.x, op.y0, c.z])
+      this.addItem({ kind: 'detail', cls: 'h', text: `haut. ${fm(op.y1)}`, pri: 4, rooms, walls, ops: [op.id], sel, a: new THREE.Vector3(r.x, 0, r.z), b: new THREE.Vector3(r.x, op.y1, r.z) },
+        r.x, op.y1 * 0.7, r.z, [r.x, 0, r.z, r.x, op.y1, r.z])
     }
     for (const r of p.rooms) {
       const c = roomLabelPoint(r)
       const m = roomMetrics(r)
-      this.label(`${r.name}${m.floorArea != null ? ' · ' + fm(m.floorArea) + ' m²' : ''}`, c.x, 0.15, c.z, 'room')
+      this.addItem({ kind: 'room', cls: 'room', text: `${r.name}${m.floorArea != null ? ' · ' + fm(m.floorArea) + ' m²' : ''}`, pri: 0, rooms: [r.id], walls: [], sel: { kind: 'room', id: r.id }, a: new THREE.Vector3(c.x, 0.15, c.z), b: new THREE.Vector3(c.x, 0.15, c.z) }, c.x, 0.15, c.z)
     }
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
-    this.dims.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xe11d48 })))
     this.scene.add(this.dims)
+    this.layoutDims()
+  }
+
+  /** Choisit les étiquettes à montrer : niveau de détail selon le zoom, sélection, et aucune superposition. */
+  private layoutDims() {
+    if (!this.dims) return
+    const W = this.host.clientWidth, H = this.host.clientHeight
+    if (!W || !H) return
+    this.camera.updateMatrixWorld()
+    const sel = this.dimSel
+    const v = new THREE.Vector3()
+    const proj = (p: THREE.Vector3) => { v.copy(p).project(this.camera); return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H, z: v.z } }
+    const want = (it: DimItem) => {
+      if (sel) {
+        if (sel.kind === 'room') return it.rooms.includes(sel.id) && it.kind !== 'detail' && (it.kind !== 'op' || true) && (it.kind !== 'hsp' || it === this.dimItems.find((x) => x.kind === 'hsp' && x.rooms[0] === sel.id))
+        if (sel.kind === 'wall') return (it.walls.includes(sel.id) && it.kind !== 'detail') || (it.kind === 'room' && it.rooms[0] === this.roomOfWall(sel.id))
+        return !!it.ops?.includes(sel.id) || (it.kind === 'wall' && it.walls[0] === this.wallOfOp(sel.id))
+      }
+      if (it.kind === 'room') return true
+      if (it.kind === 'detail') return false
+      const a = proj(it.a), b = proj(it.b)
+      if (a.z > 1 || b.z > 1) return false
+      const L = Math.hypot(a.x - b.x, a.y - b.y)
+      if (it.kind === 'wall') return L > 120
+      if (it.kind === 'op') return L > 70
+      if (it.kind === 'hsp') return L > 170 && it === this.dimItems.find((x) => x.kind === 'hsp' && x.rooms[0] === it.rooms[0])
+      return false
+    }
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = []
+    const hr = this.host.getBoundingClientRect()
+    for (const el of this.host.parentElement?.querySelectorAll<HTMLElement>('.v3d-bar, .dim-chip.show, .cut-panel.show, .joy') ?? []) {
+      const r = el.getBoundingClientRect()
+      if (r.width) placed.push({ x0: r.left - hr.left, y0: r.top - hr.top, x1: r.right - hr.left, y1: r.bottom - hr.top })
+    }
+    const order = [...this.dimItems].sort((a, b) => (sel && a.kind === 'room' ? 5 : a.pri) - (sel && b.kind === 'room' ? 5 : b.pri))
+    for (const it of order) {
+      let show = want(it)
+      if (show) {
+        const c = proj(it.obj.position)
+        if (c.z > 1 || c.x < -40 || c.x > W + 40 || c.y < -20 || c.y > H + 20) show = false
+        else {
+          // essaie la place prévue, puis juste au-dessus ou au-dessous
+          const d = it.h + 4
+          const tries = sel ? [0, -d, d, -2 * d, 2 * d, -3 * d] : [0]
+          let ok = false
+          for (const dy of tries) {
+            const box = { x0: c.x - it.w / 2 - 3, y0: c.y + dy - it.h / 2 - 2, x1: c.x + it.w / 2 + 3, y1: c.y + dy + it.h / 2 + 2 }
+            if (placed.some((q) => box.x0 < q.x1 && box.x1 > q.x0 && box.y0 < q.y1 && box.y1 > q.y0)) continue
+            placed.push(box); ok = true
+            it.obj.center.set(0.5, 0.5 - dy / it.h)
+            break
+          }
+          show = ok
+        }
+      }
+      it.obj.visible = show
+      if (it.line) it.line.visible = show
+      it.obj.element.classList.toggle('sel', !!sel && it.sel.id === sel.id)
+    }
+  }
+
+  private roomOfWall(id: string) { return this.project?.rooms.find((r) => r.walls.some((w) => w.id === id))?.id }
+  private wallOfOp(id: string) {
+    for (const r of this.project?.rooms ?? []) for (const o of [...r.doors, ...r.windows, ...r.openings]) if (o.id === id) return o.parentId
+    return undefined
   }
 
   // ---- visite à la 3e personne ----
