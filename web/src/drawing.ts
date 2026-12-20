@@ -31,7 +31,7 @@ export function dimSvg(p1: P2, p2: P2, n: P2, off: number, fs: number, color: st
   const tx = (q1.x + q2.x) / 2 + n.x * fs * 0.55 * side, tz = (q1.z + q2.z) / 2 + n.z * fs * 0.55 * side
   side = 1
   const label = text ?? fm(L)
-  return `<g stroke="${color}" stroke-width="${n3(sw)}" fill="${color}">${Math.abs(off) > 0.01 ? e(p1, q1) + e(p2, q2) : ''}<line x1="${n3(q1.x)}" y1="${n3(q1.z)}" x2="${n3(q2.x)}" y2="${n3(q2.z)}"/>${tick(q1)}${tick(q2)}<text x="${n3(tx)}" y="${n3(tz)}" font-size="${n3(fs * 0.8)}" stroke="none" text-anchor="middle" dominant-baseline="central" transform="rotate(${n3(ang)} ${n3(tx)} ${n3(tz)})">${esc(label)}</text></g>`
+  return `<g stroke="${color}" stroke-width="${n3(sw)}" fill="${color}">${Math.abs(off) > 0.01 ? e(p1, q1) + e(p2, q2) : ''}<line x1="${n3(q1.x)}" y1="${n3(q1.z)}" x2="${n3(q2.x)}" y2="${n3(q2.z)}"/>${tick(q1)}${tick(q2)}<text x="${n3(tx)}" y="${n3(tz)}" font-size="${n3(fs * 0.8)}" stroke="#fff" stroke-width="${n3(fs * 0.24)}" stroke-linejoin="round" paint-order="stroke" text-anchor="middle" dominant-baseline="central" transform="rotate(${n3(ang)} ${n3(tx)} ${n3(tz)})">${esc(label)}</text></g>`
 }
 
 function pieceOutlinePolys(pc: WallPiece) {
@@ -155,7 +155,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
       const c = at(pc, (sg.s0 + sg.s1) / 2, side)
       let ang = (Math.atan2(pc.u.z, pc.u.x) * 180) / Math.PI
       if (ang > 90.5 || ang < -89.5) ang += 180
-      out.push(`<text x="${n3(c.x)}" y="${n3(c.z)}" font-size="${n3(fs * 0.62)}" fill="${pr ? '#000' : '#0f766e'}" text-anchor="middle" dominant-baseline="central" transform="rotate(${n3(ang)} ${n3(c.x)} ${n3(c.z)})">${txt}</text>`)
+      out.push(`<text x="${n3(c.x)}" y="${n3(c.z)}" font-size="${n3(fs * 0.62)}" fill="${pr ? '#000' : '#0f766e'}" stroke="#fff" stroke-width="${n3(fs * 0.24)}" stroke-linejoin="round" paint-order="stroke" text-anchor="middle" dominant-baseline="central" transform="rotate(${n3(ang)} ${n3(c.x)} ${n3(c.z)})">${txt}</text>`)
     }
   }
 
@@ -170,7 +170,11 @@ export function planSvg(p: Project, o: PlanOpts): string {
       if (shown.some((g) => g.i === f.i && Math.abs(g.u.x * f.u.x + g.u.z * f.u.z) > 0.999 && Math.abs(g.L - f.L) < 0.02)) continue
       shown.push(f)
       const nIn = { x: -f.n.x, z: -f.n.z }
-      out.push(dimSvg(f.a, f.b, nIn, fs * 2.3, fs, dimColor, undefined, fs * 1.6))
+      // profondeur de la pièce face à ce mur : dans un couloir, la cote reste près du mur
+      const poly = roomPoly(p.rooms[f.i])
+      const depth = poly ? Math.max(...poly.map((v) => (v[0] - f.a.x) * nIn.x + (v[2] - f.a.z) * nIn.z)) : 9
+      const off = Math.min(fs * 2.3, depth * 0.22)
+      out.push(dimSvg(f.a, f.b, nIn, off, fs, dimColor, undefined, Math.min(fs * 1.6, off * 0.7)))
     }
     // chaînes extérieures (murs extérieurs alignés regroupés)
     const ext = pieces.filter((pc) => pc.ext)
@@ -220,13 +224,22 @@ export function planSvg(p: Project, o: PlanOpts): string {
     }
   }
 
-  // Étiquettes des pièces
+  // Étiquettes des pièces (liseré blanc pour rester lisibles au-dessus des traits)
   for (const r of p.rooms) {
     const c = roomLabelPoint(r)
     const m = roomMetrics(r)
     const c1 = pr ? '#000' : '#0F3F48', c2 = pr ? '#222' : '#186A77'
-    out.push(`<g text-anchor="middle" font-weight="800" pointer-events="none"><text x="${n3(c.x)}" y="${n3(c.z - fs * 0.3)}" font-size="${n3(fs * 1.05)}" fill="${c1}">${esc(r.name)}</text>`)
-    out.push(`<text x="${n3(c.x)}" y="${n3(c.z + fs * 0.75)}" font-size="${n3(fs * 0.8)}" font-weight="700" fill="${c2}">${m.floorArea != null ? fm(m.floorArea) + ' m²' : ''}</text>`)
+    const poly = roomPoly(r)
+    const xs = poly ? poly.map((v) => v[0]) : [0], zs = poly ? poly.map((v) => v[2]) : [0]
+    const narrow = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) < fs * 6.5
+    const halo = `stroke="#fff" stroke-width="${n3(fs * 0.3)}" stroke-linejoin="round" paint-order="stroke"`
+    const area = m.floorArea != null ? fm(m.floorArea) + ' m²' : ''
+    if (narrow) {
+      out.push(`<g text-anchor="middle" pointer-events="none" ${halo}><text x="${n3(c.x)}" y="${n3(c.z)}" dominant-baseline="central" font-size="${n3(fs * 0.95)}" font-weight="800" fill="${c1}">${esc(r.name)}<tspan font-size="${n3(fs * 0.75)}" font-weight="700" fill="${c2}"> · ${area}</tspan></text></g>`)
+      continue
+    }
+    out.push(`<g text-anchor="middle" font-weight="800" pointer-events="none" ${halo}><text x="${n3(c.x)}" y="${n3(c.z - fs * 0.3)}" font-size="${n3(fs * 1.05)}" fill="${c1}">${esc(r.name)}</text>`)
+    out.push(`<text x="${n3(c.x)}" y="${n3(c.z + fs * 0.75)}" font-size="${n3(fs * 0.8)}" font-weight="700" fill="${c2}">${area}</text>`)
     out.push(`<text x="${n3(c.x)}" y="${n3(c.z + fs * 1.65)}" font-size="${n3(fs * 0.65)}" font-weight="400" fill="${c2}">HSP ${fm(m.height)}</text></g>`)
   }
 

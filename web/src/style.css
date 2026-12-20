@@ -528,3 +528,19 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .plan-ctrl button.lay { width: auto; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 550; }
 .plan-ctrl button.lay .ic { width: 16px; height: 16px; }
 @media (max-width: 760px) { .plan-ctrl button.lay { padding: 0 8px; } .plan-ctrl button.lay span { display: none; } }
+.ne-sheet.add-sheet { width: min(620px, 100%); max-width: calc(100vw - 40px); }
+@media (max-width: 760px) { .ne-sheet.add-sheet { max-width: 100vw; } }
+.ne-sheet { max-width: calc(100vw - 40px); }
+@media (max-width: 760px) { .ne-sheet { max-width: 100vw; } }
+@media (max-width: 1000px) {
+  .top > .btn.ghost .lbl { display: none; }
+  .top > .btn.ghost { width: 36px; padding: 0; }
+  .proj select { max-width: 240px; }
+}
+@media (max-width: 760px) {
+  .plan-ctrl { left: 14px; right: 14px; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+  .plan-ctrl::-webkit-scrollbar { display: none; }
+  .plan-ctrl .sep { display: none; }
+  .plan-ctrl button { width: 34px; height: 36px; flex: none; }
+}
+@media (max-width: 760px) { .proj select { max-width: 34vw; } }

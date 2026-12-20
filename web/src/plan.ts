@@ -30,7 +30,7 @@ export class PlanEditor {
   activeLayer: LayerKind | 'archi' = 'archi'
   selected: string | null = null
   showFurniture = true
-  showLayer: Record<LayerKind, boolean> = { elec: true, plumb: true }
+  showLayer: Record<LayerKind, boolean> = { elec: false, plumb: false }
   onNichePlaced: (id: string) => void = () => {}
   private vb = { x: 0, y: 0, w: 10, h: 10 }
   private draft: Network | null = null
