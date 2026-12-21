@@ -330,6 +330,33 @@ function openLogin(opts: { then?: () => void; needEmail?: boolean } = {}) {
     back.querySelectorAll('button').forEach((b) => (b.disabled = b === btn ? true : b.disabled))
     try { await fn() } catch (e) { say((e as Error).message) } finally { btn.disabled = false }
   }
+  const sent = (kind: 'link' | 'reset') => {
+    const body = $$<HTMLElement>('.login-body')
+    const addr = email.value.trim()
+    const what = kind === 'link' ? 'un lien de connexion' : 'un lien pour choisir votre mot de passe'
+    const next = kind === 'link' ? 'Touchez le lien : vous serez connecté directement.' : 'Touchez le lien, choisissez un mot de passe, puis revenez ici pour vous connecter avec.'
+    const wrap = document.createElement('div')
+    wrap.className = 'login-sent'
+    wrap.innerHTML = `<div class="ls-ic">${ic('mail', 28)}</div>
+      <h4>E-mail envoyé</h4>
+      <p>Nous venons d’envoyer ${what} à <b></b>.</p>
+      <ol><li>Ouvrez vos e-mails <b>sur cet appareil</b>. L’envoi peut prendre une minute.</li>
+      <li>Pas de message ? Regardez dans les <b>courriers indésirables</b> (expéditeur : noreply@dbat-d2b5d.firebaseapp.com).</li>
+      <li>${next}</li></ol>
+      <div class="login-actions"><button class="btn" data-s="back">Retour</button><button class="btn primary" data-s="again">Renvoyer l’e-mail</button></div>`
+    wrap.querySelector('p b')!.textContent = addr
+    const prev = [...body.children] as HTMLElement[]
+    prev.forEach((el) => (el.hidden = true))
+    body.append(wrap)
+    wrap.querySelector<HTMLButtonElement>('[data-s="back"]')!.onclick = () => { wrap.remove(); prev.forEach((el) => (el.hidden = false)) }
+    const again = wrap.querySelector<HTMLButtonElement>('[data-s="again"]')!
+    again.onclick = async () => {
+      again.disabled = true
+      try { kind === 'link' ? await cloud.sendLink(addr) : await cloud.resetPassword(addr); again.textContent = 'Renvoyé ✓' }
+      catch (e) { again.textContent = (e as Error).message.slice(0, 60) }
+      setTimeout(() => { again.disabled = false; again.textContent = 'Renvoyer l’e-mail' }, 20000)
+    }
+  }
   const needMail = () => { if (!email.value.trim()) { say('Saisissez votre adresse e-mail.'); email.focus(); return true } return false }
   back.querySelector('.ne-x')!.addEventListener('click', close)
   // fermeture par la croix ou Échap seulement (un clic à côté ne ferme plus la fenêtre)
@@ -341,8 +368,8 @@ function openLogin(opts: { then?: () => void; needEmail?: boolean } = {}) {
     const a = b.dataset.a
     if (needMail()) return
     if (a === 'finish') { if (await cloud.finishLink(email.value.trim()) === 'done') done(); return }
-    if (a === 'link') { await cloud.sendLink(email.value); say(`Lien envoyé à ${email.value.trim()}. Ouvrez-le sur cet appareil pour vous connecter (pensez aux courriers indésirables).`, true); return }
-    if (a === 'reset') { await cloud.resetPassword(email.value); say(`Si un compte existe pour ${email.value.trim()}, un e-mail pour choisir un nouveau mot de passe vient d’être envoyé.`, true); return }
+    if (a === 'link') { await cloud.sendLink(email.value); sent('link'); return }
+    if (a === 'reset') { await cloud.resetPassword(email.value); sent('reset'); return }
     if (!pw?.value) { say('Saisissez votre mot de passe.'); pw?.focus(); return }
     if (a === 'signup') await cloud.signupEmail(email.value, pw.value)
     else await cloud.loginEmail(email.value, pw.value)
