@@ -1,6 +1,6 @@
 # Installer 3DBat sur l'iPhone avec SideStore (Windows, Apple ID gratuit)
 
-Chemin qui a fonctionné le 20 décembre 2026, sur un iPhone 14 Pro (iOS 27.2.1) et un PC Windows. Suis les étapes dans l'ordre, sans en sauter.
+Chemin qui a fonctionné le 20 décembre 2026, sur un iPhone 14 Pro (iOS 27.2.1) et un PC Windows, complété le 21 décembre. Suis les étapes dans l'ordre, sans en sauter.
 
 But : SideStore renouvelle 3DBat tout seul avant les 7 jours, et chaque nouvelle version s'installe d'un geste (« Mettre à jour »).
 
@@ -13,7 +13,18 @@ But : SideStore renouvelle 3DBat tout seul avant les 7 jours, et chaque nouvelle
 
 ## Règle d'or : ne pas insister avec le compte Apple
 
-Apple bloque temporairement le compte après plusieurs connexions ratées à la suite (erreur 503). Après un échec, attendre au moins 30 minutes avant de réessayer. Ne pas se connecter au compte Apple dans iloader : ça ne fonctionne pas en ce moment, et ça consomme des tentatives.
+Apple bloque temporairement le compte après plusieurs connexions dans la journée (« 503 Service Temporarily Unavailable », ou code de validation jugé incorrect). Une seule tentative. Après un échec, attendre au moins 30 minutes, et après plusieurs essais dans la journée, attendre le lendemain. Ne pas se connecter au compte Apple dans iloader : ça ne fonctionne pas en ce moment, et ça consomme des tentatives.
+
+## Avant chaque connexion Apple dans SideStore
+
+1. iPhone sur le Wi-Fi, tunnel WireGuard allumé.
+2. Settings > Health Check : tout est vert (Network Connectivity, VPN Tunnel, Device Reachability, Pairing file).
+3. Settings > User Customizations > Anisette Client Configuration : « Client Info » contient `Mac OS X` et non `macOS`. Sinon « Fetch » puis « Save as Overrides ».
+4. Une seule tentative.
+
+## Prérequis réseau : être connecté au Wi-Fi
+
+SideStore 0.7.0 refuse de travailler en 4G/5G seule : Health Check affiche « NoConnection: No wifi interface satisfied » et Connection Config reste en N/A, même avec WireGuard connecté. L'iPhone doit être connecté à un réseau Wi-Fi (celui de la maison suffit) pour toute installation, re-signature ou renouvellement. Diagnostic : Settings > Health Check.
 
 ## Étape 1 : le VPN local (WireGuard)
 
@@ -65,7 +76,22 @@ Si SideStore affiche « REVOKED » : My Apps, appui long sur SideStore, « Resig
    `https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json`
 2. Ouvrir la source et installer 3DBat (bouton « FREE »). Si l'ancienne version installée par Sideloadly est encore là, la supprimer.
 
+Si l'installation échoue avec « SideStore.OperationError error 28 » : SideStore n'a plus la session Apple (« You are not signed in »). Si ça revient après chaque réouverture de SideStore, voir la section « SideStore oublie le compte Apple à chaque réouverture ».
+
 Si l'installation échoue avec « VPN tunnel iface is up but tunnel peer IP is not yet reachable… DeviceEndpointNotInitialized » : refaire l'étape 3 (« Placer » le fichier de jumelage avec iloader), fermer SideStore, couper et rallumer WireGuard, rouvrir SideStore. Dans Settings > « Connection Configuration », la ligne « Reachable » doit indiquer « Yes » en vert.
+
+## SideStore oublie le compte Apple à chaque réouverture
+
+Constaté le 21/12/2026 avec SideStore 0.7.0-alpha (build 20260911) installé par Sideloadly. Symptômes : « Sign in with Apple ID » à chaque réouverture, erreur 28 « You are not signed in » à chaque installation ou renouvellement, code de validation Apple refusé.
+
+Cause, lue dans le journal (Settings > View Error Log > Console Log) et dans le code de SideStore : « reconcileSelfReinstallation: Failed to get App Group container », puis « Running maintenance pass 1 » et « Clearing all Keychain items » à chaque lancement. Le binaire installé par Sideloadly n'a pas de groupe d'apps (App Group). SideStore ne trouve pas son dossier partagé, croit à une première installation et vide le trousseau : compte, jetons, adi.pb. Le renouvellement automatique est impossible tant que ce n'est pas corrigé.
+
+Correctif dans SideStore, en une seule session (voir « Avant chaque connexion Apple ») :
+1. Settings > se connecter, une seule fois.
+2. Developer Portal > App Groups : créer `group.com.SideStore.SideStore.<Team ID>` s'il n'existe pas (le Team ID est affiché en haut du Developer Portal).
+3. Developer Portal > App IDs > l'App ID de SideStore > Associated App Groups : cocher ce groupe, « Save Group Associations ».
+4. My Apps > appui long sur SideStore > « Resign » (Wi-Fi, WireGuard allumé).
+5. Rouvrir SideStore (le trousseau est vidé une dernière fois), se reconnecter, fermer, rouvrir : le compte doit rester.
 
 ## Après toute réinstallation ou re-signature de SideStore
 
@@ -77,7 +103,13 @@ Une réinstallation peut effacer le fichier de jumelage, la connexion au compte 
 
 ## Ensuite, au quotidien
 
-- Laisser le tunnel WireGuard activé. SideStore renouvelle les apps en arrière-plan. Ouvrir SideStore de temps en temps (au moins une fois par semaine) aide.
+Renouvellement automatique (à régler une fois, et seulement quand SideStore garde le compte Apple après réouverture) :
+- Réglages iPhone > Général > Actualisation en arrière-plan : activée, et activée pour SideStore.
+- App Raccourcis > Automatisation > « + » > Heure de la journée (par exemple 3 h, tous les jours) > « Exécuter immédiatement ». Actions, dans cet ordre : « Ouvrir l'app » SideStore, « Attendre » 15 secondes, SideStore « Refresh All Apps ». Sans l'ouverture et l'attente, le raccourci échoue avec « tunnel peer IP is not yet reachable… DeviceEndpointNotInitialized ». L'iPhone doit être sur le Wi-Fi à cette heure-là, WireGuard allumé.
+- Tester d'abord à la main : My Apps > « Refresh All », SideStore à l'écran. Si ça marche mais pas le raccourci, essayer 30 secondes d'attente.
+- Filet de sécurité : le certificat dure 7 jours. Ouvrir SideStore une fois par semaine et toucher « Refresh All » suffit.
+
+- Laisser le tunnel WireGuard activé, et être sur le Wi-Fi pour que le renouvellement passe. SideStore renouvelle les apps en arrière-plan. Ouvrir SideStore de temps en temps (au moins une fois par semaine) aide.
 - Les nouvelles versions de 3DBat apparaissent dans My Apps : toucher « Update ».
 - Compte gratuit : 3 apps au maximum (SideStore compris) et 10 identifiants d'app par semaine.
 
@@ -88,4 +120,7 @@ Une réinstallation peut effacer le fichier de jumelage, la connexion au compte 
 - SideStore installé par Sideloadly avec son plug-in : refuse de démarrer.
 - « Resign Later » après la révocation : SideStore passe en « REVOKED ».
 - Révoquer alors que « Reachable » est rouge : SideStore ne peut pas se re-signer.
+- SideStore en 4G/5G seule : rien ne se connecte (Wi-Fi obligatoire).
+- Raccourci « Refresh All Apps » seul, sans ouvrir SideStore avant : « DeviceEndpointNotInitialized ».
+- Se reconnecter à chaque erreur 28 quand SideStore oublie le compte à chaque lancement : la connexion ne tient qu'un quart d'heure, et les essais répétés mènent au 503.
 - Enchaîner les connexions au compte Apple : Apple répond 503 pendant un long moment. Une tentative, puis attendre au moins 30 minutes, voire le lendemain.
