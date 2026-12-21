@@ -45,7 +45,7 @@ input[type="range"] { accent-color: var(--p-600); width: 100%; }
 /* ---- En-tête ---- */
 .top { display: flex; align-items: center; gap: 12px; padding: 0 20px; height: 60px; background: linear-gradient(100deg, var(--p-950) 0%, var(--p-900) 45%, var(--p-800) 100%); color: #fff; z-index: 3; flex: none; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -.02em; color: #fff; padding-right: 14px; margin-right: 2px; border-right: 1px solid rgba(255,255,255,.12); height: 32px; }
-.brand .mark { width: 30px; height: 30px; color: #fff; }
+.brand .mark { width: 44px; height: 24px; color: #fff; }
 .proj { position: relative; display: flex; align-items: center; }
 .proj select { appearance: none; -webkit-appearance: none; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); color: #fff; font-weight: 600; min-height: 36px; padding: 0 34px 0 12px; border-radius: var(--r-sm); max-width: 280px; cursor: pointer; }
 .proj select:hover { background: rgba(255,255,255,.13); }
@@ -450,7 +450,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
   .top { height: 54px; padding: 0 10px; gap: 6px; }
   .brand { padding-right: 8px; font-size: 0; gap: 0; border: 0; }
-  .brand .mark { width: 28px; height: 28px; }
+  .brand .mark { width: 40px; height: 22px; }
   .proj select { max-width: 34vw; }
   #demoBtn { display: none; }
   .top .btn.ghost { width: 34px; }
