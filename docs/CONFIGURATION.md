@@ -52,7 +52,7 @@ Autres modes de connexion (choix du parent du 20/12/2026), dans la fenêtre « S
 - Comptes reliés : une même adresse e-mail donne un seul compte. Si la personne essaie un autre mode pour une adresse déjà connue, la WebApp lui demande de se connecter avec le mode d'origine, puis relie le nouveau automatiquement.
 - Facebook : reporté (pas de compte développeur Meta pour l'instant). Instagram ne propose pas de connexion.
 
-### Connexion Microsoft (une fois, environ 10 minutes)
+### Connexion Microsoft (mise de côté le 21/12/2026 : bouton masqué, le code reste prêt dans cloud.ts)
 
 1. Ouvrir https://entra.microsoft.com (ou https://portal.azure.com) avec un compte Microsoft. Si le portail demande de créer un annuaire ou un abonnement, l'offre gratuite suffit.
 2. « Inscriptions d'applications » (App registrations) > « Nouvelle inscription ».
