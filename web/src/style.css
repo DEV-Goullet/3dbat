@@ -701,3 +701,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .flat-card { left: 14px; right: 14px; bottom: 70px; width: auto; max-height: 46%; }
   .flat-card.folded { right: auto; }
 }
+.acc-dot { width: 26px; height: 26px; border-radius: 50%; background: var(--cu-500, #D27839); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
+.acc-sheet { max-width: 420px; }
+.acc-id { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.acc-id b { display: block; font-size: 15px; word-break: break-all; }
+.acc-id small { color: var(--ink-3); font-size: 12.5px; }
+.acc-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--p-600); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; flex: none; }
+.acc-sheet .acc-out { width: 100%; justify-content: center; margin-top: 6px; }

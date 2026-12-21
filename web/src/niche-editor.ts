@@ -42,7 +42,6 @@ function sheet(title: string) {
   document.body.appendChild(back)
   const close = () => back.remove()
   back.querySelector<HTMLButtonElement>('.ne-x')!.onclick = close
-  back.addEventListener('pointerdown', (e) => { if (e.target === back) close() })
   return { back, body: back.querySelector<HTMLElement>('.ne-body')!, close }
 }
 

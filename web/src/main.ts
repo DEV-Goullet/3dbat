@@ -149,8 +149,8 @@ settingsSync.push = (at, data) => { if (cloud.user) cloud.pushSettings(at, data)
 
 cloud.onUser((u) => {
   const btn = $<HTMLButtonElement>('#loginBtn')
-  btn.innerHTML = u ? `${ic('logout')}<span class="lbl">Déconnexion</span>` : `${ic('user')}<span class="lbl">Se connecter</span>`
-  btn.title = u ? `Connecté : ${u.email ?? ''}` : 'Se connecter pour retrouver vos projets partout'
+  btn.innerHTML = u ? `<span class="acc-dot">${esc((u.email ?? '?')[0].toUpperCase())}</span><span class="lbl">Mon compte</span>` : `${ic('user')}<span class="lbl">Se connecter</span>`
+  btn.title = u ? `Connecté : ${u.email ?? ''}. Touchez pour gérer le compte ou vous déconnecter.` : 'Se connecter pour retrouver vos projets partout'
   if (u) syncAll().then(() => cloud.watchInbox(receiveScan)).catch(() => {})
   else { cloud.stopInbox(); setSyncState('Local (non connecté)') }
 })
@@ -219,7 +219,7 @@ async function openPhoneLink() {
   const body = back.querySelector('.pl-body') as HTMLElement
   const close = () => back.remove()
   back.querySelector('.ne-x')!.addEventListener('click', close)
-  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  // fermeture par la croix ou Échap seulement (un clic à côté ne ferme plus la fenêtre)
   document.body.append(back)
 
   if (!cloud.user) {
@@ -260,12 +260,38 @@ async function openPhoneLink() {
   }
 }
 $('#phoneBtn').addEventListener('click', openPhoneLink)
-if (location.search.includes('e2e')) Object.assign(window, { __receiveScan: receiveScan, __v3: () => viewer, __unconnected: () => { const p = current(); return p ? unconnectedNetworks(p).map((n) => n.name) : [] }, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
+if (location.search.includes('e2e')) Object.assign(window, { __openAccount: openAccount, __receiveScan: receiveScan, __v3: () => viewer, __unconnected: () => { const p = current(); return p ? unconnectedNetworks(p).map((n) => n.name) : [] }, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
 
 $('#loginBtn').addEventListener('click', () => {
-  if (cloud.user) cloud.logout()
+  if (cloud.user) openAccount()
   else openLogin()
 })
+
+// Échap ferme la fenêtre du dessus
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  const backs = document.querySelectorAll<HTMLElement>('.ne-back')
+  backs[backs.length - 1]?.querySelector<HTMLButtonElement>('.ne-x')?.click()
+})
+
+/** Fenêtre du compte : adresse, synchronisation, déconnexion. */
+function openAccount(test?: typeof cloud.user) {
+  const u = test ?? cloud.user
+  if (!u) return
+  const prov = u.providerData.map((d) => d.providerId === 'google.com' ? 'Google' : d.providerId === 'password' ? 'e-mail' : d.providerId).join(', ')
+  const back = document.createElement('div')
+  back.className = 'ne-back'
+  back.innerHTML = `<div class="ne-sheet acc-sheet" role="dialog"><div class="ne-head"><h3>${ic('user')} Mon compte</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div>
+    <div class="ne-body">
+      <div class="acc-id"><span class="acc-avatar">${esc((u.email ?? '?')[0].toUpperCase())}</span><div><b>${esc(u.email ?? u.displayName ?? 'Compte')}</b><small>Connecté avec ${esc(prov || 'un compte')}</small></div></div>
+      <p class="note">Vos projets sont enregistrés sur ce compte et sur cet appareil.</p>
+      <button class="btn danger-ghost acc-out">${ic('logout', 16)}Se déconnecter</button>
+    </div></div>`
+  const close = () => back.remove()
+  back.querySelector('.ne-x')!.addEventListener('click', close)
+  back.querySelector('.acc-out')!.addEventListener('click', async () => { close(); await cloud.logout(); toast('Vous êtes déconnecté. Les projets restent dans ce navigateur.', null, 'user', 5000) })
+  document.body.append(back)
+}
 
 const GOOGLE_LOGO = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.4 5.7c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.9-4.7l-7.8-6A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.7l7.9-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6C6.6 42.6 14.6 48 24 48z"/></svg>'
 
@@ -306,7 +332,7 @@ function openLogin(opts: { then?: () => void; needEmail?: boolean } = {}) {
   }
   const needMail = () => { if (!email.value.trim()) { say('Saisissez votre adresse e-mail.'); email.focus(); return true } return false }
   back.querySelector('.ne-x')!.addEventListener('click', close)
-  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  // fermeture par la croix ou Échap seulement (un clic à côté ne ferme plus la fenêtre)
   back.querySelectorAll<HTMLButtonElement>('.login-prov').forEach((b) => b.addEventListener('click', () => run(b, async () => {
     const r = b.dataset.p === 'google' ? await cloud.login() : await cloud.loginMicrosoft()
     if (r) done()
@@ -1301,7 +1327,7 @@ function openWallSheetModal(wallId: string) {
   back.className = 'ne-back'
   back.innerHTML = '<div class="ne-sheet ws-modal" role="dialog" aria-label="Fiche du mur"></div>'
   const close = () => back.remove()
-  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  // fermeture par la croix ou Échap seulement (un clic à côté ne ferme plus la fenêtre)
   document.body.append(back)
   renderWallSheet(back.querySelector('.ws-modal')!, wallId, close)
 }
@@ -1398,7 +1424,7 @@ async function openPhotoViewer(id: string) {
     </div></div>`
   const close = () => back.remove()
   back.querySelector('.ne-x')!.addEventListener('click', close)
-  back.addEventListener('click', (e) => { if (e.target === back) close() })
+  // fermeture par la croix ou Échap seulement (un clic à côté ne ferme plus la fenêtre)
   back.addEventListener('keydown', (e) => { if (e.key === 'Escape') close() })
   back.querySelector<HTMLInputElement>('.photo-cap')!.onchange = (e) => { ph.caption = (e.target as HTMLInputElement).value.trim() || undefined; persist(); if (viewer && tab === 'view3d') viewer.show(p, false) }
   back.querySelector<HTMLButtonElement>('.photo-del')!.onclick = async () => {
