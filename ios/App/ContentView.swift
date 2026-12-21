@@ -48,7 +48,7 @@ struct ContentView: View {
                                 symbol: "cube.transparent", color: Theme.leafDeep, shadow: Theme.skyInk)
                     }
                     .buttonStyle(.plain)
-                    .disabled(store.projects.isEmpty || !ObjectScanSupport.available)
+                    .disabled(store.projects.isEmpty || !(ObjectScanSupport.available || TurntableCamera.available))
                     .confirmationDialog("Ajouter le meuble à quel projet ?", isPresented: $pickObjectProject, titleVisibility: .visible) {
                         ForEach(store.projects.prefix(8)) { p in
                             Button(p.name) { objectTarget = p }
@@ -136,7 +136,7 @@ struct ContentView: View {
                 MeasureView()
             }
             .fullScreenCover(item: $objectTarget) { target in
-                ObjectScanView { r in
+                ObjectScanFlow { r in
                     var p = store.projects.first { $0.id == target.id } ?? target
                     store.addObject(r, to: &p)
                 }

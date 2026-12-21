@@ -152,7 +152,7 @@ struct ProjectDetailView: View {
                             Label("Scanner un meuble", systemImage: "cube.transparent").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.candySun)
-                        .disabled(!ObjectScanSupport.available)
+                        .disabled(!(ObjectScanSupport.available || TurntableCamera.available))
                         if !ObjectScanSupport.available {
                             Text("Il faut un iPhone ou iPad avec LiDAR sous iOS 17 ou plus.").font(.caption).foregroundStyle(Theme.coral)
                         }
@@ -194,7 +194,7 @@ struct ProjectDetailView: View {
             }
         }
         .fullScreenCover(isPresented: $scanningObject) {
-            ObjectScanView { r in store.addObject(r, to: &project) }
+            ObjectScanFlow { r in store.addObject(r, to: &project) }
         }
         .confirmationDialog("Supprimer ce projet ?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Supprimer", role: .destructive) {
