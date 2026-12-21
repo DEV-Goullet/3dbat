@@ -100,12 +100,12 @@ Rien à configurer dans Firebase pour l'iPhone : l'app n'a pas de compte, elle u
 
 ## 9. Relier l'iPhone à la WebApp (envoi automatique des scans)
 
-1. Sur le PC ou l'iPad : ouvrir la WebApp, « Se connecter » avec Google.
+1. Sur le PC ou l'iPad : ouvrir la WebApp, « Se connecter » (Google ou lien par e-mail).
 2. Bouton « iPhone » en haut > un QR code s'affiche.
 3. Viser le QR code avec l'appareil photo de l'iPhone > « Ouvrir dans 3DBat » > « Connecter ».
 4. L'accueil de l'app affiche « WebApp connectée ». Chaque scan enregistré arrive tout seul dans la WebApp.
 
-Fonctionnement : la WebApp crée un jeton secret dans `links/{jeton}` (lié au compte Google). L'iPhone dépose le projet en morceaux sous `links/{jeton}/scans/…` (droit d'écriture seulement). La WebApp connectée les reçoit en direct, crée ou met à jour le projet, puis efface le dépôt. « Déconnecter les iPhone liés » dans la WebApp supprime le jeton.
+Fonctionnement : la WebApp crée un jeton secret dans `links/{jeton}` (lié au compte connecté). L'iPhone dépose le projet en morceaux sous `links/{jeton}/scans/…` (droit d'écriture seulement). La WebApp connectée les reçoit en direct, crée ou met à jour le projet, puis efface le dépôt. « Déconnecter les iPhone liés » dans la WebApp supprime le jeton.
 
 ## Pièges rencontrés
 

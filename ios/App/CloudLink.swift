@@ -215,7 +215,7 @@ struct LinkStatusCard: View {
             Button("Ouvrir la WebApp") { openURL(URL(string: "https://x3dbat.web.app/")!) }
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Sur l'ordinateur ou l'iPad, ouvrez la WebApp, connectez-vous avec Google, touchez « iPhone » en haut, puis visez le QR code avec l'appareil photo de cet iPhone.")
+            Text("Sur l'ordinateur ou l'iPad, ouvrez la WebApp, connectez-vous (Google ou e-mail), touchez « iPhone » en haut, puis visez le QR code avec l'appareil photo de cet iPhone.")
         }
         .confirmationDialog("Les scans ne seront plus envoyés automatiquement.", isPresented: $confirmUnlink, titleVisibility: .visible) {
             Button("Déconnecter", role: .destructive) { link.unlink() }
