@@ -10,6 +10,7 @@ struct ScannedObjectResult {
     let size: SIMD3<Float>
 }
 
+@MainActor
 enum ObjectScanSupport {
     static var available: Bool { ObjectCaptureSession.isSupported && PhotogrammetrySession.isSupported }
 }
@@ -129,7 +130,7 @@ struct ObjectScanView: View {
 
 /// Écran de prise de vue : cadrage de l'objet, puis tour complet guidé par Object Capture.
 private struct CaptureScreen: View {
-    @ObservedObject var session: ObjectCaptureSession
+    let session: ObjectCaptureSession
     let onFinished: () -> Void
     let onCancel: () -> Void
     @State private var passDone = false
