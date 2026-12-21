@@ -1,0 +1,1 @@
+fauteuil-scanne.glb : modèle « Sheen Chair » des exemples glTF de Khronos (KhronosGroup/glTF-Sample-Assets), licence CC0 1.0. Textures réduites (512 px, WebP).

@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import type { Project, Furniture } from './types'
 import { wallFrames, floorLevel } from './arch'
 import type { P2 } from './geometry'
+import { objectMeta, objectModel, isScanType, scanId } from './objects'
 
 export interface FurnDef { type: string; label: string; icon: string; group: string; w: number; d: number; h: number; y?: number; solid?: boolean }
 
@@ -38,11 +39,17 @@ export const FURNITURE: FurnDef[] = [
   { type: 'box', label: 'Bloc libre', icon: '📦', group: 'Divers', w: 1.0, d: 0.6, h: 0.9 },
 ]
 
-export const furnDef = (type: string) => FURNITURE.find((f) => f.type === type) ?? FURNITURE[FURNITURE.length - 1]
+export const furnDef = (type: string): FurnDef => {
+  if (isScanType(type)) {
+    const o = objectMeta.get(scanId(type))
+    return { type, label: o?.name ?? 'Objet scanné', icon: '', group: 'Objets scannés', w: o?.w ?? 0.8, d: o?.d ?? 0.8, h: o?.h ?? 0.8 }
+  }
+  return FURNITURE.find((f) => f.type === type) ?? FURNITURE[FURNITURE.length - 1]
+}
 
 export function newFurniture(type: string, x: number, z: number): Furniture {
   const d = furnDef(type)
-  return { id: crypto.randomUUID(), type, x, z, w: d.w, d: d.d, h: d.h, rot: 0, y: d.y }
+  return { id: crypto.randomUUID(), type, x, z, w: d.w, d: d.d, h: d.h, rot: 0, y: d.y, ...(isScanType(type) ? { label: d.label } : {}) }
 }
 
 /** Convertit les objets reconnus par le scan en mobilier modifiable (une seule fois). */
@@ -111,7 +118,16 @@ export function furniturePlanSvg(f: Furniture, o: { sel?: boolean; ids?: boolean
   const E = (cx: number, cy: number, rx: number, ry: number, extra = '') => `<ellipse cx="${n2(cx)}" cy="${n2(cy)}" rx="${n2(rx)}" ry="${n2(ry)}" ${extra}/>`
   let s = ''
   const tint = (c: string) => (o.print ? '#fff' : c)
-  switch (f.type) {
+  if (isScanType(f.type)) {
+    const meta = objectMeta.get(scanId(f.type))
+    const ol = meta?.outline
+    if (meta && !ol) void objectModel(meta.id, 1, 1, 1)
+    const pts = ol && ol.length >= 3 ? ol.map(([x, z]) => `${n2(x * W)},${n2(z * D)}`).join(' ') : null
+    s += pts ? `<polygon points="${pts}" fill="${tint('#fde7c8')}" stroke="${o.print ? '#333' : '#b45309'}"/>` : R(x0, z0, W, D, `fill="${tint('#fde7c8')}" stroke="${o.print ? '#333' : '#b45309'}"`, Math.min(W, D) * 0.15)
+    // petit cube : objet scanné en 3D
+    const k = Math.min(W, D, 0.5) * 0.28
+    if (!o.print) s += `<g stroke="#b45309" stroke-width="${n2(k * 0.09)}" fill="none" stroke-linejoin="round"><path d="M0 ${n2(-k)} L${n2(k * 0.87)} ${n2(-k / 2)} L${n2(k * 0.87)} ${n2(k / 2)} L0 ${n2(k)} L${n2(-k * 0.87)} ${n2(k / 2)} L${n2(-k * 0.87)} ${n2(-k / 2)} Z M0 0 L0 ${n2(k)} M0 0 L${n2(k * 0.87)} ${n2(-k / 2)} M0 0 L${n2(-k * 0.87)} ${n2(-k / 2)}"/></g>`
+  } else switch (f.type) {
     case 'sofa': case 'armchair': {
       const arm = Math.min(0.2, W * 0.12), back = Math.min(0.22, D * 0.25)
       s += R(x0, z0, W, D, `fill="${tint('#dbeafe')}"`, 0.06)
@@ -228,7 +244,11 @@ export function furnitureObject(f: Furniture): THREE.Group {
   const legs = (w: number, d: number, h: number, color: string, t = 0.04) => {
     for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(t, h, t, i * (w / 2 - t), 0, j * (d / 2 - t), color)
   }
-  switch (f.type) {
+  if (isScanType(f.type)) {
+    // volume d'attente, remplacé par le modèle scanné dès qu'il est chargé
+    const ph = box(W, H, D, 0, 0, 0, '#f59e0b', { opacity: 0.25 })
+    objectModel(scanId(f.type), W, H, D).then((m) => { if (m) { g.remove(ph); g.add(m) } })
+  } else switch (f.type) {
     case 'sofa': case 'armchair': {
       const arm = Math.min(0.2, W * 0.12), back = Math.min(0.22, D * 0.25), seatH = H * 0.5
       box(W, 0.12, D, 0, 0, 0, '#1e3a8a')

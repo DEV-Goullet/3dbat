@@ -3,6 +3,7 @@ import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
+import { adoptObject } from './objects'
 import { nearestWall, wallFrames, floorLevel } from './arch'
 
 export type Tool =
@@ -189,6 +190,7 @@ export class PlanEditor {
     }
     if (t.kind === 'furniture') {
       const f = newFurniture(t.type, w.x, w.z)
+      adoptObject(p, t.type)
       if (!e.shiftKey) snapFurniture(p, f)
       p.furniture = [...(p.furniture ?? []), f]
       this.setTool({ kind: 'select' })

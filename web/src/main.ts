@@ -14,6 +14,7 @@ import { FURNITURE, furnDef, ensureFurniture, newFurniture, furniturePlanSvg } f
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
+import { setOnOutline, registerObjects, stashObjects, uploadMissingObjects, importGLB, library } from './objects'
 import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
@@ -28,9 +29,12 @@ import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
+const cmR = (v: number) => Math.round(v * 100)
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 
 let projects: Project[] = loadProjects().filter((p) => !isStaleDemo(p))
+registerObjects(projects)
+setOnOutline(() => { thumbCache.clear(); editor?.render(); renderTools(); persist() })
 projects.forEach(ensureFurniture)
 // Démo : la plante était posée devant la porte du séjour
 for (const p of projects) if (p.id === DEMO_ID) for (const f of p.furniture ?? []) if (f.type === 'plant' && Math.abs(f.x - 6.55) < 0.01 && Math.abs(f.z - 4.0) < 0.01) f.z = 0.45
@@ -129,6 +133,7 @@ async function syncAll() {
     saveProjects(projects)
     mergeSettings(cloud.cloudSettings)
     uploadMissingMeshes(projects).catch(() => {})
+    uploadMissingObjects(projects).catch(() => {})
     uploadMissingPhotos(projects.flatMap((x) => (x.photos ?? []).map((ph) => ph.id))).catch(() => {})
     if (!current() && projects.length) currentId = projects[0].id
     renderProjectSelect()
@@ -155,6 +160,7 @@ cloud.onUser((u) => {
 async function receiveScan(raw: unknown, name: string) {
   const p = validateProject(raw)
   await stashMesh(p).catch(() => { delete p.mesh })
+  await stashObjects(p).catch(() => {})
   ensureFurniture(p)
   const now = new Date().toISOString()
   p.updatedAt = now
@@ -170,8 +176,11 @@ async function receiveScan(raw: unknown, name: string) {
       const ids = new Set((old.niches ?? []).map((n) => n.id))
       const add = (p.niches ?? []).filter((n) => !ids.has(n.id) && old.rooms.some((r) => r.walls.some((w) => w.id === n.wallId)))
       old.niches = [...(old.niches ?? []), ...add]
+      const oids = new Set((old.objects ?? []).map((o) => o.id))
+      const addO = (p.objects ?? []).filter((o) => !oids.has(o.id))
+      old.objects = [...(old.objects ?? []), ...addO]
       old.updatedAt = now
-      msg = add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
+      msg = addO.length ? `${addO.length} objet${addO.length > 1 ? 's' : ''} scanné${addO.length > 1 ? 's' : ''} reçu${addO.length > 1 ? 's' : ''} pour « ${old.name} » : à poser depuis Mobilier, Objets scannés` : add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
     }
   } else projects.unshift(p)
   const target = projects.find((x) => x.id === p.id)!
@@ -396,6 +405,8 @@ $('#addFab').addEventListener('click', () => {
       </div>
       <div class="ne-step">Une pièce</div>
       <div class="add-grid"><button data-add="room">${ic('square', 22)}Dessiner une pièce</button><button data-add="photo">${ic('camera', 22)}Photo</button></div>
+      <div class="ne-step">Objets scannés</div>
+      <div class="add-grid">${library().map((o) => `<button data-add="furniture" data-type="scan:${o.id}">${furnThumb(`scan:${o.id}`)}${esc(o.name)}</button>`).join('')}<button data-add="glb">${ic('upload', 22)}Importer un GLB</button></div>
       ${groups.map((g) => `<div class="ne-step">${esc(g)}</div><div class="add-grid">${FURNITURE.filter((f) => f.group === g).map((f) => `<button data-add="furniture" data-type="${f.type}">${furnThumb(f.type)}${esc(f.label)}</button>`).join('')}</div>`).join('')}
     </div></div>`
   const close = () => back.remove()
@@ -407,6 +418,7 @@ $('#addFab').addEventListener('click', () => {
     if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening' })
     else if (k === 'furniture') editor.setTool({ kind: 'furniture', type: b.dataset.type! })
     else if (k === 'photo') { close(); pickPhoto(); return }
+    else if (k === 'glb') { close(); pickGLB(); return }
     else editor.setTool({ kind: k as 'room' | 'niche' })
     renderTools()
     updateHint()
@@ -431,6 +443,7 @@ const onImport = async (e: Event) => {
   try {
     const p = validateProject(JSON.parse(await file.text()))
     await stashMesh(p).catch(() => { delete p.mesh })
+    await stashObjects(p).catch(() => {})
     addProject(p)
     const big = p.rooms.length === 1 && (roomMetrics(p.rooms[0]).floorArea ?? 0) > 30
     if (big || p.meshInfo) setTimeout(() => alert([
@@ -456,6 +469,7 @@ document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
 )
 
 function refreshTab() {
+  registerObjects(projects)
   const p = current()
   if (tab === 'plan') { editor.render() }
   if (tab === 'view3d') {
@@ -531,6 +545,8 @@ function renderTools() {
       <label>Cloisons<input id="wInt" type="number" min="3" max="50" step="1" value="${Math.round((st.wallInt ?? 0.1) * 100)}"> cm</label></div>
       <p class="note">Touchez un mur pour lui donner sa propre épaisseur.</p>` : ''}
       <div class="group-title">Mobilier</div>`
+    html += `<div class="sub-title">Objets scannés</div><div class="furn-grid">${library().map((o) => `<button class="ftool ${active('furniture', `scan:${o.id}`)}" data-kind="furniture" data-type="scan:${o.id}" title="${esc(o.name)} · ${cmR(o.w)} × ${cmR(o.d)} cm, h ${cmR(o.h)} cm">${furnThumb(`scan:${o.id}`)}<span class="fl">${esc(o.name)}</span></button>`).join('')}<button class="ftool scan-import" data-kind="glb" title="Importer un modèle 3D (GLB) depuis l'ordinateur">${ic('upload', 22)}<span class="fl">Importer un GLB</span></button></div>
+      ${library().length ? '' : `<p class="note">Scannez un meuble avec l'app iPhone (fiche du projet, « Scanner un meuble ») : il apparaît ici à sa vraie taille.</p>`}`
     let grp = ''
     for (const d of FURNITURE) {
       if (d.group !== grp) { if (grp) html += '</div>'; grp = d.group; html += `<div class="sub-title">${grp}</div><div class="furn-grid">` }
@@ -551,6 +567,7 @@ function renderTools() {
       const kind = b.dataset.kind!
       if (kind === 'select') editor.setTool({ kind: 'select' })
       else if (kind === 'photo') { pickPhoto(); return }
+      else if (kind === 'glb') { pickGLB(); return }
       else if (kind === 'room' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
       else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening' })
       else if (kind === 'furniture') editor.setTool({ kind, type: b.dataset.type! })
@@ -691,7 +708,8 @@ function renderInspector() {
     const scanned = p.rooms.some((r) => r.objects.some((o) => o.id === fu.id))
     const fixed = ['counter', 'cooktop_unit', 'kitchen_sink', 'wall_cabinet', 'fridge', 'island', 'bathtub', 'shower', 'wc', 'washbasin'].includes(fu.type)
     host.innerHTML = `<h4>${ic('box')}${esc(fu.label || def.label)}</h4>
-      <p class="note tag">${fixed ? 'Équipement fixe' : 'Meuble'}${scanned ? ' repéré par le scan' : ''}</p>
+      <p class="note tag">${fu.type.startsWith('scan:') ? 'Objet scanné en 3D' : fixed ? 'Équipement fixe' : 'Meuble'}${scanned ? ' repéré par le scan' : ''}</p>
+      ${fu.type.startsWith('scan:') && (Math.abs(fu.w - def.w) > 0.005 || Math.abs(fu.d - def.d) > 0.005 || Math.abs(fu.h - def.h) > 0.005) ? `<button id="fReal" class="btn">Revenir à la taille réelle (${cmR(def.w)} × ${cmR(def.d)} × ${cmR(def.h)} cm)</button>` : ''}
       <p class="note">Il ne compte ni dans les surfaces ni dans les murs. Touchez l'œil en haut du plan pour masquer tout le mobilier.</p>
       <div class="grid2">
         <label>Largeur (cm)<input id="fW" type="number" value="${cm(fu.w)}"></label>
@@ -711,6 +729,8 @@ function renderInspector() {
     $<HTMLInputElement>('#fL').onchange = (e) => { fu.label = (e.target as HTMLInputElement).value || undefined; persist(); renderInspector() }
     $('#fRot').onclick = () => { editor.rotateSelected(90); renderInspector() }
     $('#fDup').onclick = () => editor.duplicateSelected()
+    const real = document.querySelector<HTMLButtonElement>('#fReal')
+    if (real) real.onclick = () => { fu.w = def.w; fu.d = def.d; fu.h = def.h; persist(); editor.render(); renderInspector() }
   } else if (sec) {
     host.innerHTML = `<h4>${ic('scissors')}${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</h4>
       <label>Nom <input id="sN" value="${esc(sec.name)}"></label>
@@ -1317,6 +1337,31 @@ function wallInfoTable(p: Project) {
 // ---------- Photos épinglées ----------
 
 /** Choisit une photo (appareil photo ou galerie), puis on touche le plan pour l'épingler. */
+function pickGLB() {
+  const p = current()
+  if (!p) return
+  const inp = document.createElement('input')
+  inp.type = 'file'
+  inp.accept = '.glb,model/gltf-binary'
+  inp.onchange = async () => {
+    const file = inp.files?.[0]
+    if (!file) return
+    try {
+      const o = await importGLB(p, file)
+      persist()
+      thumbCache.delete(`scan:${o.id}`)
+      document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')?.click()
+      editor.setTool({ kind: 'furniture', type: `scan:${o.id}` })
+      renderTools()
+      updateHint()
+      toast(`« ${o.name} » importé : ${cmR(o.w)} × ${cmR(o.d)} cm, hauteur ${cmR(o.h)} cm. Touchez le plan pour le poser.`, null, 'box', 8000)
+    } catch {
+      alert("Ce fichier n'a pas pu être lu. Utilisez un modèle GLB (glTF binaire), en mètres.")
+    }
+  }
+  inp.click()
+}
+
 function pickPhoto() {
   const inp = document.createElement('input')
   inp.type = 'file'

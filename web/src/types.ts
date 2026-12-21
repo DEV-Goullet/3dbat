@@ -136,6 +136,8 @@ export interface Project {
   /** maillage LiDAR brut envoyé par l'app (coordonnées monde) ; rangé à part dans IndexedDB à l'import */
   mesh?: MeshData | null
   meshInfo?: { triangles: number; vertices: number } | null
+  /** objets scannés (Object Capture) : modèles GLB rangés à part, par identifiant */
+  objects?: ScanObject[]
   /** épaisseur imposée par mur (id du mur -> m) */
   wallThickness?: Record<string, number>
   /** composition et état de chaque mur, renseignés par l'utilisateur (id du mur -> fiche) */
@@ -281,3 +283,16 @@ export interface WallInfo {
 }
 
 export interface Photo { id: string; x: number; z: number; caption?: string; at: string }
+
+/** Objet scanné en 3D : dimensions réelles (m), contour vu de dessus normalisé (-0.5..0.5). */
+export interface ScanObject {
+  id: string
+  name: string
+  w: number
+  h: number
+  d: number
+  createdAt?: string
+  outline?: [number, number][]
+  /** modèle GLB en base64, seulement dans le JSON reçu de l'iPhone */
+  glb?: string
+}

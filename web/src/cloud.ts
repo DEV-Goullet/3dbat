@@ -5,7 +5,7 @@ import {
   getAuth, GoogleAuthProvider, OAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut,
   signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendSignInLinkToEmail,
   isSignInWithEmailLink, signInWithEmailLink, linkWithCredential, type AuthCredential, type AuthProvider, onAuthStateChanged, type User } from 'firebase/auth'
-import { getFirestore, collection, doc, getDocs, setDoc, deleteDoc, serverTimestamp, query, where, onSnapshot, type Unsubscribe } from 'firebase/firestore'
+import { getFirestore, collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp, query, where, onSnapshot, type Unsubscribe } from 'firebase/firestore'
 import type { Project } from './types'
 
 const firebaseConfig = {
@@ -140,6 +140,8 @@ const col = (uid: string) => collection(db, 'users', uid, 'projects')
 // Documents spéciaux rangés dans la même collection (les règles n'autorisent qu'elle) :
 // _settings (entreprise et prix), _mesh_{id} et _mesh_{id}_{n} (maillage LiDAR compressé).
 export const cloudMeshes = new Set<string>()
+/** modèles d'objets scannés présents dans le compte (_obj_{id}) */
+export const cloudObjects = new Set<string>()
 /** photos du compte (document _photo_{id}, image JPEG en data URL) */
 export const cloudPhotos = new Map<string, string>()
 export let cloudSettings: { at: string; data: unknown } | null = null
@@ -154,6 +156,8 @@ export async function fetchProjects(): Promise<Project[]> {
     if (d.id === '_settings') { cloudSettings = { at: d.get('at') as string, data: JSON.parse(d.get('json') as string) }; continue }
     const ph = /^_photo_(.+)$/.exec(d.id)
     if (ph) { cloudPhotos.set(ph[1], d.get('d') as string); continue }
+    const ob = /^_obj_([^_]+)$/.exec(d.id)
+    if (ob) { if (d.get('parts') !== undefined) cloudObjects.add(ob[1]); continue }
     const mm = /^_mesh_(.+)$/.exec(d.id)
     if (mm) { if (d.get('parts') !== undefined) cloudMeshes.add(mm[1]); continue }
     if (d.id.startsWith('_')) continue
@@ -219,6 +223,27 @@ export async function fetchMesh(id: string): Promise<{ positions: Float32Array; 
   const positions = new Float32Array(raw.buffer.slice(8, 8 + head[0] * 4))
   const indices = new Uint32Array(raw.buffer.slice(8 + head[0] * 4, 8 + head[0] * 4 + head[1] * 4))
   return { positions, indices }
+}
+
+/** Modèle GLB d'un objet scanné, découpé en morceaux de 900 ko. */
+export async function pushObject(id: string, bytes: Uint8Array) {
+  if (!user) return
+  const b64 = toB64(bytes)
+  const parts = Math.max(1, Math.ceil(b64.length / MESH_CHUNK))
+  if (parts > 30) return
+  for (let i = 0; i < parts; i++) await setDoc(doc(col(user.uid), `_obj_${id}_${i}`), { d: b64.slice(i * MESH_CHUNK, (i + 1) * MESH_CHUNK) })
+  await setDoc(doc(col(user.uid), `_obj_${id}`), { parts, savedAt: serverTimestamp() })
+  cloudObjects.add(id)
+}
+
+export async function fetchObject(id: string): Promise<Uint8Array | null> {
+  if (!user) return null
+  const meta = await getDoc(doc(col(user.uid), `_obj_${id}`))
+  if (!meta.exists()) return null
+  const parts = meta.get('parts') as number
+  const docs = await Promise.all(Array.from({ length: parts }, (_, i) => getDoc(doc(col(user!.uid), `_obj_${id}_${i}`))))
+  if (docs.some((d) => !d.exists())) return null
+  return fromB64(docs.map((d) => d.get('d') as string).join(''))
 }
 
 async function removeMesh(id: string) {

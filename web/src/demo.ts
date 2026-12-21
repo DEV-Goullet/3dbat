@@ -1,4 +1,4 @@
-import type { Project, Room, Equipment, Furniture, Network, LayerKind } from './types'
+import type { Project, Room, Equipment, Furniture, Network, LayerKind, ScanObject } from './types'
 import { makeSurface, type P2 } from './geometry'
 import { furnDef } from './furniture'
 import { isExterior, saveWallInfo } from './wallinfo'
@@ -39,6 +39,14 @@ function room(name: string, pts: [number, number][], h: number, o: { doors?: Op[
 export const DEMO_ID = 'demo-loft-v1'
 export const OLD_DEMO_NAME = 'Démo : appartement 2 pièces'
 
+/** Fauteuil « scanné » de la démo (modèle Sheen Chair des exemples glTF de Khronos, CC0). */
+export const DEMO_CHAIR: ScanObject = { id: 'demo-fauteuil', name: 'Fauteuil velours', w: 0.827, h: 0.686, d: 0.57, createdAt: '2026-12-21T00:00:00.000Z', outline: [[-0.5,0.254],[-0.493,0.13],[-0.472,-0.094],[-0.461,-0.161],[-0.417,-0.384],[-0.377,-0.444],[-0.337,-0.459],[-0.253,-0.479],[-0.181,-0.49],[-0.047,-0.499],[0.049,-0.499],[0.141,-0.494],[0.221,-0.485],[0.314,-0.466],[0.379,-0.443],[0.42,-0.382],[0.465,-0.141],[0.478,-0.043],[0.498,0.195],[0.5,0.278],[0.495,0.321],[0.477,0.368],[0.452,0.395],[0.412,0.426],[0.358,0.454],[0.285,0.48],[0.164,0.495],[0.021,0.5],[-0.068,0.499],[-0.164,0.495],[-0.284,0.48],[-0.357,0.454],[-0.41,0.427],[-0.452,0.395],[-0.487,0.347],[-0.499,0.296]] }
+function demoObjects(p: Project) {
+  if ((p.objects ?? []).some((o) => o.id === DEMO_CHAIR.id)) return false
+  p.objects = [...(p.objects ?? []), { ...DEMO_CHAIR }]
+  return true
+}
+
 export function demoProject(): Project {
   const f = (type: string, x: number, z: number, rot = 0, o: Partial<Furniture> = {}): Furniture => {
     const d = furnDef(type)
@@ -71,7 +79,7 @@ export function demoProject(): Project {
     f('rug', 3.5, 1.75, 0, { w: 2.2, d: 1.6 }),
     f('coffee_table', 3.5, 1.65),
     f('sofa', 3.5, 2.75, 180),
-    f('armchair', 5.4, 1.7, 90),
+    f(`scan:${DEMO_CHAIR.id}`, 5.4, 1.7, 90, { w: DEMO_CHAIR.w, d: DEMO_CHAIR.d, h: DEMO_CHAIR.h, label: DEMO_CHAIR.name }),
     f('plant', 6.55, 0.45),
     f('dining_table', 1.95, 5.85),
     f('bookshelf', 0.18, 5.8, -90),
@@ -134,6 +142,7 @@ export function demoProject(): Project {
     sections: [],
   }
   demoWallInfo(p)
+  demoObjects(p)
   return p
 }
 
@@ -214,11 +223,13 @@ export function upgradeDemo(p: Project) {
   // meubles qui gênaient une porte ou un passage
   const near = (f: Furniture, x: number, z: number) => Math.abs(f.x - x) < 0.01 && Math.abs(f.z - z) < 0.01
   let changed = demoWallInfo(p)
+  if (demoObjects(p)) changed = true
   const furn = p.furniture ?? []
   const keep = furn.filter((f) => !(f.type === 'island' && near(f, 5.0, 5.45)))
   if (keep.length !== furn.length) { p.furniture = keep; changed = true }
   for (const f of p.furniture ?? []) {
     if (f.type === 'fridge' && near(f, 6.67, 5.0)) { f.z = 5.6; changed = true }
+    if (f.type === 'armchair' && near(f, 5.4, 1.7)) { Object.assign(f, { type: `scan:${DEMO_CHAIR.id}`, w: DEMO_CHAIR.w, d: DEMO_CHAIR.d, h: DEMO_CHAIR.h, label: DEMO_CHAIR.name }); changed = true }
     if (f.type === 'wardrobe' && near(f, 9.7, 2.2)) { f.z = 1.9; changed = true }
     if (f.type === 'wardrobe' && near(f, 7.95, 6.68)) { Object.assign(f, { x: 7.23, z: 5.9, rot: -90, w: 0.8, d: 0.45, label: 'Placard' }); changed = true }
   }
