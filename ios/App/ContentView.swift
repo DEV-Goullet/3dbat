@@ -6,6 +6,8 @@ struct ContentView: View {
     @EnvironmentObject private var store: ProjectStore
     @State private var scanning = false
     @State private var measuring = false
+    @State private var pickObjectProject = false
+    @State private var objectTarget: Bat3DProject?
 
     var body: some View {
         NavigationStack {
@@ -36,6 +38,23 @@ struct ContentView: View {
                                 symbol: "ruler.fill", color: Theme.sun, shadow: Theme.sunDeep)
                     }
                     .buttonStyle(.plain)
+
+                    Button {
+                        if store.projects.count == 1 { objectTarget = store.projects.first }
+                        else { pickObjectProject = true }
+                    } label: {
+                        BigTile(title: "Scanner un meuble",
+                                subtitle: store.projects.isEmpty ? "Scannez d'abord une pièce" : "En 3D, pour le placer dans un projet",
+                                symbol: "cube.transparent", color: Theme.leafDeep, shadow: Theme.skyInk)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.projects.isEmpty || !ObjectScanSupport.available)
+                    .confirmationDialog("Ajouter le meuble à quel projet ?", isPresented: $pickObjectProject, titleVisibility: .visible) {
+                        ForEach(store.projects.prefix(8)) { p in
+                            Button(p.name) { objectTarget = p }
+                        }
+                        Button("Annuler", role: .cancel) {}
+                    }
 
                     LinkStatusCard()
 
@@ -115,6 +134,12 @@ struct ContentView: View {
             }
             .fullScreenCover(isPresented: $measuring) {
                 MeasureView()
+            }
+            .fullScreenCover(item: $objectTarget) { target in
+                ObjectScanView { r in
+                    var p = store.projects.first { $0.id == target.id } ?? target
+                    store.addObject(r, to: &p)
+                }
             }
         }
     }
