@@ -7,7 +7,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
-import { doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
+import { claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
@@ -407,6 +407,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
   const mats = [wallMat, wallMat, capMat, wallMat, wallMat, wallMat]
   const doorMat = new THREE.MeshStandardMaterial({ color: 0xc9a27e, roughness: 0.6 })
   const frameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x8f6340, roughness: 0.85 })
   const newDoorMat = new THREE.MeshStandardMaterial({ color: 0xf4f3ef, roughness: 0.35 })
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x9cc9d0, transparent: true, opacity: 0.35, roughness: 0.05 })
   const sillMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.6 })
@@ -537,6 +538,13 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
         boxOn(pc, sg.s0, sg.s0 + 0.04, 0, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
         boxOn(pc, sg.s1 - 0.04, sg.s1, 0, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
         boxOn(pc, sg.s0, sg.s1, y1 - 0.04, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
+      } else {
+        const cl = claustraOf(p, op.id)
+        if (cl) {
+          if (cl.base > 0.01) boxOn(pc, sg.s0, sg.s1, y0, y0 + cl.base, mats, pc.off0, pc.off1, true)
+          const d = Math.min(0.14, Math.abs(pc.off1 - pc.off0)) / 2
+          for (const ps of claustraPosts(sg.s0, sg.s1, cl.posts)) boxOn(pc, ps.s - ps.w / 2, ps.s + ps.w / 2, y0 + cl.base, y1, postMat, mid - d, mid + d)
+        }
       }
     }
   }

@@ -463,6 +463,7 @@ $('#addFab').addEventListener('click', () => {
         <button data-add="opening" data-cat="window">${ic('window', 22)}Fenêtre</button>
         <button data-add="opening" data-cat="door">${ic('door', 22)}Porte</button>
         <button data-add="opening" data-cat="opening">${ic('bay', 22)}Baie libre</button>
+        <button data-add="opening" data-cat="opening" data-posts="4">${ic('claustra', 22)}Claustra (poteaux)</button>
         <button data-add="niche">${ic('niche', 22)}Niche</button>
       </div>
       <div class="ne-step">Une pièce</div>
@@ -477,7 +478,7 @@ $('#addFab').addEventListener('click', () => {
   back.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((b) => b.addEventListener('click', () => {
     document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')?.click()
     const k = b.dataset.add!
-    if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening' })
+    if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening', posts: b.dataset.posts ? +b.dataset.posts : undefined })
     else if (k === 'furniture') editor.setTool({ kind: 'furniture', type: b.dataset.type! })
     else if (k === 'photo') { close(); pickPhoto(); return }
     else if (k === 'glb') { close(); pickGLB(); return }
@@ -596,7 +597,8 @@ function renderTools() {
       <div class="tool-row">
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'door' ? 'active' : ''}" data-kind="opening" data-cat="door">${ic('door', 16)}Porte</button>
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'window' ? 'active' : ''}" data-kind="opening" data-cat="window">${ic('window', 16)}Fenêtre</button>
-        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'opening' ? 'active' : ''}" data-kind="opening" data-cat="opening">${ic('bay', 16)}Baie</button>
+        <button class="tool ${active('opening') && (t as { cat?: string; posts?: number }).cat === 'opening' && !(t as { posts?: number }).posts ? 'active' : ''}" data-kind="opening" data-cat="opening">${ic('bay', 16)}Baie</button>
+        <button class="tool ${active('opening') && (t as { posts?: number }).posts ? 'active' : ''}" data-kind="opening" data-cat="opening" data-posts="4">${ic('claustra', 16)}Claustra</button>
         <button class="tool ${active('niche')}" data-kind="niche" title="Renfoncement creusé dans un mur">${ic('niche', 16)}Niche</button>
       </div>
       ${current()?.meshInfo ? `<button class="tool lidar-btn" id="lidarDetect"><span class="sym accent">${ic('sparkles')}</span>Détecter niches et corniches</button>` : ''}
@@ -631,7 +633,7 @@ function renderTools() {
       else if (kind === 'photo') { pickPhoto(); return }
       else if (kind === 'glb') { pickGLB(); return }
       else if (kind === 'room' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
-      else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening' })
+      else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening', posts: b.dataset.posts ? +b.dataset.posts : undefined })
       else if (kind === 'furniture') editor.setTool({ kind, type: b.dataset.type! })
       else editor.setTool({ kind: kind as 'equipment' | 'network', type: b.dataset.type!, layer: layer as LayerKind })
       renderTools()
@@ -866,20 +868,27 @@ function renderInspector() {
     const o = [...opRoom.doors, ...opRoom.windows, ...opRoom.openings].find((x) => x.id === id)!
     const fy = Math.min(...p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2)))
     const bottom = o.transform[13] - o.height / 2 - fy
-    const title = o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : ic('bay') + 'Baie libre'
     const props = (p.openingProps ??= {})[id] ?? {}
+    const isCl = o.category === 'opening' && !!props.posts
+    const title = o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : isCl ? ic('claustra') + 'Claustra (poteaux bois)' : ic('bay') + 'Baie libre'
     host.innerHTML = `<h4>${title}</h4>
       <div class="grid2">
         <label>Largeur (cm)<input id="oW" type="number" value="${cm(o.width)}"></label>
         <label>Hauteur (cm)<input id="oH" type="number" value="${cm(o.height)}"></label>
         ${o.category === 'window' ? `<label>Allège (cm)<input id="oB" type="number" value="${cm(bottom)}"></label>` : ''}
+        ${isCl ? `<label>Poteaux<input id="oN" type="number" min="1" max="30" value="${props.posts}"></label><label>Muret (cm)<input id="oM" type="number" min="0" value="${cm(props.base ?? 0)}"></label>` : ''}
       </div>
+      ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
       ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>` : ''}
       <button id="insDel" class="danger">Supprimer</button>`
     const setY = (b: number, h: number) => { o.height = h; o.transform[13] = fy + b + h / 2 }
     num('#oW', (v) => { o.width = Math.max(0.3, v / 100) })
     num('#oH', (v) => setY(bottom, Math.max(0.2, v / 100)))
     num('#oB', (v) => setY(Math.max(0, v / 100), o.height))
+    num('#oN', (v) => { p.openingProps![id] = { ...props, posts: Math.max(1, Math.min(30, Math.round(v))) } })
+    num('#oM', (v) => { p.openingProps![id] = { ...props, base: Math.max(0, Math.min(o.height - 0.2, v / 100)) } })
+    const clb = host.querySelector<HTMLButtonElement>('#oCl')
+    if (clb) clb.onclick = () => { p.openingProps![id] = { ...props, posts: isCl ? undefined : 4 }; persist(); editor.render(); renderInspector() }
     const hb = host.querySelector<HTMLButtonElement>('#oHinge')
     if (hb) hb.onclick = () => { p.openingProps![id] = { ...props, hinge: props.hinge === 'end' ? 'start' : 'end' }; persist(); editor.render(); renderInspector() }
     const sb = host.querySelector<HTMLButtonElement>('#oSide')

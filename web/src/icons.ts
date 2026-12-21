@@ -5,13 +5,13 @@ import {
   Building2, Rotate3d, Footprints, Camera, Waypoints, Eye, Pencil, Split, ArrowLeftRight, RefreshCw, Printer, FileBox, Save,
   X, ChevronDown, Check, BrickWall, Smartphone, Grid2x2, ScanLine, DraftingCompass, Cuboid, Spline, FileDown, Layers, Frame,
   FlipHorizontal2, Cloud, PencilRuler, EyeOff, Sofa, ReceiptEuro, Briefcase, PaintRoller, Hammer, ClipboardList,
-  Mail, Link,
+  Mail, Link, Columns4,
 } from 'lucide'
 
 type Node = [string, Record<string, string | number>][]
 const ICONS: Record<string, Node> = {
   upload: Upload, plus: Plus, house: House, trash: Trash2, user: User, logout: LogOut, pen: PenTool, box: Box, scissors: Scissors,
-  calc: Calculator, download: Download, pointer: MousePointer2, square: Square, door: DoorOpen, window: AppWindow, bay: RectangleHorizontal,
+  calc: Calculator, download: Download, pointer: MousePointer2, square: Square, door: DoorOpen, window: AppWindow, bay: RectangleHorizontal, claustra: Columns4,
   niche: SquareDashed, sparkles: Sparkles, ruler: Ruler, undo: Undo2, redo: Redo2, zoomIn: ZoomIn, zoomOut: ZoomOut, fit: Maximize,
   zap: Zap, drop: Droplet, building: Building2, orbit: Rotate3d, walk: Footprints, camera: Camera, network: Waypoints, eye: Eye,
   pencil: Pencil, split: Split, flip: ArrowLeftRight, refresh: RefreshCw, print: Printer, filebox: FileBox, save: Save, x: X,

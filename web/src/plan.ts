@@ -13,7 +13,7 @@ export type Tool =
   | { kind: 'furniture'; type: string }
   | { kind: 'section' }
   | { kind: 'room' }
-  | { kind: 'opening'; cat: 'door' | 'window' | 'opening' }
+  | { kind: 'opening'; cat: 'door' | 'window' | 'opening'; posts?: number }
   | { kind: 'measure' }
   | { kind: 'niche' }
   | { kind: 'photo'; id: string }
@@ -232,7 +232,7 @@ export class PlanEditor {
     if (t.kind === 'opening') {
       const nw = nearestWall(p, w, 0.8)
       if (!nw) return
-      const spec = t.cat === 'door' ? { w: 0.83, h: 2.04, b: 0 } : t.cat === 'window' ? { w: 1.2, h: 1.25, b: 0.95 } : { w: 0.9, h: 2.1, b: 0 }
+      const spec = t.cat === 'door' ? { w: 0.83, h: 2.04, b: 0 } : t.cat === 'window' ? { w: 1.2, h: 1.25, b: 0.95 } : t.posts ? { w: 1.5, h: 9, b: 0 } : { w: 0.9, h: 2.1, b: 0 }
       const f = nw.f
       const sw = Math.min(spec.w, f.L - 0.1)
       const s0 = Math.max(0.05, Math.min(f.L - sw - 0.05, nw.s - sw / 2))
@@ -243,6 +243,7 @@ export class PlanEditor {
       if (t.cat === 'door') room.doors.push(surf)
       else if (t.cat === 'window') room.windows.push(surf)
       else room.openings.push(surf)
+      if (t.posts) (p.openingProps ??= {})[surf.id] = { posts: t.posts }
       this.setTool({ kind: 'select' })
       this.onToolDone()
       this.select(surf.id)

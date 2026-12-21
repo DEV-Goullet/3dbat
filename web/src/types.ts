@@ -112,6 +112,10 @@ export interface Section {
 export interface OpeningProps {
   hinge?: 'start' | 'end'
   out?: boolean
+  /** claustra : nombre de poteaux bois dans une baie libre (on voit au travers) */
+  posts?: number
+  /** claustra : hauteur du muret sous les poteaux (m) */
+  base?: number
 }
 
 export interface Project {

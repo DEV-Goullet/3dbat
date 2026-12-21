@@ -1,7 +1,7 @@
 import type { Project, Room, Network, Equipment } from './types'
 import { defaultSettings, netDef } from './types'
 import { polygonArea, polylineLength, ceilingHeight } from './geometry'
-import { wallPieces } from './arch'
+import { claustraOf, wallPieces } from './arch'
 
 export interface RoomMetrics {
   floorArea: number | null
@@ -177,7 +177,7 @@ export function joinery(p: Project): JoineryRow[] {
     count[k]++
     rows.push({
       ref: `${k === 'door' ? 'P' : k === 'window' ? 'F' : 'B'}${count[k]}`,
-      kind: k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : 'Baie libre',
+      kind: k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : claustraOf(p, sg.op.id) ? `Claustra (${claustraOf(p, sg.op.id)!.posts} poteaux bois)` : 'Baie libre',
       room: room?.name ?? '',
       w: sg.s1 - sg.s0, h: sg.op.y1 - sg.op.y0, sill: Math.max(0, sg.op.y0),
       where: pc.ext ? 'extérieur' : 'cloison',

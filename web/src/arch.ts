@@ -356,12 +356,26 @@ export function doorOutById(p: Project, id: string): boolean {
   return !!p.openingProps?.[id]?.out
 }
 
+/** Claustra (baie libre garnie de poteaux bois) : nombre de poteaux et hauteur du muret, ou null. */
+export function claustraOf(p: Project, id: string): { posts: number; base: number } | null {
+  const pr = p.openingProps?.[id]
+  return pr?.posts ? { posts: Math.max(1, Math.round(pr.posts)), base: Math.max(0, pr.base ?? 0) } : null
+}
+
+/** Position (abscisse sur le mur) et largeur des poteaux d'une claustra, répartis avec des vides égaux. */
+export function claustraPosts(s0: number, s1: number, n: number): { s: number; w: number }[] {
+  const w = Math.min(0.14, ((s1 - s0) / n) * 0.6)
+  const gap = (s1 - s0 - n * w) / (n + 1)
+  return Array.from({ length: n }, (_, i) => ({ s: s0 + gap * (i + 1) + w * i + w / 2, w }))
+}
+
 /** Meubles posés dans le débattement d'une porte ou d'une baie (des deux côtés du mur). */
 export function doorBlockers(p: Project): { furn: string; op: string }[] {
   const out: { furn: string; op: string }[] = []
   const furn = (p.furniture ?? []).filter((f) => (f.y ?? 0) < 1 && f.type !== 'rug' && f.type !== 'mezzanine')
   for (const pc of wallPieces(p)) for (const sg of pc.segs) {
     if (sg.kind !== 'door' && sg.kind !== 'opening') continue
+    if (sg.op && claustraOf(p, sg.op.id)) continue
     const w = sg.kind === 'opening' ? 0.5 : Math.min(0.9, sg.s1 - sg.s0)
     for (const f of furn) {
       const th = (f.rot * Math.PI) / 180, c = Math.cos(th), s = Math.sin(th)

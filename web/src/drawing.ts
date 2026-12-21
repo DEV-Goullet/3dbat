@@ -1,7 +1,7 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
 import type { Project, Section, LayerKind } from './types'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { doorIntoInside, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
+import { claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
@@ -140,6 +140,17 @@ export function planSvg(p: Project, o: PlanOpts): string {
       const cross = (E.x - H.x) * (J.z - H.z) - (E.z - H.z) * (J.x - H.x)
       g.push(`<line x1="${n3(H.x)}" y1="${n3(H.z)}" x2="${n3(E.x)}" y2="${n3(E.z)}" stroke-width="${n3(fs * 0.14)}"/>`)
       g.push(`<path d="M ${n3(E.x)} ${n3(E.z)} A ${n3(w)} ${n3(w)} 0 0 ${cross > 0 ? 1 : 0} ${n3(J.x)} ${n3(J.z)}" fill="none" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.15)}"/>`)
+    } else if (claustraOf(p, op.id)) {
+      const cl = claustraOf(p, op.id)!
+      const mid = (pc.off0 + pc.off1) / 2
+      const a = at(pc, sg.s0, mid), b = at(pc, sg.s1, mid)
+      if (cl.base > 0.01) g.push(`<polygon points="${pts(quad)}" fill="${pr ? '#eee' : '#EDE6DA'}" stroke="none"/>`)
+      g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}" stroke-dasharray="${n3(fs * 0.12)} ${n3(fs * 0.12)}"/>`)
+      const d = Math.min(0.14, Math.abs(pc.off1 - pc.off0)) / 2
+      for (const ps of claustraPosts(sg.s0, sg.s1, cl.posts)) {
+        const q = [at(pc, ps.s - ps.w / 2, mid - d), at(pc, ps.s + ps.w / 2, mid - d), at(pc, ps.s + ps.w / 2, mid + d), at(pc, ps.s - ps.w / 2, mid + d)]
+        g.push(`<polygon points="${pts(q)}" fill="${pr ? '#888' : '#9A6B3F'}" stroke="${pr ? '#000' : '#5C3B1E'}" stroke-width="${n3(thin * 0.8)}"/>`)
+      }
     } else {
       for (const off of [pc.off0, pc.off1]) {
         const a = at(pc, sg.s0, off), b = at(pc, sg.s1, off)
@@ -150,7 +161,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
     // étiquette d'ouverture côté pièce
     if (o.dims !== false) {
       const w = sg.s1 - sg.s0
-      const txt = sg.kind === 'window' ? `F ${fm(w)}×${fm(op.y1 - op.y0)} all. ${fm(Math.max(0, op.y0))}` : sg.kind === 'door' ? `P ${fm(w)}×${fm(op.y1 - op.y0)}` : `B ${fm(w)}`
+      const txt = sg.kind === 'window' ? `F ${fm(w)}×${fm(op.y1 - op.y0)} all. ${fm(Math.max(0, op.y0))}` : sg.kind === 'door' ? `P ${fm(w)}×${fm(op.y1 - op.y0)}` : claustraOf(p, op.id) ? `Claustra ${fm(w)}` : `B ${fm(w)}`
       const side = op.inside ? pc.off0 - fs * 0.75 : pc.off1 + fs * 0.75
       const c = at(pc, (sg.s0 + sg.s1) / 2, side)
       let ang = (Math.atan2(pc.u.z, pc.u.x) * 180) / Math.PI
@@ -380,6 +391,12 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
         svg += R(s0, s1, 0, op.y1, `fill="${pr ? '#fff' : '#F6EADF'}" stroke="${lineC}" stroke-width="${n3(sw)}"`)
         svg += R(s0 + 0.05, s1 - 0.05, 0, op.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`)
         svg += `<circle cx="${n3(s0 + (s1 - s0) * 0.85)}" cy="${n3(Y(1.0))}" r="${n3(0.025)}" fill="${lineC}"/>`
+      } else {
+        const cl = claustraOf(p, op.id)
+        if (cl) {
+          if (cl.base > 0.01) svg += R(s0, s1, 0, cl.base, st)
+          for (const ps of claustraPosts(s0, s1, cl.posts)) svg += R(ps.s - ps.w / 2, ps.s + ps.w / 2, cl.base, op.y1, `fill="${pr ? '#ddd' : '#C79A6B'}" stroke="${lineC}" stroke-width="${n3(sw)}"`)
+        }
       }
     }
     grow(s0, s1, pc.h)
@@ -528,7 +545,7 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
     out.push(`<text x="${n3((X(s0) + X(s1)) / 2)}" y="${n3(Y(y0 + Math.min(fu.h, 0.9) / 2))}" font-size="${n3(fs * 0.6)}" text-anchor="middle" dominant-baseline="central" fill="${pr ? '#333' : '#186A77'}">${esc(txt)}</text>`)
   }
   // ouvertures portées par ce mur (de ce côté ou de la pièce voisine)
-  const ops: { s0: number; s1: number; y0: number; y1: number; kind: string }[] = []
+  const ops: { s0: number; s1: number; y0: number; y1: number; kind: string; id?: string }[] = []
   for (const r of p.rooms) for (const o of [...r.doors, ...r.windows, ...r.openings]) {
     const ax = { x: o.transform[0], z: o.transform[2] }
     const al = Math.hypot(ax.x, ax.z) || 1
@@ -541,7 +558,7 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
     if (s1 - s0 < 0.05) continue
     const y0 = o.transform[13] - o.height / 2 - fy
     if (ops.some((x) => Math.min(x.s1, s1) - Math.max(x.s0, s0) > 0.5 * (s1 - s0))) continue
-    ops.push({ s0, s1, y0: Math.max(0, y0), y1: Math.min(H, y0 + o.height), kind: o.category })
+    ops.push({ s0, s1, y0: Math.max(0, y0), y1: Math.min(H, y0 + o.height), kind: o.category, id: o.id })
   }
   for (const n of p.niches ?? []) {
     if (n.wallId !== wallId) continue
@@ -569,6 +586,12 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
       out.push(`<circle cx="${n3(X(o.s0 + (o.s1 - o.s0) * 0.85))}" cy="${n3(Y(1.0))}" r="0.025" fill="${lineC}"/>`)
     } else {
       out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#fff' : '#F1F6F3'}" stroke="${lineC}" stroke-width="${n3(sw)}" stroke-dasharray="${n3(fs * 0.3)} ${n3(fs * 0.2)}"`))
+      const cl = o.id ? claustraOf(p, o.id) : null
+      if (cl) {
+        if (cl.base > 0.01) out.push(R(o.s0, o.s1, o.y0, o.y0 + cl.base, `fill="${pr ? '#eee' : '#EDE6DA'}" stroke="${lineC}" stroke-width="${n3(sw)}"`))
+        for (const ps of claustraPosts(o.s0, o.s1, cl.posts)) out.push(R(ps.s - ps.w / 2, ps.s + ps.w / 2, o.y0 + cl.base, o.y1, `fill="${pr ? '#ddd' : '#C79A6B'}" stroke="${lineC}" stroke-width="${n3(sw)}"`))
+        out.push(`<text x="${n3((X(o.s0) + X(o.s1)) / 2)}" y="${n3(Y(o.y1 - 0.25))}" font-size="${n3(fs * 0.55)}" text-anchor="middle" dominant-baseline="central" fill="${pr ? '#333' : '#5C3B1E'}" stroke="#fff" stroke-width="${n3(fs * 0.2)}" paint-order="stroke">Claustra · ${cl.posts} poteaux</text>`)
+      }
     }
   }
   // équipements électriques et plomberie posés sur ce mur
