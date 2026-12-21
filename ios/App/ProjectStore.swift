@@ -46,8 +46,38 @@ final class ProjectStore: ObservableObject {
         return e
     }()
 
-    /// JSON compact envoyé à la WebApp
-    func uploadData(_ p: Bat3DProject) -> Data? { try? Self.compact.encode(p) }
+    func objectGLB(_ p: Bat3DProject, _ id: UUID) -> URL { folder(p).appendingPathComponent("objet-\(id.uuidString).glb") }
+    func objectUSDZ(_ p: Bat3DProject, _ id: UUID) -> URL { folder(p).appendingPathComponent("objet-\(id.uuidString).usdz") }
+
+    /// JSON compact envoyé à la WebApp (avec les modèles des objets scannés en base64)
+    func uploadData(_ p: Bat3DProject) -> Data? {
+        var q = p
+        q.objects = p.objects?.map { o in
+            var o = o
+            o.glb = (try? Data(contentsOf: objectGLB(p, o.id)))?.base64EncodedString()
+            return o
+        }
+        return try? Self.compact.encode(q)
+    }
+
+    /// Range un objet scanné dans le projet.
+    func addObject(_ r: ScannedObjectResult, to p: inout Bat3DProject) {
+        let o = ScannedObject(id: UUID(), name: r.name, w: r.size.x, h: r.size.y, d: r.size.z, createdAt: Date())
+        try? FileManager.default.createDirectory(at: folder(p), withIntermediateDirectories: true)
+        try? r.glb.write(to: objectGLB(p, o.id), options: .atomic)
+        try? FileManager.default.removeItem(at: objectUSDZ(p, o.id))
+        try? FileManager.default.copyItem(at: r.usdz, to: objectUSDZ(p, o.id))
+        try? FileManager.default.removeItem(at: r.usdz.deletingLastPathComponent())
+        p.objects = (p.objects ?? []) + [o]
+        save(p)
+    }
+
+    func removeObject(_ id: UUID, from p: inout Bat3DProject) {
+        try? FileManager.default.removeItem(at: objectGLB(p, id))
+        try? FileManager.default.removeItem(at: objectUSDZ(p, id))
+        p.objects?.removeAll { $0.id == id }
+        save(p)
+    }
 
     func save(_ p: Bat3DProject) {
         try? FileManager.default.createDirectory(at: folder(p), withIntermediateDirectories: true)

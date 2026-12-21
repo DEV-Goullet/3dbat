@@ -18,6 +18,20 @@ struct Bat3DProject: Codable, Identifiable, Hashable {
     var mesh: MeshData? = nil
     /// Niches mesurées sur place (même format que la WebApp)
     var niches: [NicheData]? = nil
+    /// Objets scannés avec Object Capture (meubles, équipements)
+    var objects: [ScannedObject]? = nil
+}
+
+/// Objet scanné : dimensions réelles en mètres (largeur, hauteur, profondeur).
+/// Le modèle GLB est rangé à côté du projet ; il n'est ajouté au JSON (base64) que pour l'envoi à la WebApp.
+struct ScannedObject: Codable, Hashable, Identifiable {
+    var id: UUID
+    var name: String
+    var w: Float
+    var h: Float
+    var d: Float
+    var createdAt: Date
+    var glb: String? = nil
 }
 
 /// Niche : s = centre le long du mur depuis son début (m), w largeur, h hauteur, b hauteur du bas, d profondeur.

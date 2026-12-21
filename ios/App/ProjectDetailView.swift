@@ -10,6 +10,7 @@ struct ProjectDetailView: View {
     @State private var confirmDelete = false
     @State private var openRoom: UUID?
     @State private var measuringNiche = false
+    @State private var scanningObject = false
 
     private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
@@ -126,6 +127,38 @@ struct ProjectDetailView: View {
                     }
                 }
 
+                // Objets scannés
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("🪑 Meubles et objets scannés").font(.headline).foregroundStyle(Theme.bark)
+                        Text("Tournez autour d'un meuble : l'app calcule son modèle 3D à sa vraie taille. Dans la WebApp, vous le placez sur le plan et en 3D.")
+                            .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
+                        ForEach(project.objects ?? []) { o in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(o.name).font(.subheadline.bold()).foregroundStyle(Theme.bark)
+                                    Text("\(Int((o.w * 100).rounded())) × \(Int((o.d * 100).rounded())) cm · hauteur \(Int((o.h * 100).rounded())) cm")
+                                        .font(.caption).foregroundStyle(Theme.bark.opacity(0.65))
+                                }
+                                Spacer()
+                                Button { previewURL = store.objectUSDZ(project, o.id) } label: { Image(systemName: "cube") }
+                                Button(role: .destructive) { store.removeObject(o.id, from: &project) } label: { Image(systemName: "trash") }
+                                    .padding(.leading, 8)
+                            }
+                            .padding(10)
+                            .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        Button { scanningObject = true } label: {
+                            Label("Scanner un meuble", systemImage: "cube.transparent").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.candySun)
+                        .disabled(!ObjectScanSupport.available)
+                        if !ObjectScanSupport.available {
+                            Text("Il faut un iPhone ou iPad avec LiDAR sous iOS 17 ou plus.").font(.caption).foregroundStyle(Theme.coral)
+                        }
+                    }
+                }
+
                 // Pièces
                 Text("Pièces").font(.title2.bold()).foregroundStyle(Theme.bark).padding(.top, 4)
                 ForEach($project.rooms) { $room in
@@ -159,6 +192,9 @@ struct ProjectDetailView: View {
                 project.niches = (project.niches ?? []) + [n]
                 store.save(project)
             }
+        }
+        .fullScreenCover(isPresented: $scanningObject) {
+            ObjectScanView { r in store.addObject(r, to: &project) }
         }
         .confirmationDialog("Supprimer ce projet ?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Supprimer", role: .destructive) {
