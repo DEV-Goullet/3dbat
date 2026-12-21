@@ -307,7 +307,7 @@ function openLogin(opts: { then?: () => void; needEmail?: boolean } = {}) {
       ${opts.needEmail ? '' : `<button class="btn login-prov" data-p="google">${GOOGLE_LOGO}<span>Continuer avec Google</span></button>
       <div class="login-sep"><span>ou avec votre e-mail</span></div>`}
       <label class="login-field"><span>Adresse e-mail</span><input type="email" class="login-email" autocomplete="email" inputmode="email" placeholder="nom@exemple.fr"></label>
-      ${opts.needEmail ? '' : `<label class="login-field"><span>Mot de passe</span><input type="password" class="login-pw" autocomplete="current-password" placeholder="6 caractères au moins"></label>`}
+      ${opts.needEmail ? '' : `<label class="login-field"><span>Mot de passe</span><span class="pw-wrap"><input type="password" class="login-pw" autocomplete="current-password" placeholder="6 caractères au moins"><button type="button" class="pw-eye" title="Afficher le mot de passe" aria-label="Afficher le mot de passe">${ic('eye', 18)}</button></span></label>`}
       <p class="login-msg" role="status"></p>
       <div class="login-actions">
         ${opts.needEmail ? `<button class="btn primary" data-a="finish">${ic('check')} Terminer la connexion</button>` : `<button class="btn primary" data-a="login">Se connecter</button>
@@ -359,6 +359,17 @@ function openLogin(opts: { then?: () => void; needEmail?: boolean } = {}) {
   }
   const needMail = () => { if (!email.value.trim()) { say('Saisissez votre adresse e-mail.'); email.focus(); return true } return false }
   back.querySelector('.ne-x')!.addEventListener('click', close)
+  const eye = back.querySelector<HTMLButtonElement>('.pw-eye')
+  eye?.addEventListener('click', (e) => {
+    e.preventDefault()
+    if (!pw) return
+    const show = pw.type === 'password'
+    pw.type = show ? 'text' : 'password'
+    eye.innerHTML = ic(show ? 'eyeOff' : 'eye', 18)
+    const t = show ? 'Masquer le mot de passe' : 'Afficher le mot de passe'
+    eye.title = t; eye.setAttribute('aria-label', t)
+    pw.focus()
+  })
   // fermeture par la croix ou Échap seulement (un clic à côté ne ferme plus la fenêtre)
   back.querySelectorAll<HTMLButtonElement>('.login-prov').forEach((b) => b.addEventListener('click', () => run(b, async () => {
     const r = b.dataset.p === 'google' ? await cloud.login() : await cloud.loginMicrosoft()
