@@ -131,6 +131,8 @@ export function planSvg(p: Project, o: PlanOpts): string {
         const a = at(pc, sg.s0, off), b = at(pc, sg.s1, off)
         g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}"/>`)
       }
+    } else if (sg.kind === 'door' && sg.dup) {
+      // battant dessiné sur l'autre face
     } else if (sg.kind === 'door') {
       const props = p.openingProps?.[op.id] ?? {}
       const intoInside = doorIntoInside(p, op, pc)

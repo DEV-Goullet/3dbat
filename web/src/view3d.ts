@@ -420,7 +420,7 @@ function inFurniture(o: THREE.Object3D | null, id: string) {
 }
 
 /** walls : ne construire que ces murs et leurs ouvertures (mise à jour rapide pendant un geste). */
-export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> } = { tech: true }) {
+export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> | null } = { tech: true }) {
   const group = new THREE.Group()
   const after = !!opts.after
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f4, roughness: 0.92, side: THREE.DoubleSide })
@@ -540,6 +540,8 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
         boxOn(pc, (sg.s0 + sg.s1) / 2 - 0.025, (sg.s0 + sg.s1) / 2 + 0.025, y0, y1, frameMat, mid - 0.035, mid + 0.035)
         const inSide = op.inside ? pc.off0 - 0.05 : pc.off1 + 0.05
         boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
+      } else if (sg.kind === 'door' && sg.dup) {
+        // battant dessiné sur l'autre face : ici, seulement le passage
       } else if (sg.kind === 'door') {
         const props = p.openingProps?.[op.id] ?? {}
         const intoInside = doorIntoInside(p, op, pc)
@@ -578,6 +580,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
   group.userData.wallMeshes = wallMeshes
   if (opts.walls) return group
 
+  // null : tous les murs, avec les sols qui changent de forme
   for (const r of p.rooms) {
     const poly = roomPoly(r)
     if (!poly) continue
@@ -595,6 +598,8 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
     mesh.receiveShadow = true
     group.add(mesh)
   }
+
+  if (opts.walls === null) return group
 
   const furn = new THREE.Group()
   furn.name = 'furn'
@@ -1032,15 +1037,15 @@ export class Viewer3D {
     if (f.t >= 1) this.fly = null
   }
 
-  /** Redessine seulement ces murs et leurs ouvertures, pour suivre un geste sans à-coups. */
-  rebuildWalls(ids: Set<string>, sel: string | null) {
+  /** Redessine seulement ces murs et leurs ouvertures (null : tous, avec les sols), pour suivre un geste sans à-coups. */
+  rebuildWalls(ids: Set<string> | null, sel: string | null) {
     const p = this.project, c = this.content
     if (!p || !c) return
     this.highlight(null)
     const part = buildScene(p, { tech: false, after: this.after || this.split != null, walls: ids })
     const ops = new Set<string>()
-    for (const pc of wallPieces(p)) if (ids.has(pc.wallId)) for (const g of pc.segs) if (g.op) ops.add(g.op.id)
-    const old = c.children.filter((o) => (o.userData.piece && ids.has(o.userData.wallId)) || ops.has(o.userData.opId))
+    for (const pc of wallPieces(p)) if (ids?.has(pc.wallId)) for (const g of pc.segs) if (g.op) ops.add(g.op.id)
+    const old = c.children.filter((o) => !ids ? o.userData.piece || o.userData.opId || o.userData.floor : (o.userData.piece && ids.has(o.userData.wallId)) || ops.has(o.userData.opId))
     for (const o of old) { c.remove(o); (o as THREE.Mesh).geometry?.dispose() }
     this.applyXray(part)
     const gone = new Set(old)

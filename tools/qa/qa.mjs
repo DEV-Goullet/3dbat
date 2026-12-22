@@ -120,6 +120,33 @@ for (const s of sizes) {
     await click('.e3d-bar [data-a="ok"]'); await wait(200)
     if (await pg.evaluate(() => window.__edit3d.active)) problems.push(`${s} : OK ne ferme pas la correction`)
   }
+  // correction d'un mur en 3D : déplacer la cloison, la faire pivoter, la redresser, annuler
+  {
+    const etat = () => pg.evaluate(() => { const w = window.__v3d.project.rooms.flatMap((r) => r.walls).find((x) => x.id === window.__qaMur); return [w.transform[12], w.transform[14], w.width, w.transform[0]].map((v) => +v.toFixed(4)).join() })
+    await pg.evaluate(() => {
+      const v = window.__v3d, r = v.project.rooms.find((x) => x.name === 'Chambre 1')
+      v.show(v.project, true)
+      const next = v.project.rooms.find((x) => x.name === 'Chambre 2').walls
+      window.__qaMur = r.walls.find((w) => next.some((k) => Math.hypot(k.transform[12] - w.transform[12], k.transform[14] - w.transform[14]) < 0.3)).id
+      v.onWallPick(window.__qaMur)
+    })
+    await wait(300); await click('.ws-move'); await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200); await shot('10g-3d-mur')
+    const m0 = await etat()
+    const tirer = async (h, dx, dy, nom) => {
+      const q = await (await pg.$(`.e3d-h[data-w="${h}"]`)).boundingBox()
+      await pg.mouse.move(q.x + 22, q.y + 22); await pg.mouse.down(); await pg.mouse.move(q.x + 22 + dx, q.y + 22 + dy, { steps: 5 }); await wait(200)
+      await shot(nom); await pg.mouse.up(); await wait(400)
+    }
+    await tirer('m', 30, 14, '10h-3d-mur-deplace')
+    const m1 = await etat()
+    if (m1 === m0) problems.push(`${s} : tirer la croix ne déplace pas la cloison`)
+    await tirer('r1', 34, 16, '10i-3d-mur-pivote')
+    if (await pg.$('.w3d [data-a="straight"]')) { await click('.w3d [data-a="straight"]'); await wait(400) } else problems.push(`${s} : la cloison ne pivote pas`)
+    if (await pg.$('.w3d [data-a="straight"]')) problems.push(`${s} : « Redresser » laisse la cloison de travers`)
+    for (let i = 0; i < 3; i++) { await click('.w3d [data-a="undo"]'); await wait(250) }
+    if ((await etat()) !== m0) problems.push(`${s} : annuler ne remet pas la cloison en place`)
+    await click('.w3d [data-a="ok"]'); await wait(200)
+  }
   await click('#v3dTop'); await shot('10c-3d-dessus'); await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true) })
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')
   // murs transparents par défaut : le bouton et la vue doivent être d'accord

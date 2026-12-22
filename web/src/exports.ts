@@ -62,6 +62,7 @@ export function exportDXF(p: Project) {
       for (const k of [0, 0.38, 0.62, 1]) { const off = pc.off0 + (pc.off1 - pc.off0) * k; line('FENETRES', at(pc, sg.s0, off), at(pc, sg.s1, off)) }
     } else if (sg.kind === 'door') {
       jamb(sg.s0, 'PORTES'); jamb(sg.s1, 'PORTES')
+      if (sg.dup) continue
       const props = p.openingProps?.[op.id] ?? {}
       const intoInside = doorIntoInside(p, op, pc)
       const offSide = intoInside ? pc.off0 : pc.off1, dir = intoInside ? -1 : 1
@@ -176,7 +177,7 @@ export function exportIFC(p: Project) {
       if (sg.kind === 'window') {
         boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, y0)
         boxAt('IFCWINDOW', `${room} - Fenetre`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.08, T), y0, y1 - y0)
-      } else if (sg.kind === 'door') boxAt('IFCDOOR', `${room} - Porte`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
+      } else if (sg.kind === 'door' && !sg.dup) boxAt('IFCDOOR', `${room} - Porte`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
     }
   }
   for (const f of p.furniture ?? []) {

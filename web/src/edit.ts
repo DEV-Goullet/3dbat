@@ -1,8 +1,8 @@
 // Modification directe des ouvertures et des niches (sans affichage) : ce qu'on peut saisir, jusqu'où,
 // sur quoi ça s'accroche, et l'écriture dans le projet. Utilisé par la 3D, le plan et les tests.
 import type { Niche, Project, Surface } from './types'
-import { axisX, center, makeSurface } from './geometry'
-import { at, floorLevel, nichesOnPiece, wallFrames, wallPieces, type WallPiece } from './arch'
+import { center, makeSurface } from './geometry'
+import { at, doorIntoInside, floorLevel, nichesOnPiece, samePlace, wallFrames, wallPieces, type WallPiece } from './arch'
 
 export type OpCat = 'door' | 'window' | 'opening'
 export interface Rect { s0: number; s1: number; y0: number; y1: number; d: number }
@@ -51,16 +51,27 @@ export const surfaceOf = (p: Project, id: string): Surface | undefined => surfac
 export function openingTwins(p: Project, id: string): string[] {
   const s = surfaceOf(p, id)
   if (!s) return []
-  const own = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].includes(s))
-  const u = axisX(s), c = center(s)
-  return p.rooms.filter((r) => r !== own).flatMap((r) => [...r.doors, ...r.windows, ...r.openings]).filter((o) => {
-    const v = axisX(o), q = center(o), dx = q.x - c.x, dz = q.z - c.z
-    if (Math.abs(dot(u, v)) < 0.98 || Math.abs(-dx * u.z + dz * u.x) > 0.7) return false
-    const m = dx * u.x + dz * u.z
-    const ov = Math.min(s.width / 2, m + o.width / 2) - Math.max(-s.width / 2, m - o.width / 2)
-    const oy = Math.min(c.y + s.height / 2, q.y + o.height / 2) - Math.max(c.y - s.height / 2, q.y - o.height / 2)
-    return ov > 0.5 * Math.min(s.width, o.width) && oy > 0.5 * Math.min(s.height, o.height)
-  }).map((o) => o.id)
+  return surfaces(p).filter((o) => o !== s && samePlace(s, o)).map((o) => o.id)
+}
+
+/** La porte dessinée pour cet identifiant : elle-même, ou celle de la pièce voisine. */
+function shownDoor(p: Project, id: string) {
+  const all = wallPieces(p).flatMap((pc) => pc.segs.filter((sg) => sg.kind === 'door').map((sg) => ({ pc, sg, op: sg.op! })))
+  const own = all.filter((d) => d.op.id === id)
+  const main = own.find((d) => !d.sg.dup)
+  if (main) return main
+  const ids = new Set(own.length ? own.map((d) => d.sg.dup) : openingTwins(p, id))
+  return all.find((d) => !d.sg.dup && ids.has(d.op.id)) ?? null
+}
+/** Passe la charnière de l'autre côté. */
+export function flipHinge(p: Project, id: string) {
+  const d = shownDoor(p, id), k = d?.op.id ?? id, all = (p.openingProps ??= {})
+  all[k] = { ...all[k], hinge: all[k]?.hinge === 'end' ? 'start' : 'end' }
+}
+/** Fait ouvrir la porte de l'autre côté du mur. */
+export function flipSide(p: Project, id: string) {
+  const d = shownDoor(p, id), k = d?.op.id ?? id, all = (p.openingProps ??= {})
+  all[k] = { ...all[k], out: !(d ? d.op.inside !== doorIntoInside(p, d.op, d.pc) : all[k]?.out) }
 }
 
 /** Prépare la modification d'une ouverture ou d'une niche ; null si l'élément n'est porté par aucun mur. */
