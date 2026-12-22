@@ -564,6 +564,8 @@ export class PlanEditor {
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
     const sx = this.vb.x + this.vb.w * 0.04, sy = this.vb.y + this.vb.h * 0.95
+    // cartouche opaque : en zoomant, le dessin passe dessous sans brouiller l'échelle
+    el('rect', { x: sx - fs * 0.6, y: sy - fs * 1.6, width: 2 * step + fs * 1.2, height: fs * 2.3, rx: fs * 0.4, fill: '#fff', 'fill-opacity': 0.94 }, this.svg)
     for (let i = 0; i < 2; i++) el('rect', { x: sx + i * step, y: sy - fs * 0.2, width: step, height: fs * 0.4, fill: i % 2 ? '#fff' : '#13201E', stroke: '#13201E', 'stroke-width': fs * 0.06 }, this.svg)
     const st = el('text', { x: sx + step, y: sy - fs * 0.7, 'font-size': fs * 0.8, 'text-anchor': 'middle', fill: '#13201E', 'font-weight': 700 }, this.svg)
     st.textContent = `${2 * step} m`
