@@ -3,14 +3,15 @@ on: {push: {branches: [claude/project-thread-yp89hf]}}
 permissions: {contents: read}
 jobs:
   shots:
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {n: tel, device: "iPhone 16 Pro"}
-          - {n: pad, device: "iPad Pro 11-inch (M4)"}
+          - {n: tel, device: "iPhone 17 Pro", os: macos-26}
+          - {n: tel15, device: "iPhone 16 Pro", os: macos-15}
+          - {n: pad, device: "iPad Pro 11-inch (M4)", os: macos-15}
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen || brew install xcodegen
@@ -32,8 +33,9 @@ jobs:
           P
           exit $R
   app:
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy: {fail-fast: false, matrix: {os: [macos-15-intel, macos-26, macos-14]}}
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen || brew install xcodegen
