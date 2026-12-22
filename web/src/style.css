@@ -718,3 +718,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .acc-id small { color: var(--ink-3); font-size: 12.5px; }
 .acc-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--p-600); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; flex: none; }
 .acc-sheet .acc-out { width: 100%; justify-content: center; margin-top: 6px; }
+
+/* ---- Installation : sur téléphone, le menu du navigateur suffit et l'en-tête est déjà plein ---- */
+@media (max-width: 820px) { #installBtn { display: none; } }
+@media (min-width: 761px) and (max-width: 820px) { .top { gap: 8px; } }
+@media (max-width: 1100px) { .top > .btn.ghost .lbl { display: none; } }
+@media (max-width: 1400px) { .top .actions .btn.ghost .lbl, #installBtn .lbl { display: none; } }
