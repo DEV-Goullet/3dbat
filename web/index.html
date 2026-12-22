@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="icon" href="./favicon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <meta name="theme-color" content="#0B2E35" />
   <title>3DBat · Préparation de chantier</title>
@@ -24,6 +25,7 @@
     </div>
     <span class="spacer"></span>
     <span id="syncState" class="sync"></span>
+    <button id="installBtn" class="btn ghost" title="Installer 3DBat comme une application, dans sa propre fenêtre" hidden><i data-ic="download"></i><span class="lbl">Installer</span></button>
     <button id="phoneBtn" class="btn ghost" title="Recevoir les scans de l'iPhone automatiquement"><i data-ic="phone"></i><span class="lbl">iPhone</span></button>
     <button id="loginBtn" class="btn ghost"><i data-ic="user"></i><span class="lbl">Se connecter</span></button>
   </header>
@@ -79,7 +81,7 @@
         <button id="v3dFurn" class="active"><i data-ic="sofa"></i>Mobilier</button>
         <button id="v3dElec" class="active" title="Afficher ou cacher le réseau électrique"><i data-ic="zap"></i>Électricité</button>
         <button id="v3dPlumb" class="active" title="Afficher ou cacher les réseaux d'eau et d'évacuation"><i data-ic="drop"></i>Eau</button>
-        <button id="v3dXray" title="Rendre les murs transparents pour voir les réseaux dedans"><i data-ic="eye"></i>Murs transparents</button>
+        <button id="v3dXray" class="active" title="Murs transparents ou pleins"><i data-ic="eye"></i>Murs transparents</button>
         <button id="v3dCompare" title="Comparer avant et après travaux sur la même vue"><i data-ic="flip"></i>Comparer</button>
         <button id="v3dAfter" title="Voir le logement avec les travaux choisis dans l'onglet Devis"><i data-ic="roller"></i>Après travaux</button>
         <button id="v3dFlat" hidden title="Carte de planéité des murs et des sols, d'après le maillage LiDAR"><i data-ic="scan"></i>Planéité</button>
