@@ -106,7 +106,7 @@ struct ReticleHUD: View {
 
     private var hint: String? {
         switch state.phase {
-        case .searching: return "Bougez doucement l'iPhone"
+        case .searching: return "Bougez doucement l'appareil"
         case .grazing: return "Placez-vous plus en face"
         case .aligned: return "Bien en face"
         case .surface: return nil
