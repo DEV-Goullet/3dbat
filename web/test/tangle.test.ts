@@ -2,10 +2,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Project } from '../src/types'
+import { makeSurface } from '../src/geometry'
 import { wallFrames } from '../src/arch'
 import { roomMetrics } from '../src/metres'
 import { addOpening } from '../src/edit'
-import { removeWall } from '../src/build'
+import { removeWall, strayWalls } from '../src/build'
+import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls } from '../src/tidy'
 import { carried, dragWall, nextReach, connect, wallTarget } from '../src/walls'
 import { tangled } from './tangled'
 
@@ -50,6 +52,17 @@ test('mur enregistré deux fois : les deux copies suivent, une porte arrête le 
   assert.ok(removeWall(r, 'E-gauche').ok); assert.ok(!wallFrames(r).some((f) => /E-gauche|K-double-gauche/.test(f.w.id)))
 })
 
+test('copie partielle d’un mur plus long : seule la longueur du mur choisi est retirée', () => {
+  const make = () => {
+    const p = tangled(0)
+    p.rooms[1].walls.push({ ...makeSurface('wall', { x: 2.5, z: 6 }, { x: 2.5, z: 6.43 }, 2.6), id: 'bout' })
+    return p
+  }
+  const total = (p: Project) => wallFrames(p).filter((f) => f.i === 2 && Math.abs(f.u.x) < 0.1 && Math.abs(f.a.x - 2.5) < 0.05).reduce((s, f) => s + f.L, 0)
+  const p = make(); near(total(p), 3); dragWall(p, T(p, 'bout'), 'e0', -0.3, 0); near(total(p), 2.7, 0.011)
+  const q = make(); assert.ok(removeWall(q, 'bout').ok); near(total(q), 2.57, 0.011)
+})
+
 test('mur seul déplacé après avoir été décroché : rien n’est rebouché, le sol garde un contour droit', () => {
   const p = tangled(), n = wallFrames(p).length
   dragWall(p, T(p, 'S-gauche'), 'e1', -1, 0)
@@ -74,4 +87,47 @@ test('500 gestes au hasard, mur seul : seul le mur tiré change de longueur, auc
     for (const r of p.rooms) assert.ok(roomMetrics(r).floorArea! > 1)
     if (h[0] === 'e' && id.startsWith('S-') && id !== 'S-bas') assert.deepEqual(changed(was, p).filter((k) => k !== id), [], `geste ${i} ${h} ${id}`)
   }
+})
+
+test('pièces qui se recouvrent : signalées, puis séparées sans rien perdre', () => {
+  for (const deg of [0, -20, 33, 90, 211]) {
+    const p = tangled(deg), [o, ...more] = overlaps(p)
+    assert.equal(more.length, 0); assert.deepEqual(o.names, ['Entrée', 'Cuisine']); near(o.area, 2.5 * 1.9, 0.05)
+    assert.ok(giveZone(p, o.rooms[0], o.rooms[1])); assert.equal(overlaps(p).length, 0)
+    near(area(p, 'E'), 9.5, 0.03); near(area(p, 'K'), 7.5, 0.06); near(area(p, 'S'), 20)
+    // les copies partent, la limite reste une cloison à deux faces, la porte est toujours là
+    assert.deepEqual(p.rooms[2].walls.map((w) => w.id).sort(), ['K-bas', 'K-double-passage', 'K-droite', 'K-gauche'])
+    assert.equal(T(p, 'E-passage').faces.length, 2)
+    assert.deepEqual(p.rooms[1].doors.map((d) => d.id), ['porte'])
+    // déplacer ce mur n'en laisse plus une copie sur place
+    dragWall(p, T(p, 'E-gauche'), 'm', 0.3, 0); assert.ok(!wallFrames(p).some((f) => f.w.id === 'K-double-gauche'))
+  }
+})
+
+test('la zone peut aussi revenir à l’autre pièce', () => {
+  const p = tangled(), [o] = overlaps(p)
+  assert.ok(giveZone(p, o.rooms[1], o.rooms[0])); assert.equal(overlaps(p).length, 0)
+  near(area(p, 'K'), 12.25, 0.02); near(area(p, 'E'), 4.75, 0.1)
+  assert.deepEqual(p.rooms.flatMap((r) => r.doors).length, 1); assert.ok(p.rooms.flatMap((r) => r.openings).length >= 1)
+})
+
+test('petits murs d’un coin : remplacés par un coin franc, jamais par de nouveaux petits murs', () => {
+  for (const deg of [0, -20, 137]) {
+    const p = tangled(deg), n = wallFrames(p).length, ids = new Set(wallFrames(p).map((f) => f.w.id)), a = area(p, 'E')
+    assert.ok(strayWalls(p).length); assert.ok(canTidy(p, 'E-p2')); assert.equal(wallFrames(p).length, n, 'l’essai ne change rien')
+    const k = tidyWalls(p)
+    assert.equal(k, 3); assert.equal(wallFrames(p).length, n - 3); assert.equal(strayWalls(p).length, 0); assert.equal(tidyWalls(p), 0)
+    assert.ok(wallFrames(p).every((f) => ids.has(f.w.id))); near(area(p, 'E'), a, 0.05)
+    const q = tangled(deg); assert.equal(tidyCorner(q, 'E-p1'), 3)
+  }
+})
+
+test('« Raccorder » ne traverse pas un passage', () => {
+  const p = tangled(0), s = p.rooms[0]
+  // cloison du bas ouverte au milieu : 2 m de mur, 1 m de passage, 2 m de mur
+  removeWall(p, 'E-haut'); removeWall(p, 'K-double-haut')
+  const w = s.walls.find((x) => x.id === 'S-bas')
+  if (w) removeWall(p, 'S-bas')
+  s.walls.push({ ...makeSurface('wall', { x: 5, z: 4 }, { x: 3, z: 4 }, 2.6), id: 'bas-1' }, { ...makeSurface('wall', { x: 2, z: 4 }, { x: 0, z: 4 }, 2.6), id: 'bas-2' })
+  assert.equal(nextReach(p, T(p, 'bas-1'), 1), null); assert.equal(nextReach(p, T(p, 'bas-2'), 0), null)
 })

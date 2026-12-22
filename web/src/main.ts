@@ -11,7 +11,7 @@ import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, s
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
-import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
+import { autoSections, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
 import { setOnOutline, registerObjects, stashObjects, uploadMissingObjects, importGLB, library } from './objects'
@@ -31,8 +31,9 @@ import { Eq3D } from './eq3d'
 import { Furn3D } from './furn3d'
 import { canBeColumn, columnNote, setFurnType } from './furnedit'
 import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
-import { connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
-import { addAcross, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
+import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
+import { addAcross, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
+import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
@@ -88,6 +89,7 @@ function restore(s: string) {
   if (keep && (editTarget(p, keep) || wallTarget(p, keep) || movable(p.equipments?.find((e) => e.id === keep)) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
   updateUndoButtons()
   refreshTab()
+  renderTools()
 }
 
 function undo() { const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
@@ -584,8 +586,9 @@ function refreshTab() {
   if (tab === 'view3d' || tab === 'split') refresh3d()
   if (tab === 'sections') renderSections()
   if (tab === 'metres') renderMetres()
-  if (tab === 'quote') { if (p) renderQuote($('#quote'), p, persist, () => showAfter(true)); else $('#quote').innerHTML = '' }
+  if (tab === 'quote') { $('#quoteNote').innerHTML = overlapNote(); bindOverlap($('#quoteNote')); if (p) renderQuote($('#quote'), p, persist, () => showAfter(true)); else $('#quote').innerHTML = '' }
   if (tab === 'export') renderExports()
+  warnOverlap()
 }
 
 function refresh3d() {
@@ -669,6 +672,7 @@ function makeWall3D(v: Viewer3D) {
     live: () => { if (tab === 'split') editor.render() },
     close: () => { editor.select(null); syncEdit() },
     mode: setWallMode,
+    tidy: tidyUI,
     remove: (id) => wallDo(id, 'del'),
     part: (v, live) => { if (v === 'start') startPart(wall3d!.id!); else setPart(v, !!live, false) },
     partAct: (a) => partDo(a),
@@ -722,6 +726,7 @@ function changeWall(id: string, f: (p: Project, t: NonNullable<ReturnType<typeof
   const r = f(p, t)
   shutRooms()
   persist()
+  document.querySelector('.toast')?.remove()
   if (r.limit) toast(`${r.limit}.`, null, 'wall', 5000)
 }
 
@@ -773,13 +778,87 @@ function strayCount() {
   const p = current()
   if (!p) return 0
   const q = { format: p.format, rooms: p.rooms, niches: p.niches, openingProps: p.openingProps }, k = JSON.stringify(q)
-  if (k !== strayKey) { strayKey = k; strayN = cleanWalls(JSON.parse(k) as Project) }
+  if (k !== strayKey) { strayKey = k; strayN = tidyWalls(JSON.parse(k) as Project) }
   return strayN
 }
+/** Remplace les petits murs d'un coin par un coin franc. */
+function tidyUI(id: string) {
+  const p = current()
+  if (!p) return
+  const n = tidyCorner(p, id)
+  if (!n) { toast('Ce coin ne peut pas être simplifié davantage.', null, 'wall', 5000); return }
+  afterTidy()
+  toast(`Coin simplifié : ${n > 1 ? `${n} petits murs` : '1 petit mur'} en moins.`, undo, 'sparkles', 9000, 'Annuler')
+}
+function afterTidy() {
+  persist()
+  editor.select(null)
+  renderTools()
+  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit() }
+}
+
+// ---------- Pièces scannées deux fois au même endroit ----------
+
+let overKey = '', overList: Overlap[] = []
+function overlapList(): Overlap[] {
+  const p = current()
+  if (!p) return []
+  const k = JSON.stringify(p.rooms.map((r) => [r.id, r.name, r.floors, r.walls]))
+  if (k !== overKey) { overKey = k; overList = overlaps(p) }
+  return overList
+}
+const m2 = (v: number) => `${v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`
+/** Avertissement affiché sur le plan, les métrés et le devis. */
+function overlapNote() {
+  const o = overlapList()[0]
+  return o ? `<div class="overlap-note"><p>${ic('layers', 18)}<span><b>${esc(o.names[0])}</b> et <b>${esc(o.names[1])}</b> se recouvrent : ${m2(o.area)} comptés deux fois dans les surfaces et le devis.</span></p><button class="btn primary" data-overlap>Corriger</button></div>` : ''
+}
+const warned = new Set<string>()
+/** À l'ouverture d'un projet, une seule fois : propose de corriger les pièces qui se recouvrent. */
+function warnOverlap() {
+  const p = current(), o = overlapList()[0]
+  if (!p || !o || warned.has(p.id) || ['plan', 'split', 'metres', 'quote'].includes(tab)) return
+  warned.add(p.id)
+  toast(`${o.names[0]} et ${o.names[1]} se recouvrent sur ${m2(o.area)}.`, overlapUI, 'layers', 15000, 'Corriger')
+}
+function bindOverlap(host: HTMLElement) { host.querySelector<HTMLButtonElement>('[data-overlap]')?.addEventListener('click', overlapUI) }
+function overlapUI() {
+  const p = current(), o = overlapList()[0]
+  if (!p || !o) return
+  const total = (q: Project) => q.rooms.reduce((s, r) => s + (roomMetrics(r).floorArea ?? 0), 0)
+  // aperçu : le plan obtenu selon la pièce qui garde la zone
+  const tries = [[0, 1], [1, 0]].flatMap(([a, b], i) => {
+    const q = JSON.parse(JSON.stringify({ ...p, scan: undefined, photos: undefined, sections: [], sheets: undefined })) as Project
+    if (!giveZone(q, o.rooms[a], o.rooms[b])) return []
+    const fs = 0.34, B = planBox(q, fs, false)
+    return [{ a, b, i, total: total(q), svg: `<svg viewBox="${B.x} ${B.y} ${B.w} ${B.h}" aria-hidden="true">${planSvg(q, { fs, sel: o.rooms[a], dims: false, sections: false, furniture: false })}</svg>` }]
+  })
+  if (!tries.length) { toast('Ces deux pièces ne peuvent pas être séparées automatiquement.', null, 'wall', 6000); return }
+  document.querySelector('.toast')?.remove()
+  const back = document.createElement('div')
+  back.className = 'ne-back'
+  back.innerHTML = `<div class="ne-sheet ov-sheet" role="dialog" aria-label="Pièces qui se recouvrent"><div class="ne-head"><h3>${ic('layers')} À quelle pièce appartient ce passage ?</h3><button class="ne-x" title="Fermer">${ic('x')}</button></div>
+    <div class="ne-body"><p>Les scans de ${esc(o.names[0])} et ${esc(o.names[1])} se recouvrent sur ${m2(o.area)}. Les murs en double seront réunis. Surface totale : ${m2(total(p))} aujourd'hui, ${m2(tries[0].total)} après.</p>
+    <div class="ov-choices">${tries.map((t) => `<button data-t="${t.i}">${t.svg}<b>${esc(o.names[t.a])}</b><span>${t.i === 0 ? 'Conseillé : un mur le sépare déjà' : `${esc(o.names[t.b])} s'arrête à sa limite`}</span></button>`).join('')}</div></div></div>`
+  const close = () => { back.remove(); removeEventListener('keydown', esc1, true) }
+  const esc1 = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
+  addEventListener('keydown', esc1, true)
+  back.querySelector('.ne-x')!.addEventListener('click', close)
+  back.querySelectorAll<HTMLButtonElement>('[data-t]').forEach((x) => (x.onclick = () => {
+    const t = tries.find((k) => k.i === +x.dataset.t!)!
+    close()
+    giveZone(p, o.rooms[t.a], o.rooms[t.b])
+    afterTidy()
+    refreshTab()
+    toast(`Le passage appartient à ${o.names[t.a]}. Total : ${m2(t.total)}.`, undo, 'sparkles', 9000, 'Annuler')
+  }))
+  document.body.append(back)
+}
+
 function cleanUI() {
   const p = current()
   if (!p) return
-  const n = cleanWalls(p)
+  const n = tidyWalls(p)
   persist()
   editor.select(null)
   renderTools()
@@ -930,7 +1009,7 @@ function renderTools() {
   let html = `<button class="tool ${active('select')}" data-kind="select"><span class="sym">${ic('pointer')}</span>Sélectionner, déplacer</button>`
   if (layer === 'archi') {
     const st = current() ? settingsOf(current()!) : null
-    html += `<div class="group-title">Construire</div>
+    html += `${overlapNote()}<div class="group-title">Construire</div>
       <button class="tool ${active('room')}" data-kind="room"><span class="sym">${ic('square')}</span>Dessiner une pièce</button>
       <button class="tool ${active('wall')}" data-kind="wall"><span class="sym">${ic('wall')}</span>Ajouter un mur</button>
       ${strayCount() ? `<button class="tool" id="cleanWalls" title="Retire les petits murs que le scan a ajoutés dans les coins, et referme ces coins"><span class="sym accent">${ic('sparkles')}</span>Nettoyer les petits murs (${strayCount()})</button>` : ''}
@@ -982,6 +1061,7 @@ function renderTools() {
   )
   const cw = host.querySelector<HTMLButtonElement>('#cleanWalls')
   if (cw) cw.onclick = cleanUI
+  bindOverlap(host)
   const ld = host.querySelector<HTMLButtonElement>('#lidarDetect')
   if (ld) ld.onclick = async () => {
     const p = current()
@@ -1210,7 +1290,8 @@ function renderInspector() {
     const spb = host.querySelector<HTMLButtonElement>('#rSplit')
     if (spb) spb.onclick = () => splitRoomUI(room.id)
     num('#rH', (v) => {
-      const H = Math.max(1.5, v / 100)
+      if (!(v >= 150 && v <= 800)) { toast('Hauteur gardée : elle va de 150 à 800 cm.', null, 'wall', 5000); return }
+      const H = v / 100
       for (const w of room.walls) { const b0 = w.transform[13] - w.height / 2; w.height = H; w.transform[13] = b0 + H / 2 }
     })
   } else if (wallRoom && editor.part) {
@@ -1235,13 +1316,15 @@ function renderInspector() {
     const own = p.wallThickness?.[id]
     const def = ext ? st.wallExt ?? 0.2 : st.wallInt ?? 0.1
     const wt = wallTarget(p, id, wallMode.alone), far = wt && ([0, 1] as const).flatMap((e) => { const r = nextReach(p, wt, e); return r ? [{ e, d: r.d }] : [] }).sort((a, b) => a.d - b.d)[0]
-    const skew = wt && wallDims(wt).a
+    const small = canTidy(p, id), skew = !small && wt && canStraighten(p, wt) && wallDims(wt).a
     host.innerHTML = `<h4>${ic('wall')}Mur · ${esc(wallRoom.name)}</h4>
       <div class="ins-acts"><button id="wDel" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button id="wPart" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button id="wJoin" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder (+${cm(far.d)} cm)</button>` : ''}</div>
       ${modeRow()}
       <p>${ext ? 'Mur extérieur' : w.free ? 'Cloison dans la pièce' : 'Cloison entre deux pièces'} · hauteur ${fm(w.height)} m</p>
+      ${small ? `<button id="wTidy" class="btn primary wide" title="Remplacer les petits murs de ce coin par un coin franc">${ic('sparkles', 16)}Simplifier ce coin</button>` : ''}
       ${skew ? `<button id="wSq" class="btn primary wide">${ic('compass', 16)}Redresser (${(Math.round(skew * 10) / 10).toLocaleString('fr-FR')}° de travers)</button>` : ''}
       <label>Longueur intérieure (cm)<input id="wL" type="number" min="10" value="${cm(w.width)}"></label>
+      <label>Hauteur (cm)<input id="wH" type="number" min="30" max="800" value="${cm(w.height)}"></label>
       <label>Épaisseur (cm)<input id="wT" type="number" min="3" max="100" value="${cm(own ?? def)}"></label>
       ${own != null ? '<button id="wReset">Revenir à l\'épaisseur par défaut</button>' : `<p class="note">Épaisseur par défaut (${cm(def)} cm), modifiable ici pour ce mur seul.</p>`}
       <button id="wInfo" class="btn primary wide">${ic('layers', 16)}Composition et état du mur</button>
@@ -1253,8 +1336,11 @@ function renderInspector() {
     $('#wPart').onclick = () => startPart(id)
     const wj = host.querySelector<HTMLButtonElement>('#wJoin')
     if (wj) wj.onclick = () => { changeWall(id, (q, t) => connect(q, t, far!.e)); editor.render(); renderInspector() }
+    const wti = host.querySelector<HTMLButtonElement>('#wTidy')
+    if (wti) wti.onclick = () => tidyUI(id)
     const wsq = host.querySelector<HTMLButtonElement>('#wSq')
     if (wsq) wsq.onclick = () => { changeWall(id, straighten); editor.render(); renderInspector() }
+    num('#wH', (v) => { if (v >= 30 && v <= 800) changeWall(id, (q, t) => setWallDim(q, t, 'h', v / 100)); else toast('Hauteur gardée : elle va de 30 à 800 cm.', null, 'wall', 5000) })
     num('#wL', (v) => changeWall(id, (q, t) => setWallDim(q, t, 'w', v / 100)))
     host.querySelector<HTMLButtonElement>('#wNiche')!.onclick = () => addNicheOn(id)
     host.querySelector<HTMLButtonElement>('#wInfo')!.onclick = () => openWallSheetModal(id)
@@ -1597,7 +1683,7 @@ function renderMetres() {
     const worst = networkChecks(p, n).reduce((a, c) => (c.level === 'error' ? 'error' : c.level === 'warn' && a !== 'error' ? 'warn' : a), 'ok')
     return `<tr><td>${esc(n.name)}</td><td>${netDef(n.type)?.detail ?? ''}</td><td class="num">${L.equipments.length}</td><td class="num">${nf(L.total)}</td><td><span class="check ${worst}">${worst === 'ok' ? 'OK' : worst === 'warn' ? 'À vérifier' : 'Non conforme'}</span></td></tr>`
   }).join('')
-  host.innerHTML = `
+  host.innerHTML = `${overlapNote()}
     <h2>Pièces</h2>
     <table><tr><th>Pièce</th><th class="num">Sol (m²)</th><th class="num">Hauteur (m)</th><th class="num">Périmètre (m)</th><th class="num">Murs brut (m²)</th><th class="num">Ouvertures (m²)</th><th class="num">Murs net (m²)</th><th class="num">Plinthes (m)</th></tr>${rows}</table>
     <h2>Murs, cloisons et menuiseries</h2>

@@ -6,7 +6,8 @@ import { endpoints, makeSurface } from '../src/geometry'
 import { wallFrames, wallPieces } from '../src/arch'
 import { roomMetrics } from '../src/metres'
 import { addNiche, addOpening, editTarget } from '../src/edit'
-import { addAcross, addWall, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, snapPart, strayWalls, suggestPart } from '../src/build'
+import { addAcross, addWall, closeRooms, detach, openPart, removePart, removeWall, snapPart, strayWalls, suggestPart } from '../src/build'
+import { tidyWalls } from '../src/tidy'
 import { connect, dragWall, nextReach, wallTarget } from '../src/walls'
 
 const near = (a: number, b: number, tol = 1e-6, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
@@ -90,16 +91,16 @@ test('limite accrochée à la cloison de derrière', () => {
 test('petit mur de travers dans un coin : il disparaît et le coin se referme', () => {
   const p = wrap([room('S', [[0, 0], [5, 0], [5, 3.93], [4.94, 4], [0, 4]])])
   assert.deepEqual(strayWalls(p), ['S2'])
-  assert.equal(cleanWalls(p), 1)
+  assert.equal(tidyWalls(p), 1)
   assert.equal(p.rooms[0].walls.length, 4); near(area(p, 'S'), 20); near(W(p, 'S1').L, 4); near(W(p, 'S3').L, 5)
 })
 
 test('décrochement de 6 cm supprimé : le mur redevient droit ; un vrai poteau de 25 cm reste', () => {
   const p = wrap([room('S', [[0, 0], [5, 0], [5, 4], [2, 4], [2, 4.06], [0, 4.06]])])
-  assert.equal(cleanWalls(p), 1)
+  assert.equal(tidyWalls(p), 1)
   near(W(p, 'S2').a.z, 4); near(W(p, 'S4').a.z, 4); near(area(p, 'S'), 20)
   const q = wrap([room('S', [[0, 0], [5, 0], [5, 4], [2, 4], [2, 4.25], [0, 4.25]])])
-  assert.equal(cleanWalls(q), 0)
+  assert.equal(tidyWalls(q), 0)
   assert.ok(removeWall(q, 'S3').ok); near(area(q, 'S'), 20, 0.51)
 })
 
@@ -169,7 +170,7 @@ test('suites au hasard : pas d’erreur, surfaces et murs toujours valables', ()
       else if (o === 4) { addAcross(p, f.w.id, a); closeRooms(p) }
       else if (o === 5) { const g = fs[Math.floor(rnd() * fs.length)]; addWall(p, f.a, g.b); closeRooms(p) }
       else if (o === 6) { connect(p, T(p, f.w.id), rnd() > 0.5 ? 1 : 0); closeRooms(p) }
-      else { dragWall(p, T(p, f.w.id), 'm', rnd() - 0.5, 0.05); cleanWalls(p) }
+      else { dragWall(p, T(p, f.w.id), 'm', rnd() - 0.5, 0.05); tidyWalls(p) }
       const ids = p.rooms.flatMap((r) => r.walls.map((w) => w.id)), m = `${k}/${i} geste ${o}`
       assert.equal(new Set(ids).size, ids.length, `${m} identifiants uniques`)
       for (const r of p.rooms) { for (const w of r.walls) assert.ok([...w.transform, w.width].every(Number.isFinite) && w.width > 0, `${m} mur`); const A = roomMetrics(r).floorArea; assert.ok(A !== null && A > 0.05, `${m} surface ${A}`) }

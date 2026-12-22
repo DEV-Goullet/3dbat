@@ -242,7 +242,7 @@ function write(p: Project, t: WallTarget, pose: WallPose): string | null {
       const c0 = { x: o.transform[12], z: o.transform[14] }, c = isFace ? T(c0) : c0
       const s = dot(sub(c, m.a), dir), s0 = dot(sub(c0, m.old.a), m.old.u)
       const over = Math.max(o.width / 2 - s, s + o.width / 2 - L), was = Math.max(o.width / 2 - s0, s0 + o.width / 2 - m.old.L)
-      if (over > Math.max(0.001, was + 0.001)) return `Bloqué par ${o.category === 'door' ? 'une porte' : o.category === 'window' ? 'une fenêtre' : p.openingProps?.[o.id]?.posts ? 'une claustra' : 'une baie'}`
+      if (over > Math.max(0.001, was + (isFace ? 0.03 : 0.001))) return `Bloqué par ${o.category === 'door' ? 'une porte' : o.category === 'window' ? 'une fenêtre' : p.openingProps?.[o.id]?.posts ? 'une claustra' : 'une baie'} (${Math.round(o.width * 100)} cm)`
     }
   }
 
@@ -386,7 +386,11 @@ export function nextReach(p: Project, t: WallTarget, e: 0 | 1): Reach | null {
   if (t.faces[0].ends[e].length) return null
   const tip = e ? t.f.b : t.f.a
   if (wallFrames(p).some((k) => !t.faces.some((x) => x.f.w.id === k.w.id) && touches(k, tip))) return null
-  return reaches(p, t, e).find((x) => x.d > 0.005 && x.d < 8) ?? null
+  const r = reaches(p, t, e).find((x) => x.d > 0.005 && x.d < 8 && !(x.also && Math.max(x.d, x.also.d) > 0.8 && !t.f.w.free))
+  // un autre mur dans le même alignement avant l'arrivée : c'est un passage, on ne le ferme pas
+  const dir = e ? t.f.u : { x: -t.f.u.x, z: -t.f.u.z }, ids = new Set(t.faces.map((x) => x.f.w.id))
+  const pass = r && wallFrames(p).some((k) => !ids.has(k.w.id) && !k.w.free && Math.abs(dot(k.u, dir)) > 0.98 && [k.a, k.b].some((q) => { const s = dot(sub(q, tip), dir); return s > 0.3 && s < r.d - 0.05 && Math.abs(dot(sub(q, tip), t.f.n)) < 0.25 }))
+  return r && !pass ? r : null
 }
 /** Étire ce bout jusqu'au mur qu'il vise (et l'autre mur jusqu'à l'angle s'il le faut). */
 export function connect(p: Project, t: WallTarget, e: 0 | 1): WallEdit {
@@ -462,6 +466,13 @@ export function straighten(p: Project, t: WallTarget): WallEdit {
   if (!first.limit) return first
   for (const pivot of [f.L / 2, 0, f.L]) { const r = tryWall(p, t, { ...STILL, ang: skew, pivot }, 'D’équerre'); if (!r.limit) return r }
   return tryWall(p, t, { ...STILL, ang: skew, pivot: best })
+}
+
+/** Peut-on remettre ce mur d'équerre ? (essai sur une copie) */
+export function canStraighten(p: Project, t: WallTarget): boolean {
+  if (wallDims(t).a === null) return false
+  const q = { ...p, ...clone(t.base) } as Project
+  return !straighten(q, t).limit
 }
 
 export function wallDims(t: WallTarget): Record<WallDim, number | null> {

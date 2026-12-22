@@ -194,7 +194,10 @@ function takeOut(p: Project, id: string, s0: number, s1: number, bare = false): 
   for (const k of copiesOf(p, id)) {
     const g = frame(p, k)
     if (!g || done.has(g)) continue
-    const a = dot(sub(add(f.a, f.u, s0 === 0 ? -SMALL : s0), g.a), g.u), b = dot(sub(add(f.a, f.u, s1 === L ? L + SMALL : s1), g.a), g.u), lo = Math.max(0, Math.min(a, b)), hi = Math.min(g.L, Math.max(a, b))
+    // une copie plus longue garde ce qui dépasse, sauf un petit reste au bout
+    const ga = dot(sub(g.a, f.a), f.u), gb = dot(sub(g.b, f.a), f.u), c0 = Math.min(ga, gb), c1 = Math.max(ga, gb)
+    const x0 = s0 === 0 && c0 < 0 && c0 > -0.1 ? c0 : s0, x1 = s1 === L && c1 > L && c1 < L + 0.1 ? c1 : s1
+    const a = dot(sub(add(f.a, f.u, x0), g.a), g.u), b = dot(sub(add(f.a, f.u, x1), g.a), g.u), lo = Math.max(0, Math.min(a, b)), hi = Math.min(g.L, Math.max(a, b))
     if (hi - lo > 0.001) { ensureFloor(p, p.rooms[g.i]); carve(p, k, lo, hi) }
   }
   const rest = carve(p, id, s0, s1)
@@ -226,7 +229,7 @@ export function cutEnd(p: Project, id: string, e: 0 | 1, d: number): { d: number
     const s = dot(sub({ x: o.transform[12], z: o.transform[14] }, f.a), f.u), lo = s - o.width / 2, hi = s + o.width / 2, [a, b] = range()
     if (hi < a + 0.001 || lo > b - 0.001) continue
     d = Math.max(0, e ? f.L - hi : lo)
-    limit = `Bloqué par ${o.category === 'door' ? 'une porte' : o.category === 'window' ? 'une fenêtre' : p.openingProps?.[o.id]?.posts ? 'une claustra' : 'une baie'}`
+    limit = `Bloqué par ${o.category === 'door' ? 'une porte' : o.category === 'window' ? 'une fenêtre' : p.openingProps?.[o.id]?.posts ? 'une claustra' : 'une baie'} (${Math.round(o.width * 100)} cm)`
   }
   if (d < 0.001) return { d: 0, eqs: 0, limit }
   const [a, b] = range(), r = takeOut(p, id, a, b, true)
@@ -308,7 +311,7 @@ export function snapPart(p: Project, id: string, s: number, tol: number) {
 }
 
 /** Petit mur du scan (retour de quelques centimètres) : le retire et referme le coin. */
-function absorb(p: Project, id: string, strict: boolean): boolean {
+export function absorb(p: Project, id: string, strict: boolean): boolean {
   const f = frame(p, id)
   if (!f || f.w.free || f.L > SMALL || opsOn(p.rooms[f.i], f).length) return false
   const r = p.rooms[f.i], all = wallFrames(p).filter((k) => k.i === f.i && !k.w.free && k.w.id !== id)
@@ -345,7 +348,7 @@ function absorb(p: Project, id: string, strict: boolean): boolean {
   if (strict && Math.abs(d) > 0.12) return false
   const tK = tip(K)
   cut()
-  const t = wallTarget(p, M.k.w.id)
+  const t = wallTarget(p, M.k.w.id, true)
   if (!t || applyWall(p, t, { ...STILL, d })) { restore(p, save); return false }
   const m = frame(p, M.k.w.id)!, s = dot(sub(tK, m.a), m.u), now = add(m.a, m.u, s)
   if (!fits({ k: m, e: M.e }, now)) { restore(p, save); return false }
@@ -379,16 +382,6 @@ export function strayWalls(p: Project): string[] {
     const a = Math.abs(cross(big.u, f.u)), b = Math.abs(dot(big.u, f.u))
     return Math.min(a, b) > 0.07
   }).map((f) => f.w.id)
-}
-/** Retire les petits murs parasites qui peuvent l'être proprement ; renvoie leur nombre. */
-export function cleanWalls(p: Project): number {
-  let n = 0
-  for (let pass = 0; pass < 4; pass++) {
-    let any = false
-    for (const id of strayWalls(p)) if (absorb(p, id, true)) { n++; any = true }
-    if (!any) break
-  }
-  return n
 }
 
 /** Ajoute un mur entre deux points. Un mur tracé à travers plusieurs pièces donne un mur dans chacune. */
