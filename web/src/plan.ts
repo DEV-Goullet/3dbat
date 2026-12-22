@@ -1,6 +1,6 @@
 import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './types'
 import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
-import { DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
+import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
@@ -10,6 +10,7 @@ import { OpenDrag, rankHits, SectionDrag, sectionDims, type Hit, type HitKind, t
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
 import { at, nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
+import { addPoint, dragPoint, dragSegment, grab, legs, nearestSeg, removePoint, resetRoute, settle, type Grab } from './route'
 
 export type Tool =
   | { kind: 'select' }
@@ -51,6 +52,9 @@ export class PlanEditor {
   /** partie du mur choisi, entre deux limites */
   part: { s0: number; s1: number } | null = null
   private pull: 0 | 1 | null = null
+  /** sommet choisi du tracé choisi */
+  vertex: number | null = null
+  private route: { g: Grab; k: 'v' | 'm'; i: number; from: P2; at: P2; tap: boolean; text: string; moved: boolean } | null = null
   /** dernier point touché sur le plan */
   lastAt: P2 | null = null
   onPart: (v: { s0: number; s1: number } | null, live: boolean) => void = () => {}
@@ -91,6 +95,8 @@ export class PlanEditor {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
       if (e.key === 'Escape' && (this.wall || this.slide)) { this.dropWall(); this.dropSlide(); return }
+      if (e.key === 'Escape' && this.route) { this.dropRoute(); return }
+      if (e.key === 'Escape' && this.vertex !== null) { this.vertex = null; this.onSelect(this.selected); this.render(); return }
       if (e.key === 'Escape' && this.part) { this.onPart(null, false); return }
       if (e.key === 'Escape') {
         const busy = this.wallA || this.draft || this.poly || this.secA || this.measure
@@ -98,7 +104,7 @@ export class PlanEditor {
         if (busy) this.render(); else this.select(null)
       }
       if (e.key === 'Enter') this.finishDraft()
-      if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { e.preventDefault(); this.deleteSelected() }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { e.preventDefault(); if (this.vertex !== null && this.selectedNet()) this.cutVertex(); else this.deleteSelected() }
       if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey) this.rotateSelected(e.shiftKey ? 15 : 90)
       if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.duplicateSelected() }
     })
@@ -194,6 +200,7 @@ export class PlanEditor {
         this.dropWall()
         this.dropSlide()
         this.tap = null
+        this.dropRoute()
         this.pull = null
         this.pan = null
         const st = this.pinchState()
@@ -212,7 +219,8 @@ export class PlanEditor {
       // près d'un mur, l'évacuation le traverse ; ailleurs, elle part dans le sol
       if (t.type === 'drain_out') { eq.mount = snap ? 'wall' : 'floor'; eq.h = snap ? WALL_OUT_H : FLOOR_OUT_H }
       if (isManifold(eq)) eq.outs = DEF_OUTS
-      if (t.type === 'drain_out' || isManifold(eq)) placeEquipment(p, eq, q)
+      if (t.type === 'light_ceiling') eq.h = ceilingOver(p, q)
+      placeEquipment(p, eq, q)
       p.equipments = [...(p.equipments ?? []), eq]
       this.select(eq.id)
       this.changed()
@@ -321,6 +329,7 @@ export class PlanEditor {
     const ph = (e.target as Element).closest('[data-ph]')?.getAttribute('data-ph')
     if (ph && this.part) { this.pull = ph === '1' ? 1 : 0; this.svg.setPointerCapture(e.pointerId); return }
     this.lastAt = w
+    if (this.grabRoute(p, e, w)) return
     // poignées du mur choisi
     const wh = (e.target as Element).closest('[data-wh]')?.getAttribute('data-wh') as WallHandle | undefined
     const wt = wh && this.selected ? wallTarget(p, this.selected, wallMode.alone) : null
@@ -449,6 +458,7 @@ export class PlanEditor {
     if (this.tool.kind === 'wall') { this.wallCur = snapWallPoint(p, w, this.wallA, this.snapTol()); this.render(); return }
     if (this.wall) { this.moveWall(p, w); return }
     if (this.slide) { this.slide.g.move(w, this.vb.w / Math.max(1, this.svg.clientWidth)); this.render(); this.onDrag(); return }
+    if (this.route) { this.moveRoute(p, w, e); return }
     if (this.drag) {
       this.dragMoved = true
       const raw = { x: w.x + this.drag.dx, z: w.z + this.drag.dz }
@@ -474,6 +484,7 @@ export class PlanEditor {
   }
 
   private up(e: PointerEvent) {
+    const p = this.project()
     this.touches.delete(e.pointerId)
     if (this.pinch) {
       if (this.touches.size < 2) this.pinch = null
@@ -497,6 +508,7 @@ export class PlanEditor {
       if (moved) { this.changed(); this.onSelect(this.selected) }
       return
     }
+    if (this.route) { this.dropPoint(p); return }
     if (this.drag && this.dragMoved) this.changed()
     else if (this.drag?.kind === 'photo') this.onPhotoOpen(this.drag.id)
     this.drag = null
@@ -567,6 +579,95 @@ export class PlanEditor {
       k0 = Math.max(k0, s[0]); k1 = Math.min(k1, s[1])
     }
     return k1 - k0 > m ? [k0, k1] : [0, L]
+  }
+
+  // ---- tracé choisi : tirer un sommet ou un tronçon ----
+
+  private selectedNet() { return this.tool.kind === 'select' ? this.project()?.networks?.find((n) => n.id === this.selected && this.showLayer[n.layer]) : undefined }
+  /** Poignée ou trait du tracé choisi sous le doigt. */
+  private grabRoute(p: Project, e: PointerEvent, w: P2): boolean {
+    const n = this.selectedNet(), el = e.target as Element, h = el.closest('[data-nh]')?.getAttribute('data-nh')
+    if (!n) return false
+    const s = h ? null : el.closest('[data-id]')?.getAttribute('data-id') === n.id ? nearestSeg(n, w) : null
+    if (!h && !s) return false
+    this.route = { g: grab(p, n), k: h?.[0] === 'v' ? 'v' : 'm', i: h ? +h.slice(1) : s!.i, from: w, at: w, tap: !!h, text: '', moved: false }
+    this.svg.setPointerCapture(e.pointerId)
+    return true
+  }
+  private moveRoute(p: Project, w: P2, e: PointerEvent) {
+    const r = this.route!, k = this.vb.w / Math.max(1, this.svg.clientWidth), by = { x: w.x - r.from.x, z: w.z - r.from.z }
+    if (!r.moved && Math.hypot(by.x, by.z) < (e.pointerType === 'mouse' ? 3 : 6) * k) return
+    r.moved = true
+    r.at = w
+    const tol = e.shiftKey ? 0 : Math.max(0.05, Math.min(0.25, 10 * k))
+    if (r.k === 'v') {
+      const o = r.g.pts[r.i], l = dragPoint(p, r.g, r.i, { x: o.x + by.x, z: o.z + by.z }, tol)
+      this.vertex = r.i
+      r.text = [l, legs(r.g.n, r.i)].filter(Boolean).join(' · ')
+    } else { this.vertex = null; r.text = dragSegment(p, r.g, r.i, by, tol) ?? '' }
+    this.render()
+    this.onDrag()
+  }
+  /** Fin du geste ; sans mouvement, un sommet est choisi et un tronçon reçoit un point. */
+  private dropPoint(p: Project | null) {
+    const r = this.route
+    this.route = null
+    if (!r || !p) return
+    const n = r.g.n
+    if (r.moved) {
+      const o = settle(p, n, r.k === 'v' ? r.i : -1)
+      this.vertex = o.sel < 0 ? null : o.sel
+      if (o.outs) this.onNotice(`Tous les départs étaient pris : la nourrice en a maintenant ${o.outs}.`)
+    } else if (r.k === 'v') { this.vertex = this.vertex === r.i ? null : r.i; this.onSelect(this.selected); this.render(); return }
+    else if (r.tap) this.vertex = addPoint(n, r.i)
+    else return
+    this.changed()
+    this.onSelect(this.selected)
+  }
+  private dropRoute() {
+    const r = this.route
+    this.route = null
+    if (!r?.moved) return
+    resetRoute(r.g)
+    this.render()
+    this.onDrag()
+  }
+  /** Retire le sommet choisi du tracé. */
+  cutVertex() {
+    const p = this.project(), n = this.selectedNet()
+    if (!p || !n || this.vertex === null) return
+    if (!removePoint(p, n, this.vertex)) { this.onNotice('Un tracé garde au moins deux points.'); return }
+    this.vertex = null
+    this.changed()
+    this.onSelect(this.selected)
+  }
+  private drawRouteHandles() {
+    const n = this.selectedNet()
+    if (!n) return
+    const px = this.vb.w / Math.max(1, this.host.clientWidth), touch = matchMedia('(pointer: coarse)').matches, col = netDef(n.type)?.color ?? '#1D8494', sel = selColorOf(n.layer)
+    const g = el('g', { class: 'route-handles' }, this.svg), P = n.points, live = this.route?.moved ? this.route : null
+    if (!live) for (let i = 0; i + 1 < P.length; i++) {
+      const L = dist(P[i], P[i + 1])
+      if (L < (touch ? 74 : 54) * px) continue
+      const k = el('g', { 'data-nh': `m${i}`, transform: `translate(${(P[i].x + P[i + 1].x) / 2} ${(P[i].z + P[i + 1].z) / 2})`, class: 'nh' }, g)
+      el('title', {}, k).textContent = 'Tirer pour décaler, toucher pour ajouter un point'
+      el('circle', { r: (touch ? 20 : 13) * px, fill: 'transparent' }, k)
+      el('circle', { r: 7.5 * px, fill: '#fff', stroke: col, 'stroke-width': 1.6 * px }, k)
+      el('path', { d: `M${-3.4 * px} 0H${3.4 * px}M0 ${-3.4 * px}V${3.4 * px}`, stroke: col, 'stroke-width': 1.7 * px, 'stroke-linecap': 'round' }, k)
+    }
+    P.forEach((q, i) => {
+      const on = this.vertex === i, k = el('g', { 'data-nh': `v${i}`, transform: `translate(${q.x} ${q.z})`, class: 'nh nv' }, g)
+      el('title', {}, k).textContent = 'Déplacer ce point'
+      el('circle', { r: (touch ? 20 : 13) * px, fill: 'transparent' }, k)
+      if (on) el('circle', { r: 13 * px, fill: sel, 'fill-opacity': 0.4 }, k)
+      // un point raccordé à un équipement est plein
+      el('circle', { r: 7 * px, fill: q.eq ? col : '#fff', stroke: q.eq ? '#fff' : col, 'stroke-width': 2.6 * px }, k)
+    })
+    if (!live?.text) return
+    const s = 13 * px, wd = live.text.length * s * 0.54 + s * 1.4, o = live.k === 'v' ? P[live.i] : null
+    const c = o ?? live.at, y = c.z - 46 * px, x = Math.max(this.vb.x + wd / 2 + 6 * px, Math.min(this.vb.x + this.vb.w - wd / 2 - 6 * px, c.x))
+    el('rect', { x: x - wd / 2, y: y - s, width: wd, height: s * 2, rx: s * 0.6, fill: '#0B2A30' }, g)
+    el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g).textContent = live.text
   }
 
   /** Abandonne le geste en cours sur un mur. */
@@ -726,7 +827,7 @@ export class PlanEditor {
   }
 
   select(id: string | null) {
-    if (id !== this.selected) this.part = null
+    if (id !== this.selected) { this.part = null; this.vertex = null }
     this.selected = id
     this.onSelect(id)
     this.render()
@@ -911,6 +1012,7 @@ export class PlanEditor {
     }
     this.drawWallHandles(p)
     this.drawSlideHandles(p)
+    this.drawRouteHandles()
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
     const sx = this.vb.x + this.vb.w * 0.04, sy = this.vb.y + this.vb.h * 0.95

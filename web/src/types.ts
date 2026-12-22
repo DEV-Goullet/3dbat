@@ -82,6 +82,8 @@ export interface Network {
   points: { x: number; z: number; eq?: string }[]
   /** évacuation : pente en cm par mètre (2 par défaut) */
   slope?: number
+  /** hauteur de passage imposée (m) ; sans elle, au plafond pour l'électricité, au ras du sol pour l'eau */
+  h?: number
 }
 
 export interface Settings {
