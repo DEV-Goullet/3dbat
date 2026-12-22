@@ -126,21 +126,9 @@ private struct CaptureScreen: View {
     var body: some View {
         ZStack {
             ObjectCaptureView(session: session).ignoresSafeArea()
-            VStack {
-                HStack {
-                    Button { onCancel() } label: { Image(systemName: "xmark").font(.headline).padding(12).background(.ultraThinMaterial, in: Circle()) }
-                    Spacer()
-                    if case .capturing = session.state {
-                        Text("\(session.numberOfShotsTaken) photos").font(.footnote.bold()).padding(8).background(.ultraThinMaterial, in: Capsule())
-                    }
-                }
-                .padding()
-                Spacer()
-                Text(hint).font(.subheadline.bold()).foregroundStyle(.white).multilineTextAlignment(.center)
-                    .padding(12).background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal)
-                actions.padding(.bottom, 30).padding(.horizontal)
-            }
-            .upright()
+            CaptureOverlay(hint: hint, photos: isCapturing ? session.numberOfShotsTaken : nil,
+                           onFinishEarly: isCapturing && !passDone && session.numberOfShotsTaken >= 20 ? { session.finish() } : nil,
+                           onCancel: onCancel) { actions }
         }
         .tracksDeviceFlip()
         .onChange(of: session.userCompletedScanPass) { _, done in if done { passDone = true } }
@@ -155,12 +143,17 @@ private struct CaptureScreen: View {
         }
     }
 
+    private var isCapturing: Bool {
+        if case .capturing = session.state { return true }
+        return false
+    }
+
     private var hint: String {
         switch session.state {
         case .initializing: return "Préparation de la caméra…"
         case .ready: return "Visez l'objet posé au sol, puis touchez « Cadrer »."
         case .detecting: return "Ajustez la boîte autour de l'objet, puis touchez « Commencer »."
-        case .capturing: return passDone ? "Tour terminé. Faites un second tour plus haut ou plus bas pour plus de détails, ou terminez." : "Tournez lentement autour de l'objet, à hauteur constante."
+        case .capturing: return passDone ? "Tour terminé. Refaites un tour plus haut ou plus bas pour plus de détails, ou terminez." : "Tournez lentement autour de l'objet, à hauteur constante."
         case .finishing: return "Enregistrement des photos…"
         default: return ""
         }
@@ -181,8 +174,6 @@ private struct CaptureScreen: View {
                     Button { passDone = false; session.beginNewScanPass() } label: { Text("Un autre tour").frame(maxWidth: .infinity) }.buttonStyle(.candySky)
                     Button { session.finish() } label: { Text("Terminer").frame(maxWidth: .infinity) }.buttonStyle(.candyLeaf)
                 }
-            } else if session.numberOfShotsTaken >= 20 {
-                Button { session.finish() } label: { Text("Terminer maintenant").frame(maxWidth: .infinity) }.buttonStyle(.candySky)
             }
         default:
             EmptyView()

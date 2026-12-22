@@ -27,11 +27,30 @@ struct Root: View {
                 Card { ObjectRow(object: obj, usdz: usdz) } }.padding(20) }.background(Theme.background)
             case "reticle": ZStack { Color.gray.ignoresSafeArea()
                 ReticleHUD(state: ReticleState(phase: .grazing, normal: [0, 0.94, 0.34], axis: [1, 0, 0], closure: 0, presence: 1), liveDistance: 2.41) }.tracksDeviceFlip()
+            case "tour": capture(false)
+            case "tour-fini": capture(true)
             default: outcome(.done(res))
             }
             Text(log).accessibilityIdentifier("log").font(.caption2).allowsHitTesting(false)
         }
         .onAppear { if env["FLIP"] == "1" { DeviceFlip.shared.flipped = true } }
+    }
+    // Cercle d'Apple reproduit d'après la capture d'écran de l'iPhone 14 Pro.
+    func capture(_ done: Bool) -> some View {
+        ZStack {
+            GeometryReader { g in
+                Color(red: 0.55, green: 0.47, blue: 0.38)
+                Ellipse().stroke(.white, lineWidth: 3).frame(width: g.size.width * 0.505, height: g.size.height * 0.153)
+                    .position(x: g.size.width / 2, y: g.size.height * 0.8185)
+            }.ignoresSafeArea()
+            CaptureOverlay(hint: done ? "Tour terminé. Refaites un tour plus haut ou plus bas pour plus de détails, ou terminez." : "Tournez lentement autour de l'objet, à hauteur constante.",
+                           photos: 34, onFinishEarly: done ? nil : { log = "fin" }, onCancel: { log = "ferme" }) {
+                if done { HStack(spacing: 10) {
+                    Button {} label: { Text("Un autre tour").frame(maxWidth: .infinity) }.buttonStyle(.candySky)
+                    Button {} label: { Text("Terminer").frame(maxWidth: .infinity) }.buttonStyle(.candyLeaf)
+                } }
+            }
+        }.tracksDeviceFlip()
     }
     func outcome(_ s: ObjectOutcomeView.Stage) -> some View {
         ObjectOutcomeView(stage: s, name: $name, onKeep: { log = "garde \($0.name)" }, onRetry: { log = "recommence" }, onClose: { log = "ferme" })

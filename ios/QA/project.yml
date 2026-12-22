@@ -7,7 +7,7 @@ targets:
   QA:
     type: application
     platform: iOS
-    sources: [main.swift, chaise.usdz, ../App/DeviceFlip.swift, ../App/ObjectModelView.swift, ../App/ObjectResultViews.swift, ../App/MeasureReticle.swift, ../App/Theme.swift]
+    sources: [main.swift, chaise.usdz, ../App/DeviceFlip.swift, ../App/ObjectModelView.swift, ../App/ObjectResultViews.swift, ../App/MeasureReticle.swift, ../App/CaptureOverlay.swift, ../App/Theme.swift]
     info: {path: Info.plist, properties: {UILaunchScreen: {}, UIUserInterfaceStyle: Light, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]}}
     settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: qa.objets, TARGETED_DEVICE_FAMILY: "1,2"}}
   QATests:

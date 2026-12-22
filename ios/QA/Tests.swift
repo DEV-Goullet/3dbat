@@ -10,6 +10,7 @@ final class Tests: XCTestCase {
     }
     func testStatic() {
         for s in ["processing", "failed", "viewer", "lists"] { open(s); shot(s) }
+        for s in ["tour", "tour-fini"] { open(s); shot(s); open(s, flip: true); shot(s + "-flip") }
         open("reticle", flip: true); shot("reticle-flip")
         open("viewer", flip: true); shot("viewer-flip")
     }
