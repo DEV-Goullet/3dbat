@@ -84,9 +84,11 @@ export class PlanEditor {
     const b = p.rooms.length ? bounds(p) : { minX: -1, minZ: -1, maxX: 10, maxZ: 7 }
     const m = 2
     const w = b.maxX - b.minX + 2 * m, h = b.maxZ - b.minZ + 2 * m
-    const r = this.host.clientWidth / Math.max(1, this.host.clientHeight)
-    const W = Math.max(w, h * r), H = W / r
-    this.vb = { x: b.minX - m - (W - w) / 2, y: b.minZ - m - (H - h) / 2, w: W, h: H }
+    // la barre d'outils flotte en haut du dessin et l'échelle est en bas : on cadre le plan entre les deux
+    const pw = Math.max(1, this.host.clientWidth), ph = Math.max(1, this.host.clientHeight)
+    const bar = Math.min(56, ph * 0.2), free = ph * 0.94 - bar
+    const k = Math.max(w / pw, h / free) // mètres par pixel
+    this.vb = { x: b.minX - m - (pw * k - w) / 2, y: b.minZ - m - (free * k - h) / 2 - bar * k, w: pw * k, h: ph * k }
     this.render()
   }
 
