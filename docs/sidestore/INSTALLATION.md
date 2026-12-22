@@ -94,23 +94,32 @@ Ce qui ne marche pas tant que le groupe manque (lu dans le code de SideStore 0.6
 - L'appui long sur une app dans My Apps fait planter SideStore : le menu cherche le dossier des sauvegardes, qui est dans le groupe, et l'app s'arrête quand il n'existe pas (`backupDirectoryURL(for:)!`). SideStore se rouvre, le trousseau est vidé, le compte disparaît. « Resign » par l'appui long est donc impossible dans cet état.
 - L'association du groupe à la main dans Developer Portal ne suffit pas seule : la liste des groupes (`ALTAppGroups`) n'est écrite dans l'app qu'au moment d'une re-signature.
 
-Correctif recommandé : réinstaller SideStore par-dessus lui-même avec iloader, qui crée le groupe et écrit `ALTAppGroups` (lu dans le code d'isideload, la bibliothèque d'iloader 2.4.5). Points vérifiés dans le code :
-- « SideStore (Stable) » télécharge la dernière version publiée, aujourd'hui la 0.7.0-alpha (même version que celle installée).
-- L'identifiant reste `com.SideStore.SideStore.<Team ID>` et le groupe `group.com.SideStore.SideStore.<Team ID>` : l'app est remplacée sur place, ses données sont gardées. Ne pas la supprimer avant.
-- iloader glisse son certificat dans SideStore ; à la connexion, SideStore le reprend (mot de passe = identifiant machine du certificat), donc pas de « Revoke » attendu dans SideStore.
-- Compte gratuit : un seul certificat. iloader demande lequel révoquer : il faut révoquer l'actuel. Les apps signées avec lui (SideStore, et 3DBat s'il a été installé avec le même) ne s'ouvriront plus jusqu'à leur réinstallation, qui garde leurs données.
+Correctif recommandé (22/12/2026) : faire réinstaller SideStore par lui-même, en important le fichier officiel SideStore.ipa avec le « + » de My Apps, dans la foulée de la connexion. Vérifié dans le code de SideStore 0.7.0-alpha et dans le fichier officiel (téléchargé et ouvert) :
+- Le SideStore.ipa officiel demande le groupe `group.com.SideStore.SideStore` (droits du binaire et `ALTAppGroups`). Le « + » passe par la même chaîne que les mises à jour : SideStore remplace ce groupe par `group.com.SideStore.SideStore.<Team ID>`, l'attache à l'identifiant, télécharge le profil, re-signe, écrit `ALTAppGroups` et son certificat dans l'app, puis se réinstalle.
+- Identifiant gardé : `com.SideStore.SideStore.<Team ID>` (celui déjà installé est réutilisé), données gardées. Aucun nouvel identifiant si on retire les extensions.
+- Ni le « + » ni l'installation ne passent par le menu de l'appui long : pas de plantage attendu en route.
+- Au premier lancement avec le groupe, SideStore vide le trousseau une dernière fois (passe de maintenance, puis le compteur est enregistré dans le groupe). Il faut donc se reconnecter une fois après. SideStore reprend alors le certificat glissé dans l'app : pas de « Revoke » attendu.
 
-Étapes (deux connexions Apple : une dans iloader, une dans SideStore, au moins 30 minutes entre les deux) :
-1. PC : iloader 2.4.5, réglages > serveur Anisette « iloader ». iPhone branché en USB, déverrouillé, « Faire confiance ».
-2. Se connecter avec l'Apple ID, code de validation dans les 2 minutes. Si la fenêtre du code reste bloquée plus de 2 minutes : fermer iloader (Gestionnaire des tâches) et ne pas réessayer le même jour.
-3. « SideStore (Stable) ». À la question sur les certificats, cocher l'actuel et valider la révocation.
-4. « Gérer le fichier de jumelage » > « Placer » sur SideStore.
-5. iPhone sur le Wi-Fi, WireGuard allumé. Ouvrir SideStore (le trousseau est vidé une dernière fois), vérifier les réglages de l'étape 4 et « Reachable ».
-6. Au moins 30 minutes après l'étape 2 : se connecter une fois dans SideStore.
-7. Fermer et rouvrir SideStore : le compte doit rester ; dans le journal, plus de « Failed to get App Group container ».
-8. Installer ou réinstaller 3DBat depuis la source (même identifiant, données gardées).
+Étapes (deux connexions Apple dans SideStore, aucune dans iloader) :
+1. Sur l'iPhone, Safari : télécharger https://github.com/SideStore/SideStore/releases/download/0.7.0-alpha/SideStore.ipa (Fichiers > Téléchargements).
+2. Wi-Fi, WireGuard allumé. Ouvrir SideStore, faire les vérifications « Avant chaque connexion » (Reachable vert).
+3. Se connecter au compte Apple (Settings). Ne pas fermer SideStore ensuite : chaque réouverture vide le compte tant que le groupe manque.
+4. Tout de suite : My Apps > « + » > choisir SideStore.ipa. À la question sur les extensions : « Remove App Extensions ».
+5. SideStore revient tout seul à l'écran d'accueil au début de l'installation : c'est normal. Ne pas le forcer à quitter. Attendre 2 minutes que l'icône finisse.
+6. Rouvrir SideStore. Le compte a disparu une dernière fois. Si « Reachable » est rouge, replacer le fichier de jumelage avec iloader (étape 3).
+7. Se reconnecter une fois (attendre 30 minutes si Apple répond 503).
+8. Fermer et rouvrir SideStore : le compte doit rester. Dans le journal : plus de « Failed to get App Group container », plus de « Clearing all Keychain items ».
+9. Installer ou réinstaller 3DBat depuis la source.
 
-Repli si iloader refuse la connexion : garder 3DBat installé par Sideloadly (IPA des Releases), renouvelé à la main tous les 7 jours.
+En cas d'échec à l'étape 4 (message d'erreur) : rien n'est remplacé, SideStore reste tel quel. Noter le message et le journal avant de réessayer.
+
+Autres chemins étudiés le 22/12 :
+- Mise à jour depuis la page Sources/Browse : même chaîne que le « + », mais la version publiée est celle déjà installée, donc rien à mettre à jour (supposé, non testé). Le « + » fait la même chose sans dépendre de ça.
+- iloader : échoue avec ce compte. Le code reçu par SMS est refusé et redemandé en boucle (22/12). Dans le code d'iloader 2.4.5, la fenêtre de code n'envoie que la réponse « appareil de confiance », sans proposer le SMS. Sans autre appareil Apple connecté à ce compte, pas de solution côté iloader.
+- Sideloadly avec le fichier officiel : `ALTAppGroups` est déjà dans le fichier, mais rien ne garantit que Sideloadly crée et attache le groupe au bon nom. Non retenu.
+- Révoquer le certificat sur le site Developer pour faire apparaître l'écran de re-signature : SideStore ne peut plus se re-signer si la suite échoue. Non retenu.
+
+Repli : garder 3DBat installé par Sideloadly (IPA des Releases), renouvelé à la main tous les 7 jours.
 
 ## Après toute réinstallation ou re-signature de SideStore
 
@@ -135,7 +144,7 @@ Renouvellement automatique (à régler une fois, et seulement quand SideStore ga
 ## Ce qui n'a pas marché (inutile de le refaire)
 
 - LocalDevVPN : indisponible en France.
-- Connexion au compte Apple dans iloader : erreur 503, puis fenêtre de code à deux facteurs bloquée.
+- Connexion au compte Apple dans iloader : erreur 503, puis fenêtre de code à deux facteurs bloquée (20/12), puis code SMS refusé en boucle (22/12). iloader ne sait pas valider un code SMS avec ce compte.
 - SideStore installé par Sideloadly avec son plug-in : refuse de démarrer.
 - « Resign Later » après la révocation : SideStore passe en « REVOKED ».
 - Révoquer alors que « Reachable » est rouge : SideStore ne peut pas se re-signer.
