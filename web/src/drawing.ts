@@ -161,8 +161,8 @@ export function planSvg(p: Project, o: PlanOpts): string {
     out.push(`<g ${o.ids ? `data-id="${op.id}" class="op"` : ''} stroke="${col}" stroke-width="${n3(sel ? thin * 2.5 : thin)}" fill="none">${g.join('')}</g>`)
   }
 
-  // Lignes de coupe
-  if (o.sections !== false) for (const s of p.sections ?? []) out.push(sectionMarkSvg(s, fs, s.id === o.sel, o.ids, pr))
+  // Lignes de coupe (les façades se consultent dans leur onglet : leur repère n'encombre pas le plan)
+  if (o.sections !== false) for (const s of p.sections ?? []) if (s.kind !== 'facade' || s.id === o.sel) out.push(sectionMarkSvg(s, fs, s.id === o.sel, o.ids, pr))
 
   // Cotes et étiquettes : les noms de pièces sont prioritaires, le reste se place autour
   const labels = roomLabels(p, pieces, fs)
@@ -257,6 +257,12 @@ function planDims(p: Project, pieces: WallPiece[], frames: WallFrame[], labels: 
   const inRoom = (q: P2) => polys.some((pl) => !!pl && pointInPoly(q, pl))
   for (const pc of pieces) for (const q of pieceOutlinePolys(pc)) lay.addWall(q)
   for (const l of labels) l.boxes.forEach((b) => lay.addText(b))
+  // lettres des lignes de coupe
+  if (o.sections !== false) for (const s of p.sections ?? []) {
+    if (s.kind === 'facade' && s.id !== o.sel) continue
+    const { u, v } = sectionView(s)
+    for (const [q, k] of [[s.a, -1.2], [s.b, 1.2]] as const) lay.addText(textBox({ x: q.x + (u.x * k - v.x * 0.9) * fs, z: q.z + (u.z * k - v.z * 0.9) * fs }, { x: 1, z: 0 }, s.name, fs * 1.1))
+  }
   // textes dessinés sur les meubles : repère du réfrigérateur, nom de la mezzanine
   if (o.furniture !== false) for (const f of p.furniture ?? []) {
     const u = { x: Math.cos((f.rot * Math.PI) / 180), z: Math.sin((f.rot * Math.PI) / 180) }
@@ -734,13 +740,15 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
   out.push(...cut)
   const lay = new DimLayout()
   for (const w of cutSolid) lay.addWall(w)
+  // repères de niveau, à droite du dessin
+  for (const [h, t] of [[0, '±0,00'], [H, `+${fm(H)}`]] as const) lay.addText(textBox({ x: sMax + fs * 2.1 + textWidth(t, fs * 0.75) / 2, z: Y(h) - fs * 1.05 }, { x: 1, z: 0 }, t, fs * 0.8))
   const names: { r: (typeof roomIv)[number]; x: number; y: number }[] = []
   for (const r of [...roomIv].sort((x, y) => (y.s1 - y.s0) - (x.s1 - x.s0))) {
     let put = false
     for (const row of [0, 1, -1, 2, -2]) for (const k of [0.5, 0.35, 0.65, 0.2, 0.8]) {
       if (put) continue
       const x = r.s0 + (r.s1 - r.s0) * k, y = Y(1.35) + row * fs * 2.3
-      if (y + fs * 1.6 > 0 || y - fs > 0) continue
+      if (y + fs * 1.6 > 0 || y - fs * 1.1 < Y(r.h)) continue
       const X = { x: 1, z: 0 }
       const bs = [textBox({ x, z: y - fs * 0.33 }, X, r.name, fs * 0.98), textBox({ x, z: y + fs * 0.95 }, X, `HSP ${fm(r.h)}`, fs * 0.7)]
       if (bs.some((q) => lay.textBlocked(q))) continue
