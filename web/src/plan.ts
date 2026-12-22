@@ -7,7 +7,8 @@ import { newFurniture, snapFurniture } from './furniture'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, removeElement } from './edit'
 import { dragWall, resetWall, wallDims, wallTarget, type WallHandle, type WallTarget } from './walls'
-import { nearestWall, wallFrames, floorLevel, SEL_COLOR, selColorOf } from './arch'
+import { addWall, partDepth, snapPart, snapWallPoint } from './build'
+import { nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
 
 export type Tool =
   | { kind: 'select' }
@@ -16,6 +17,7 @@ export type Tool =
   | { kind: 'furniture'; type: string }
   | { kind: 'section' }
   | { kind: 'room' }
+  | { kind: 'wall' }
   | { kind: 'opening'; cat: 'door' | 'window' | 'opening'; posts?: number }
   | { kind: 'measure' }
   | { kind: 'niche' }
@@ -42,6 +44,16 @@ export class PlanEditor {
   private draft: Network | null = null
   private poly: P2[] | null = null
   private secA: P2 | null = null
+  /** mur qu'on dessine : point de départ */
+  private wallA: P2 | null = null
+  private wallCur: { q: P2; on: boolean } | null = null
+  /** partie du mur choisi, entre deux limites */
+  part: { s0: number; s1: number } | null = null
+  private pull: 0 | 1 | null = null
+  /** dernier point touché sur le plan */
+  lastAt: P2 | null = null
+  onPart: (v: { s0: number; s1: number } | null, live: boolean) => void = () => {}
+  onWallDelete: (id: string) => void = () => {}
   private measure: { a: P2; b: P2 | null } | null = null
   private cursor: P2 | null = null
   private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo' } | null = null
@@ -73,9 +85,10 @@ export class PlanEditor {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
       if (e.key === 'Escape' && this.wall) { this.dropWall(); return }
+      if (e.key === 'Escape' && this.part) { this.onPart(null, false); return }
       if (e.key === 'Escape') {
-        const busy = this.draft || this.poly || this.secA || this.measure
-        this.draft = null; this.poly = null; this.secA = null; this.measure = null
+        const busy = this.wallA || this.draft || this.poly || this.secA || this.measure
+        this.draft = null; this.poly = null; this.secA = null; this.measure = null; this.wallA = null
         if (busy) this.render(); else this.select(null)
       }
       if (e.key === 'Enter') this.finishDraft()
@@ -116,12 +129,14 @@ export class PlanEditor {
     this.draft = null
     this.poly = null
     this.secA = null
+    this.wallA = null
+    this.wallCur = null
     if (t.kind === 'equipment' || t.kind === 'network') this.activeLayer = t.layer
     if (t.kind !== 'measure') this.measure = null
     this.render()
   }
 
-  get drafting() { return !!this.draft || !!this.poly }
+  get drafting() { return !!this.draft || !!this.poly || !!this.wallA }
 
   private world(e: MouseEvent): P2 {
     const pt = this.svg.createSVGPoint()
@@ -169,7 +184,9 @@ export class PlanEditor {
         // Deux doigts : zoom et déplacement, on annule ce que le premier doigt venait de commencer
         if (this.poly && Date.now() - this.lastPolyAt < 400) { this.poly.pop(); if (!this.poly.length) this.poly = null }
         if (this.drag && !this.dragMoved) this.drag = null
+        if (this.wallA && Date.now() - this.lastPolyAt < 400) this.wallA = null
         this.dropWall()
+        this.pull = null
         this.pan = null
         const st = this.pinchState()
         this.pinch = { d: st.d, wx: this.vb.x + (st.mx / st.r.width) * this.vb.w, wz: this.vb.y + (st.my / st.r.height) * this.vb.h, w: this.vb.w }
@@ -255,6 +272,20 @@ export class PlanEditor {
       this.render()
       return
     }
+    if (t.kind === 'wall') {
+      const { q, on } = snapWallPoint(p, w, this.wallA, this.snapTol()), a = this.wallA
+      if (!a) { this.wallA = q; this.wallCur = { q, on }; this.lastPolyAt = Date.now(); this.render(); return }
+      // retoucher le dernier point termine
+      if (dist(a, q) < 0.1) { this.endWall(null); return }
+      const ids = addWall(p, a, q)
+      if (!ids.length) { this.onNotice(p.rooms.length ? 'Mur trop court.' : "Dessinez d'abord une pièce."); return }
+      // posé contre un autre mur, il est terminé ; sinon on continue depuis son bout
+      if (on) { this.endWall(ids[0]); this.changed(); return }
+      this.wallA = q
+      this.wallCur = null
+      this.changed()
+      return
+    }
     if (t.kind === 'opening') {
       const nw = nearestWall(p, w, 0.8)
       if (!nw) return
@@ -278,6 +309,10 @@ export class PlanEditor {
       this.onNichePlaced(id)
       return
     }
+    // limites de la partie choisie
+    const ph = (e.target as Element).closest('[data-ph]')?.getAttribute('data-ph')
+    if (ph && this.part) { this.pull = ph === '1' ? 1 : 0; this.svg.setPointerCapture(e.pointerId); return }
+    this.lastAt = w
     // poignées du mur choisi
     const wh = (e.target as Element).closest('[data-wh]')?.getAttribute('data-wh') as WallHandle | undefined
     const wt = wh && this.selected ? wallTarget(p, this.selected) : null
@@ -329,6 +364,16 @@ export class PlanEditor {
       return
     }
     const w = this.world(e)
+    if (this.pull !== null && this.part && this.selected) {
+      const f = wallFrames(p).find((x) => x.w.id === this.selected)
+      if (!f) return
+      const s = snapPart(p, this.selected, (w.x - f.a.x) * f.u.x + (w.z - f.a.z) * f.u.z, Math.min(0.12, 10 * (this.vb.w / Math.max(1, this.svg.clientWidth))))
+      this.part = this.pull ? { ...this.part, s1: Math.max(this.part.s0 + 0.05, s) } : { ...this.part, s0: Math.min(this.part.s1 - 0.05, s) }
+      this.onPart(this.part, true)
+      this.render()
+      return
+    }
+    if (this.tool.kind === 'wall') { this.wallCur = snapWallPoint(p, w, this.wallA, this.snapTol()); this.render(); return }
     if (this.wall) { this.moveWall(p, w); return }
     if (this.drag) {
       this.dragMoved = true
@@ -361,6 +406,7 @@ export class PlanEditor {
       this.drag = null; this.pan = null
       return
     }
+    if (this.pull !== null) { this.pull = null; this.onPart(this.part, false); return }
     if (this.wall) {
       const { moved } = this.wall
       this.wall = null
@@ -371,6 +417,14 @@ export class PlanEditor {
     else if (this.drag?.kind === 'photo') this.onPhotoOpen(this.drag.id)
     this.drag = null
     this.pan = null
+  }
+
+  /** Distance d'accrochage du dessin, en mètres : quelques pixels à l'écran. */
+  private snapTol() { return Math.max(0.06, Math.min(0.3, 14 * (this.vb.w / Math.max(1, this.svg.clientWidth)))) }
+  private endWall(id: string | null) {
+    this.setTool({ kind: 'select' })
+    this.onToolDone()
+    this.select(id)
   }
 
   /** Abandonne le geste en cours sur un mur. */
@@ -408,6 +462,7 @@ export class PlanEditor {
     if (this.tool.kind !== 'select' || this.activeLayer !== 'archi') return
     const f = wallFrames(p).find((x) => x.w.id === this.selected)
     if (!f) return
+    if (this.part) { this.drawPart(p, f); return }
     const px = this.vb.w / Math.max(1, this.host.clientWidth), touch = matchMedia('(pointer: coarse)').matches
     const R = 11 * px, hit = (touch ? 22 : 15) * px, gap = 26 * px
     const g = el('g', { class: 'wall-handles' }, this.svg)
@@ -446,6 +501,28 @@ export class PlanEditor {
     }
   }
 
+  /** Partie du mur choisie : sa zone, sa longueur et ses deux limites à tirer. */
+  private drawPart(p: Project, f: ReturnType<typeof wallFrames>[number]) {
+    const v = this.part!, px = this.vb.w / Math.max(1, this.host.clientWidth), touch = matchMedia('(pointer: coarse)').matches
+    const g = el('g', { class: 'wall-part' }, this.svg), [o0, o1] = partDepth(p, f.w.id, v.s0, v.s1)
+    const at = (s: number, o: number) => ({ x: f.a.x + f.u.x * s + f.n.x * o, z: f.a.z + f.u.z * s + f.n.z * o })
+    const deg = (Math.atan2(f.u.z, f.u.x) * 180) / Math.PI, om = (o0 + o1) / 2
+    el('polygon', { points: [at(v.s0, o0), at(v.s1, o0), at(v.s1, o1), at(v.s0, o1)].map((q) => `${q.x},${q.z}`).join(' '), fill: '#B3372B', stroke: '#fff', 'stroke-width': 1.5 * px }, g)
+    for (const e of [0, 1] as const) {
+      const q = at(e ? v.s1 : v.s0, om), k = el('g', { 'data-ph': e, transform: `translate(${q.x} ${q.z}) rotate(${deg})`, class: 'wh' }, g), H = Math.max((o1 - o0) / 2 + 7 * px, 13 * px)
+      el('title', {}, k).textContent = 'Limite de la partie'
+      el('circle', { r: (touch ? 24 : 16) * px, fill: 'transparent' }, k)
+      el('path', { d: `M 0 ${-H} V ${H}`, stroke: '#7E2119', 'stroke-width': 2.5 * px, fill: 'none' }, k)
+      el('circle', { r: 9 * px, fill: '#fff', stroke: '#B3372B', 'stroke-width': 2.5 * px }, k)
+      el('path', { d: `M ${-4.5 * px} 0 H ${4.5 * px} M ${-2 * px} ${-2.6 * px} L ${-4.6 * px} 0 L ${-2 * px} ${2.6 * px} M ${2 * px} ${-2.6 * px} L ${4.6 * px} 0 L ${2 * px} ${2.6 * px}`, stroke: '#7E2119', 'stroke-width': 1.7 * px, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, k)
+    }
+    const s = 13 * px, text = `${fm(v.s1 - v.s0)} m`, wd = text.length * s * 0.56 + s * 1.4, q = at((v.s0 + v.s1) / 2, om)
+    // la mesure se pose à côté du mur, vers l'intérieur de la pièce
+    const d = (o1 - o0) / 2 + s * 1.5 + Math.abs(f.n.x) * wd * 0.4, x = q.x - f.n.x * d, y = q.z - f.n.z * d
+    el('rect', { x: x - wd / 2, y: y - s, width: wd, height: s * 2, rx: s * 0.6, fill: '#0B2A30' }, g)
+    el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g).textContent = text
+  }
+
   private wheel(e: WheelEvent) {
     e.preventDefault()
     const w = this.world(e)
@@ -467,6 +544,7 @@ export class PlanEditor {
   finishDraft() {
     const p = this.project()
     if (!p) return
+    if (this.tool.kind === 'wall') { if (this.wallA) this.endWall(null); return }
     if (this.poly) {
       const pts = this.poly
       this.poly = null
@@ -509,6 +587,7 @@ export class PlanEditor {
   }
 
   select(id: string | null) {
+    if (id !== this.selected) this.part = null
     this.selected = id
     this.onSelect(id)
     this.render()
@@ -548,11 +627,11 @@ export class PlanEditor {
     const p = this.project()
     if (!p || !this.selected) return
     const id = this.selected
+    if (p.rooms.some((r) => r.walls.some((w) => w.id === id))) { this.onWallDelete(id); return }
     if (p.rooms.some((r) => r.id === id)) {
       if (!confirm('Supprimer cette pièce et ses murs ?')) return
       p.rooms = p.rooms.filter((r) => r.id !== id)
     }
-    if (p.rooms.some((r) => r.walls.some((w) => w.id === id))) return
     p.equipments = (p.equipments ?? []).filter((e) => e.id !== id)
     p.networks = (p.networks ?? []).filter((n) => n.id !== id)
     p.furniture = (p.furniture ?? []).filter((f) => f.id !== id)
@@ -597,6 +676,19 @@ export class PlanEditor {
         const t = el('text', { x: (c.x + last.x) / 2, y: (c.z + last.z) / 2 - fs * 0.8, 'font-size': fs, fill: '#0F3F48', 'font-weight': 800, 'text-anchor': 'middle' }, this.svg)
         t.textContent = fm(dist(c, last))
       }
+    }
+    if (this.tool.kind === 'wall' && this.wallCur) {
+      const { q, on } = this.wallCur, a = this.wallA, px = this.vb.w / Math.max(1, this.host.clientWidth)
+      if (a) {
+        el('line', { x1: a.x, y1: a.z, x2: q.x, y2: q.z, stroke: '#1D8494', 'stroke-opacity': 0.45, 'stroke-width': Math.max(settingsOf(p).wallInt ?? 0.1, 5 * px) }, this.svg)
+        el('circle', { cx: a.x, cy: a.z, r: 5 * px, fill: '#1D8494' }, this.svg)
+        const s = 13 * px, text = `${fm(dist(a, q))} m`, wd = text.length * s * 0.56 + s * 1.4, x = (a.x + q.x) / 2, y = (a.z + q.z) / 2
+        if (dist(a, q) > 0.05) {
+          el('rect', { x: x - wd / 2, y: y - s, width: wd, height: s * 2, rx: s * 0.6, fill: '#0B2A30' }, this.svg)
+          el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, this.svg).textContent = text
+        }
+      }
+      el('circle', { cx: q.x, cy: q.z, r: (on ? 8 : 5) * px, fill: on ? '#fff' : '#1D8494', stroke: '#1D8494', 'stroke-width': 3 * px }, this.svg)
     }
     if (this.secA && c) {
       const tmp = { id: 'tmp', name: '?', a: this.secA, b: c }

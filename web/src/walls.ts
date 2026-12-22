@@ -50,12 +50,12 @@ export interface WallTarget {
 }
 export interface WallEdit { pose: WallPose; label: string | null; limit: string | null }
 
-const JOIN = 0.2
+export const JOIN = 0.2
 const MIN_LEN = 0.1
-const dot = (a: P2, b: P2) => a.x * b.x + a.z * b.z
-const sub = (a: P2, b: P2): P2 => ({ x: a.x - b.x, z: a.z - b.z })
-const add = (a: P2, u: P2, k: number): P2 => ({ x: a.x + u.x * k, z: a.z + u.z * k })
-const cross = (a: P2, b: P2) => a.x * b.z - a.z * b.x
+export const dot = (a: P2, b: P2) => a.x * b.x + a.z * b.z
+export const sub = (a: P2, b: P2): P2 => ({ x: a.x - b.x, z: a.z - b.z })
+export const add = (a: P2, u: P2, k: number): P2 => ({ x: a.x + u.x * k, z: a.z + u.z * k })
+export const cross = (a: P2, b: P2) => a.x * b.z - a.z * b.x
 const turn = (v: P2, a: number): P2 => ({ x: v.x * Math.cos(a) - v.z * Math.sin(a), z: v.x * Math.sin(a) + v.z * Math.cos(a) })
 const cm = (v: number) => Math.round(v * 100) / 100
 const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)))
@@ -75,7 +75,7 @@ export function mainAxis(frames: WallFrame[], skip: Set<string> = new Set()): nu
 
 const opsOf = (r: Room) => [...r.doors, ...r.windows, ...r.openings]
 /** Ouvertures percées dans cette face, avec leur abscisse. */
-function opsOn(r: Room, f: WallFrame): { o: Surface; s: number }[] {
+export function opsOn(r: Room, f: WallFrame): { o: Surface; s: number }[] {
   return opsOf(r).flatMap((o) => {
     const x = o.transform[12] - f.a.x, z = o.transform[14] - f.a.z, s = x * f.u.x + z * f.u.z
     const l = Math.hypot(o.transform[0], o.transform[2]) || 1
@@ -91,7 +91,7 @@ export function wallTarget(p: Project, id: string): WallTarget | null {
   while (todo.length) for (const t of wallTwins(p, todo.pop()!)) if (!group.has(t)) { group.add(t); todo.push(t) }
   const faces = frames.filter((x) => group.has(x.w.id)).map((g): Face => {
     const near = (pt: P2) => {
-      const l = frames.filter((k) => k.i === g.i && !group.has(k.w.id)).flatMap((k): (Join & { e: number })[] => {
+      const l = frames.filter((k) => k.i === g.i && !group.has(k.w.id) && !!k.w.free === !!g.w.free && !(g.w.free && Math.abs(cross(k.u, g.u)) < 0.34)).flatMap((k): (Join & { e: number })[] => {
         const da = dist(k.a, pt), db = dist(k.b, pt), e = Math.min(da, db)
         return e < JOIN ? [{ room: k.i, wall: k.w.id, end: da <= db ? 0 : 1, at: da <= db ? k.a : k.b, u: k.u, e }] : []
       }).sort((a, b) => a.e - b.e)
@@ -134,7 +134,7 @@ export function wallTarget(p: Project, id: string): WallTarget | null {
 }
 
 /** Pose un mur entre deux points en gardant sa hauteur et son sens. */
-function setWall(w: Surface, a: P2, b: P2) {
+export function setWall(w: Surface, a: P2, b: P2) {
   const [oa, ob] = endpoints(w), L = dist(a, b)
   const ang = Math.atan2(b.z - a.z, b.x - a.x) - Math.atan2(ob.z - oa.z, ob.x - oa.x)
   spin(w, ang)
@@ -179,8 +179,9 @@ function write(p: Project, t: WallTarget, pose: WallPose): string | null {
       // l'allongement ne concerne que les faces qui finissent au même endroit
       const k = same === (e === 0) ? 0 : 1, ext = k ? pose.e1 : pose.e0
       const tip = k ? t.f.b : t.f.a
-      if (ext && Math.abs(dot(sub(old, tip), t.f.u)) < 0.35) ends[e] = add(ends[e], u, e ? ext : -ext)
       const turning = joins.filter((j) => Math.abs(cross(j.u, u)) > 0.34)
+      // une face déjà fermée par un coin de sa pièce y reste
+      if (ext && !turning.length && Math.abs(dot(sub(old, tip), t.f.u)) < 0.35) ends[e] = add(ends[e], u, e ? ext : -ext)
       if (turning.length) {
         // le coin glisse le long du mur voisin, qui garde sa direction
         const j = turning[0], den = cross(u, j.u), s = cross(sub(j.at, ends[e]), j.u) / den
@@ -195,7 +196,7 @@ function write(p: Project, t: WallTarget, pose: WallPose): string | null {
           const at = add(j.at, j.u, dot(sub(ends[e], j.at), j.u))
           if (j.end) m.b = at; else m.a = at
           moved.set(j.wall, m)
-          corner(j.room, { old: j.at, now: at })
+          if (!g.w.free) corner(j.room, { old: j.at, now: at })
         } else if (!turning.length && dist(ends[e], j.at) <= 0.03) {
           // écart infime : le voisin rejoint le coin
           const m = moved.get(j.wall) ?? { room: j.room, a: k2.a, b: k2.b, old: k2 }
@@ -208,7 +209,7 @@ function write(p: Project, t: WallTarget, pose: WallPose): string | null {
           corner(g.i, { old, now: ends[e], face: far, keep: j.at })
         }
       }
-      corner(g.i, { old, now: ends[e] })
+      if (!g.w.free) corner(g.i, { old, now: ends[e] })
     }
     if (dot(sub(ends[1], ends[0]), u) < MIN_LEN) return 'Bloqué : le mur serait trop court'
     moved.set(g.w.id, { room: g.i, a: ends[0], b: ends[1], old: g })
@@ -241,6 +242,17 @@ function write(p: Project, t: WallTarget, pose: WallPose): string | null {
     r.walls.splice(r.walls.findIndex((x) => x.id === l.after) + 1, 0, w)
   }
   if (pose.h) for (const fc of t.faces) { const w = p.rooms[fc.f.i].walls.find((x) => x.id === fc.f.w.id)!; w.height += pose.h; w.transform[13] += pose.h / 2 }
+
+  // les cloisons libres qui touchent un mur déplacé s'allongent ou se raccourcissent avec lui
+  for (const m of moved.values()) if (!m.old.w.free) for (const k of frames) {
+    if (!k.w.free || k.i !== m.room || faceIds.has(k.w.id)) continue
+    const nu = { x: (m.b.x - m.a.x) / dist(m.a, m.b), z: (m.b.z - m.a.z) / dist(m.a, m.b) }, den = cross(k.u, nu)
+    if (Math.abs(den) < 0.34) continue
+    const [a, b] = endpoints(k.w), hits = [a, b].map((q) => { const s = dot(sub(q, m.old.a), m.old.u); return Math.abs(dot(sub(q, m.old.a), m.old.n)) < 0.03 && s > -0.03 && s < m.old.L + 0.03 })
+    if (hits[0] === hits[1]) continue
+    const q = hits[0] ? a : b, now = add(q, k.u, cross(sub(m.a, q), nu) / den), A = hits[0] ? now : a, B = hits[0] ? b : now
+    if (dot(sub(B, A), k.u) > MIN_LEN) setWall(k.w, A, B)
+  }
 
   // sols : chaque sommet suit le coin de mur le plus proche
   for (const [ri, cs] of corners) for (const fl of p.rooms[ri].floors) {
@@ -305,7 +317,54 @@ export function dragWall(p: Project, t: WallTarget, h: WallHandle, v: number, to
     return tryWall(p, t, { ...STILL, ang, pivot: h === 'r0' ? t.f.L : 0 }, square ? (Math.abs(wrap(ang - t.skew, Math.PI / 2)) < 1e-6 ? 'D’équerre' : 'À 45°') : null)
   }
   if (h === 'h') return tryWall(p, t, { ...STILL, h: Math.max(0.3, Math.min(8, cm(t.f.h + v))) - t.f.h })
-  return lengthen(p, t, h === 'e0' ? 0 : 1, cm(t.f.L + v) - t.f.L)
+  const e = h === 'e0' ? 0 : 1
+  // un bout libre s'accroche au mur qu'il rencontre
+  resetWall(p, t)
+  const hit = closing(t, e) ? undefined : reaches(p, t, e).filter((x) => Math.abs(x.d - v) < Math.max(tol, 0.04)).sort((a, b) => Math.abs(a.d - v) - Math.abs(b.d - v))[0]
+  if (hit && tol) return { ...lengthen(p, t, e, hit.d), label: `Raccordé (${hit.name})` }
+  return lengthen(p, t, e, cm(t.f.L + v) - t.f.L)
+}
+
+export interface Reach { /** allongement nécessaire (m) */ d: number; name: string; /** mur à prolonger aussi jusqu'à l'angle */ also?: { id: string; end: 0 | 1; d: number } }
+/** Murs que ce bout rencontre en s'allongeant tout droit, du plus proche au plus loin. */
+export function reaches(p: Project, t: WallTarget, e: 0 | 1): Reach[] {
+  const tip = e ? t.f.b : t.f.a, dir = e ? t.f.u : { x: -t.f.u.x, z: -t.f.u.z }, ids = new Set(t.faces.map((x) => x.f.w.id)), out: Reach[] = []
+  const frames = wallFrames(p).filter((k) => !ids.has(k.w.id))
+  for (const k of frames) {
+    const den = cross(dir, k.u)
+    if (Math.abs(den) < 0.34) continue
+    const d = cross(sub(k.a, tip), k.u) / den, s = cross(sub(k.a, tip), dir) / den
+    if (d < -t.f.L + MIN_LEN) continue
+    const name = p.rooms[k.i].name
+    if (s > -0.02 && s < k.L + 0.02) { out.push({ d, name }); continue }
+    // les deux murs se rejoindraient dans l'angle : possible si l'autre a aussi un bout libre
+    const end = s < 0 ? 0 : 1, gap = s < 0 ? -s : s - k.L, q = end ? k.b : k.a
+    if (gap > 1.5 || frames.some((m) => m !== k && touches(m, q))) continue
+    out.push({ d, name, also: { id: k.w.id, end, d: gap } })
+  }
+  return out.sort((a, b) => a.d - b.d)
+}
+/** Ce mur passe-t-il par ce point ? */
+export function touches(k: WallFrame, q: P2, tol = 0.03) {
+  const s = dot(sub(q, k.a), k.u)
+  return s > -tol && s < k.L + tol && Math.abs(dot(sub(q, k.a), k.n)) < tol
+}
+/** Le premier mur que ce bout peut rejoindre ; null s'il touche déjà quelque chose. */
+export function nextReach(p: Project, t: WallTarget, e: 0 | 1): Reach | null {
+  if (t.faces[0].ends[e].length) return null
+  const tip = e ? t.f.b : t.f.a
+  if (wallFrames(p).some((k) => !t.faces.some((x) => x.f.w.id === k.w.id) && touches(k, tip))) return null
+  return reaches(p, t, e).find((x) => x.d > 0.005 && x.d < 8) ?? null
+}
+/** Étire ce bout jusqu'au mur qu'il vise (et l'autre mur jusqu'à l'angle s'il le faut). */
+export function connect(p: Project, t: WallTarget, e: 0 | 1): WallEdit {
+  const r = nextReach(p, t, e)
+  if (!r) return { pose: STILL, label: null, limit: 'Ce bout touche déjà un mur' }
+  const got = lengthen(p, t, e, r.d)
+  if (got.limit || !r.also) return got
+  const o = wallTarget(p, r.also.id)
+  if (o) lengthen(p, o, r.also.end, r.also.d)
+  return got
 }
 
 /** Allonge un bout de dL mètres. Un bout fermé par un mur emmène ce mur. */

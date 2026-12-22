@@ -88,8 +88,9 @@ export function pointInPoly(pt: P2, poly: number[][]) {
 export function roomPoly(r: Room): number[][] | null {
   const f = r.floors.find((f) => f.polygon && f.polygon.length >= 3)
   if (f?.polygon) return f.polygon
-  if (r.walls.length < 3) return null
-  return r.walls.map((w) => { const [a] = endpoints(w); return [a.x, 0, a.z] })
+  const walls = r.walls.filter((w) => !w.free)
+  if (walls.length < 3) return null
+  return walls.map((w) => { const [a] = endpoints(w); return [a.x, 0, a.z] })
 }
 
 export function polyCentroid(poly: number[][]): P2 {
@@ -174,9 +175,10 @@ export function wallPieces(p: Project): WallPiece[] {
   const pieces: WallPiece[] = []
 
   frames.forEach((f, fi) => {
+    const free = !!f.w.free
     const shared: { s0: number; s1: number; g: number; own: boolean; other: WallFrame }[] = []
     frames.forEach((g2, gi) => {
-      if (g2.i === f.i) return
+      if (g2.i === f.i || free || g2.w.free) return
       if (Math.abs(dot(g2.u, f.u)) < 0.995) return
       if (dot(g2.n, f.n) > -0.9) return
       const da = dot(sub(g2.a, f.a), f.n), db = dot(sub(g2.b, f.a), f.n)
@@ -205,7 +207,7 @@ export function wallPieces(p: Project): WallPiece[] {
         const r = p.rooms[f.i]
         const cornerExt = (pt: P2, sign: number) => {
           for (const w of r.walls) {
-            if (w.id === f.w.id) continue
+            if (w.id === f.w.id || w.free) continue
             const [wa, wb] = endpoints(w)
             const near = Math.hypot(wa.x - pt.x, wa.z - pt.z) < 0.05 ? wb : Math.hypot(wb.x - pt.x, wb.z - pt.z) < 0.05 ? wa : null
             if (!near) continue
@@ -262,6 +264,7 @@ export function wallPieces(p: Project): WallPiece[] {
       pieces.push(pc)
     }
 
+    if (free) { const t = tOf(f.w.id) ?? s.wallInt ?? 0.1; make(0, f.L, -t / 2, t / 2, false, t / 2); return }
     const tExt = tOf(f.w.id) ?? s.wallExt ?? 0.2
     for (const [a0, a1] of ext) make(a0, a1, 0, tExt, true, 0)
     for (const sh of shared) {
