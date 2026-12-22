@@ -419,7 +419,8 @@ export class Edit3D {
     this.v.camera.updateMatrixWorld()
     const W = this.host.clientWidth, H = this.host.clientHeight
     const { w: pw, h: ph } = this.size()
-    const tight = Math.min(pw, ph) < 64
+    // far : l'élément entier est minuscule ; une étagère mince garde ses cotes
+    const tight = Math.min(pw, ph) < 64, far = Math.max(pw, ph) < 64
     this.root.classList.toggle('tight', tight && !this.v.flying)
     const taken: { x: number; y: number; w: number; h: number }[] = []
     const vis = (e: HTMLElement, on: boolean) => { e.style.visibility = on ? '' : 'hidden' }
@@ -443,23 +444,29 @@ export class Edit3D {
     const top = S(ms, r.y1), bot = S(ms, r.y0), floor = S(ms, 0)
     const a = S(r.s0, my), b = S(r.s1, my), side = a.x > b.x ? a : b
     const mid = (p: { x: number; y: number; front: boolean }, q: { x: number; y: number; front: boolean }) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, L: Math.hypot(p.x - q.x, p.y - q.y), front: p.front && q.front })
-    const spots: Partial<Record<DimKey, { x: number; y: number; ok: boolean }>> = {
-      w: { x: top.x, y: top.y - 32, ok: top.front },
-      h: { x: side.x + 52, y: side.y, ok: side.front },
+    type Spot = { x: number; y: number; ok: boolean }
+    // plusieurs places par cote, de la meilleure à la dernière : une cote gênée par une poignée se pose ailleurs
+    const other = side === a ? b : a, wide = (k: DimKey) => cmTxt(D[k]).length * 7.6 + 18, dir = side.x >= other.x ? 1 : -1
+    const beside = (q: { x: number; y: number; front: boolean }, sg: number, dy = 0): Spot => ({ x: q.x + sg * (wide('h') / 2 + 18), y: q.y + dy, ok: q.front })
+    const spots: Partial<Record<DimKey, Spot[]>> = {
+      w: [{ x: top.x, y: top.y - 32, ok: top.front }, { x: bot.x, y: bot.y + 32, ok: bot.front && r.y0 < 0.02 }],
+      h: [beside(side, dir), beside(other, -dir), beside(side, dir, -34), beside(side, dir, 34), beside(other, -dir, -34), beside(other, -dir, 34),
+        ...[-0.25, 0.25].map((k) => { const q = S(ms, my + (r.y1 - r.y0) * k); return { x: q.x, y: q.y, ok: q.front && Math.min(pw, ph) > 110 } })],
     }
-    if (t.kind !== 'door') { const m = mid(bot, floor); spots.b = { x: m.x, y: Math.max(m.y, bot.y + 32), ok: m.front && (r.y0 > 0.02) && m.L > 30 } }
-    if (t.kind === 'niche') { const q = S(r.s1, r.y0, f + this.inward() * r.d); spots.d = { x: q.x, y: q.y + 32, ok: q.front } }
+    if (t.kind !== 'door') { const m = mid(bot, floor); spots.b = [{ x: m.x, y: Math.max(m.y, bot.y + 32), ok: m.front && (r.y0 > 0.02) && m.L > 30 }] }
+    if (t.kind === 'niche') { const q = S(r.s1, r.y0, f + this.inward() * r.d); spots.d = [{ x: q.x, y: q.y + 32, ok: q.front }] }
     const yl = t.kind === 'door' ? 0.05 : r.y0
     const L = mid(S(t.lim.s0, yl), S(r.s0, yl)), R = mid(S(r.s1, yl), S(t.lim.s1, yl))
-    spots.l = { ...L, ok: L.front && D.l > 0.02 && L.L > 56 }
-    spots.r = { ...R, ok: R.front && D.r > 0.02 && R.L > 56 }
+    spots.l = [{ ...L, ok: L.front && D.l > 0.02 && L.L > 56 }]
+    spots.r = [{ ...R, ok: R.front && D.r > 0.02 && R.L > 56 }]
     const br = this.bar.getBoundingClientRect(), hr = this.host.getBoundingClientRect()
     taken.push({ x: br.left - hr.left + br.width / 2, y: br.top - hr.top + br.height / 2, w: br.width, h: br.height })
     for (const [k, e] of this.dims) {
-      const q = spots[k], on = this.field?.k === k
-      const text = cmTxt(D[k]), w = text.length * 7.6 + 18, h = 28
-      let show = !!q && q.ok && (!tight || on) && q.x > w / 2 && q.x < W - w / 2 && q.y > h / 2 && q.y < H - h / 2
-      if (show && !on) show = !taken.some((o) => Math.abs(o.x - q!.x) < (o.w + w) / 2 && Math.abs(o.y - q!.y) < (o.h + h) / 2)
+      const on = this.field?.k === k, text = cmTxt(D[k]), w = wide(k), h = 28
+      const inside = (q: Spot) => q.ok && q.x > w / 2 && q.x < W - w / 2 && q.y > h / 2 && q.y < H - h / 2
+      const free = (q: Spot) => !taken.some((o) => Math.abs(o.x - q.x) < (o.w + w) / 2 && Math.abs(o.y - q.y) < (o.h + h) / 2)
+      const list = spots[k] ?? [], q = (!far || on ? list.find((c) => inside(c) && free(c)) ?? (on ? list.find(inside) : undefined) : undefined) ?? list[0]
+      const show = !!q && (!far || on) && inside(q) && (on || free(q))
       vis(e, show)
       if (e.textContent !== text) e.textContent = text
       if (q) put(e, q.x, q.y)

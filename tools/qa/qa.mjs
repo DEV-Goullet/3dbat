@@ -50,6 +50,29 @@ for (const s of sizes) {
   await click('.layer-switch button[data-layer="plumb"]'); await shot('03-plan-eau')
   await click('.layer-switch button[data-layer="archi"]')
   await click('#furnBtn'); await click('#elecBtn'); await shot('04-plan-sans-mob-elec'); await click('#furnBtn'); await click('#elecBtn')
+  // ouverture et ligne de coupe tirées sur le plan, champ vidé, puis annulées
+  {
+    const lire = () => pg.evaluate(() => { const p = window.__editor().project(); return JSON.stringify([p.rooms, p.sections]) })
+    const choisir = (id) => pg.evaluate((i) => { const e = window.__editor(); e.select(null); e.fit(); e.select(i) }, id)
+    const tirer = async (sel, dx, dy, nom) => {
+      const r = await pg.evaluate((q) => { const b = document.querySelector(`#planHost ${q} path`)?.getBoundingClientRect(); return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 } }, sel)
+      if (!r) { problems.push(`${s} : poignée introuvable ${sel}`); return }
+      await pg.mouse.move(r.x, r.y); await pg.mouse.down(); await pg.mouse.move(r.x + dx, r.y + dy, { steps: 5 }); await shot(nom); await pg.mouse.up(); await wait(200)
+    }
+    const annuler = async () => { await click('#undoBtn'); await wait(200) }
+    const ids = await pg.evaluate(() => { const p = window.__editor().project(); p.sections = [{ id: 'qa-coupe', name: 'Q', a: { x: 16, z: 4 }, b: { x: -2, z: 4 } }]; window.__editor().changed(); return { f: p.rooms.find((r) => r.name === 'Chambre 1').windows[0].id } })
+    await choisir(ids.f)
+    const p0 = await lire()
+    await pg.evaluate(() => { const i = document.querySelector('#oW'); i.value = ''; i.dispatchEvent(new Event('change')) })
+    if ((await lire()) !== p0) problems.push(`${s} : vider la largeur d'une fenêtre la change`)
+    for (const [sel, id, dx, dy, nom] of [['[data-oh="move"]', ids.f, 18, 18, '04b-plan-fenetre-tiree'], ['[data-oh="s1"]', ids.f, 14, 14, '04c-plan-fenetre-elargie'], ['[data-sh="m"]', 'qa-coupe', 0, 30, '04d-plan-coupe-tiree']]) {
+      await choisir(id); await tirer(sel, dx, dy, nom)
+      if ((await lire()) === p0) problems.push(`${s} : tirer ${sel} ne change rien`)
+      await annuler()
+      if ((await lire()) !== p0) problems.push(`${s} : annuler ne remet pas ${sel}`)
+    }
+    await pg.evaluate(() => { const e = window.__editor(); e.select(null); e.project().sections = []; e.changed() })
+  }
   if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
   const switchX = () => pg.evaluate(() => Math.round(document.querySelector('.tabs button[data-tab="view3d"]').getBoundingClientRect().x))
   const xPlan = await switchX()
