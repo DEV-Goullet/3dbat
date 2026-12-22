@@ -88,6 +88,7 @@ export class Eq3D {
     if (this.drag) this.cancel()
     const again = !!id && this.e?.id === id, e = p?.equipments?.find((x) => x.id === id)
     this.closeField()
+    if (!again) this.note.until = 0
     this.p = p
     this.e = e ?? null
     this.root.hidden = !this.e

@@ -74,6 +74,7 @@ export class Net3D {
     this.p = p
     this.n = p?.networks?.find((x) => x.id === id && x.points.length > 1) ?? null
     this.root.hidden = !this.n
+    if (!again) this.note.until = 0
     if (!again || (this.n && this.sel >= this.n.points.length)) this.sel = -1
     if (!this.n) return
     this.renderBar()
@@ -94,7 +95,7 @@ export class Net3D {
         ? `<button data-a="less" title="Pente plus faible" aria-label="Pente plus faible"${s <= 1 ? ' disabled' : ''}>−</button><span class="q3d-n">${s.toLocaleString('fr-FR')} cm/m</span><button data-a="more" title="Pente plus forte" aria-label="Pente plus forte"${s >= 5 ? ' disabled' : ''}>+</button>`
         : `<button data-a="auto" title="${n.layer === 'elec' ? 'Passer au plafond' : 'Passer au ras du sol'}"${n.h == null ? ' disabled' : ''}>Hauteur auto</button>`}</div><p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     this.bar.querySelector('b')!.textContent = n.name
-    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? (this.sel >= 0 ? 'Tirez le point, ou retirez-le.' : 'Rond : déplacer. Croix : tirer pour décaler, toucher pour couper.')
+    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? (this.sel >= 0 ? 'Tirez le point, ou retirez-le.' : 'Rond : déplacer un point. + : tirer pour décaler, toucher pour ajouter un point.')
     const slope = (d: number) => () => { n.slope = Math.max(1, Math.min(5, s + d)); this.on.commit() }
     const act: Record<string, () => void> = {
       add: () => { this.sel = addPoint(n, this.sel >= 0 ? Math.min(this.sel, n.points.length - 2) : -1); this.on.commit() },
