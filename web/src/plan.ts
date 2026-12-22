@@ -4,7 +4,7 @@ import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { adoptObject } from './objects'
-import { nearestWall, wallFrames, floorLevel } from './arch'
+import { nearestWall, wallFrames, floorLevel, SEL_COLOR, selColorOf } from './arch'
 
 export type Tool =
   | { kind: 'select' }
@@ -48,6 +48,8 @@ export class PlanEditor {
   private pinch: { d: number; wx: number; wz: number; w: number } | null = null
   private lastPolyAt = 0
   onSelect: (id: string | null) => void = () => {}
+  /** Pendant le glisser d'un élément, avant l'enregistrement. */
+  onDrag: () => void = () => {}
   onToolDone: () => void = () => {}
   onPhotoOpen: (id: string) => void = () => {}
   onPhotoPlaced: (id: string) => void = () => {}
@@ -338,6 +340,7 @@ export class PlanEditor {
         if (!e.shiftKey) snapFurniture(p, f, 0.2)
       }
       this.render()
+      this.onDrag()
       return
     }
     if (this.draft || this.poly || this.secA || (this.measure && !this.measure.b)) {
@@ -422,6 +425,15 @@ export class PlanEditor {
   select(id: string | null) {
     this.selected = id
     this.onSelect(id)
+    this.render()
+  }
+
+  /** Recentre le plan sur un point s'il est hors de la vue. */
+  reveal(pt: P2) {
+    const { x, y, w, h } = this.vb, mx = w * 0.06, my = h * 0.1
+    if (pt.x > x + mx && pt.x < x + w - mx && pt.z > y + my && pt.z < y + h - my) return
+    this.vb.x = pt.x - w / 2
+    this.vb.y = pt.z - h / 2
     this.render()
   }
 
@@ -528,6 +540,7 @@ export class PlanEditor {
       if (!layerShown(n.layer) && !draft) return
       const g2 = el('g', { 'data-id': n.id, opacity: layerOpacity(n.layer), class: 'net' }, this.svg)
       el('polyline', { points: pts.map((q) => `${q.x},${q.z}`).join(' '), fill: 'none', stroke: 'transparent', 'stroke-width': fs * 1.2 }, g2)
+      if (sel) el('polyline', { points: pts.map((q) => `${q.x},${q.z}`).join(' '), fill: 'none', stroke: selColorOf(n.layer), 'stroke-opacity': 0.5, 'stroke-width': sr * 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, g2)
       el('polyline', {
         points: pts.map((q) => `${q.x},${q.z}`).join(' '), fill: 'none', stroke: def?.color ?? '#000',
         'stroke-width': sel ? sr * 0.5 : sr * 0.28, 'stroke-dasharray': def?.dash ? def.dash.split(' ').map((d) => +d * sr * 0.25).join(' ') : '',
@@ -543,6 +556,7 @@ export class PlanEditor {
       const isSrc = Object.values(NET_SOURCES).some((s) => s.types.includes(e.type))
       const r = isSrc ? sr * 1.35 : sr
       const g2 = el('g', { 'data-id': e.id, transform: `translate(${e.x} ${e.z})`, opacity: layerOpacity(e.layer), class: 'eq' }, this.svg)
+      if (e.id === this.selected) el('circle', { r: r * 1.75, fill: selColorOf(e.layer), 'fill-opacity': 0.35, stroke: selColorOf(e.layer), 'stroke-width': r * 0.25 }, g2)
       const shape = e.layer === 'elec'
         ? el('circle', { r, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
         : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
@@ -555,7 +569,7 @@ export class PlanEditor {
     for (const ph of p.photos ?? []) {
       const r = sr * 1.7
       const g2 = el('g', { 'data-id': ph.id, transform: `translate(${ph.x} ${ph.z})`, class: 'photo-pin' }, this.svg)
-      el('path', { d: `M0 ${r * 1.9} L${-r * 0.55} ${r * 0.7} A${r} ${r} 0 1 1 ${r * 0.55} ${r * 0.7} Z`, transform: `translate(0 ${-r * 1.9})`, fill: '#1D8494', stroke: '#fff', 'stroke-width': r * (ph.id === this.selected ? 0.35 : 0.18) }, g2)
+      el('path', { d: `M0 ${r * 1.9} L${-r * 0.55} ${r * 0.7} A${r} ${r} 0 1 1 ${r * 0.55} ${r * 0.7} Z`, transform: `translate(0 ${-r * 1.9})`, fill: ph.id === this.selected ? SEL_COLOR : '#1D8494', stroke: '#fff', 'stroke-width': r * (ph.id === this.selected ? 0.35 : 0.18) }, g2)
       const cy = -r * 1.9
       el('rect', { x: -r * 0.55, y: cy - r * 0.35, width: r * 1.1, height: r * 0.72, rx: r * 0.14, fill: '#fff' }, g2)
       el('circle', { cx: 0, cy: cy + r * 0.01, r: r * 0.22, fill: '#1D8494' }, g2)

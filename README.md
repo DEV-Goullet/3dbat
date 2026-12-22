@@ -8,6 +8,7 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
   - Plan d'architecte : murs épais (épaisseur globale et par mur), portes avec débattement, fenêtres, chaînes de cotes, surfaces et HSP, dessin de pièces sans scan, outil de mesure, annuler/refaire.
   - Mobilier (27 meubles aimantés aux murs), calques électricité et plomberie, coupes et façades, tableau des menuiseries et métrés.
   - 3D : maquette, visite à la 3e personne (clavier ZQSD ou joystick tactile), cotes, coupes horizontale et verticale, capture d'image.
+  - Plan + 3D (écran d'au moins 1200 px) : les deux vues côte à côte, avec sélection, calques et modifications communs. Recliquer au même endroit de la 3D passe à l'élément situé derrière.
   - Devis : assistant travaux pièce par pièce, chiffrage par lots (prix modifiables), planning, devis PDF ; vue 3D avant / après travaux.
   - Exports : dossier de plans PDF à l'échelle avec cartouche (A3/A4), IFC (murs, portes, fenêtres, mobilier), DXF par calques, OBJ.
 - `.github/workflows/web-deploy.yml` : publie la WebApp sur Firebase Hosting (si le secret `FIREBASE_SERVICE_ACCOUNT` existe) et sur GitHub Pages (si activé).

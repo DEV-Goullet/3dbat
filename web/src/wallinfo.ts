@@ -1,6 +1,6 @@
 // Fiche d'un mur : composition (couches et épaisseurs), porteur, état, problèmes et notes.
 import type { Project, WallInfo, WallLayer } from './types'
-import { wallFrames, wallPieces, type WallFrame } from './arch'
+import { wallFrames, wallPieces, type WallFrame, type WallPiece } from './arch'
 
 export interface WallMaterial { id: string; label: string; t: number; color: string; hatch?: 'insul' | 'masonry' | 'concrete' | 'wood' | 'stone' }
 
@@ -78,6 +78,23 @@ export function wallTwins(p: Project, wallId: string): string[] {
     const sa = dot(sub(g.a, f.a), f.u), sb = dot(sub(g.b, f.a), f.u)
     return Math.min(f.L, Math.max(sa, sb)) - Math.max(0, Math.min(sa, sb)) > 0.3
   }).map((g) => g.w.id)
+}
+
+/** Repère stable d'un tronçon de mur, pour le retrouver dans la scène 3D. */
+export const pieceKey = (pc: WallPiece) => `${pc.wallId}|${pc.s0.toFixed(3)}`
+
+/** Tronçons dessinés pour un mur : les siens, plus la cloison commune portée par le mur de la pièce voisine. */
+export function piecesOfWall(p: Project, wallId: string): WallPiece[] {
+  const f = wallFrames(p).find((x) => x.w.id === wallId)
+  if (!f) return []
+  const twins = new Set(wallTwins(p, wallId))
+  return wallPieces(p).filter((pc) => {
+    if (pc.wallId === wallId) return true
+    if (pc.ext || !twins.has(pc.wallId)) return false
+    const m = (pc.s0 + pc.s1) / 2
+    const s = (pc.a.x + pc.u.x * m - f.a.x) * f.u.x + (pc.a.z + pc.u.z * m - f.a.z) * f.u.z
+    return s > 0 && s < f.L
+  })
 }
 
 export const isExterior = (p: Project, wallId: string) => wallPieces(p).some((pc) => pc.wallId === wallId && pc.ext)

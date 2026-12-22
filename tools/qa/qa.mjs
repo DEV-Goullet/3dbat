@@ -55,6 +55,36 @@ for (const s of sizes) {
   const xPlan = await switchX()
   await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
   if (await switchX() !== xPlan) problems.push(`${s} : le sélecteur Plan / 3D change de place entre les deux vues`)
+  // vue double sur ordinateur : la sélection et les modifications passent d'un côté à l'autre
+  if (s === 'desk') {
+    await click('.tabs button[data-tab="split"]'); await wait(1500); await shot('06-double')
+    if (await switchX() !== xPlan) problems.push(`${s} : le sélecteur Plan / 3D change de place dans la vue double`)
+    const target = (sel) => pg.evaluate((q) => {
+      for (const e of document.querySelectorAll('#planHost ' + q)) {
+        const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+        if (e.contains(document.elementFromPoint(x, y))) return { x, y, id: e.closest('[data-id]').dataset.id }
+      }
+    }, sel)
+    for (const [name, sel] of [['mur', '.wall polygon'], ['meuble', '.furn']]) {
+      const t = await target(sel)
+      if (!t) { problems.push(`vue double : aucun ${name} à toucher sur le plan`); continue }
+      await pg.mouse.click(t.x, t.y)
+      const hi = await pg.evaluate(() => ({ id: window.__v3d.hiId, n: window.__v3d.hiSaved.size }))
+      if (hi.id !== t.id || !hi.n) problems.push(`vue double : le ${name} touché sur le plan ne change pas de couleur en 3D`)
+      await shot(`06-double-plan-${name}`)
+      await pg.keyboard.press('Escape')
+    }
+    const at = await pg.evaluate(() => {
+      const f = window.__editor().project().furniture.find((x) => x.type === 'sofa'), v = window.__v3d
+      const q = v.controls.target.clone().set(f.x, (f.y ?? 0) + f.h / 2, f.z).project(v.camera), r = v.renderer.domElement.getBoundingClientRect()
+      return { id: f.id, x: r.x + (q.x + 1) / 2 * r.width, y: r.y + (1 - q.y) / 2 * r.height }
+    })
+    await pg.mouse.click(at.x, at.y)
+    if (await pg.evaluate(() => window.__editor().selected) !== at.id) problems.push('vue double : le canapé touché en 3D n\'est pas sélectionné sur le plan')
+    await shot('06-double-3d-canape')
+    await pg.keyboard.press('Escape')
+    await click('.tabs button[data-tab="view3d"]'); await wait(500)
+  }
   // fiche d'un mur : on touche le centre des murs jusqu'à l'ouvrir
   {
     const cv = await pg.$('#view3dHost canvas'), bb = await cv.boundingBox()

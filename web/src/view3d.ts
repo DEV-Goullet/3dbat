@@ -7,12 +7,12 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
-import { claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
+import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
-import { wallTwins } from './wallinfo'
+import { wallTwins, pieceKey, piecesOfWall } from './wallinfo'
 
 /** Opacité en mode « murs transparents » : mur courant, sol, peinture ou faïence choisie, mur sélectionné. */
 const XRAY_WALL = 0.16, XRAY_FLOOR = 0.55, XRAY_FINISH = 0.45, XRAY_SELECTED = 0.6
@@ -140,11 +140,13 @@ function buildNetworks(p: Project): THREE.Group[] {
     const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 10), m)
     c.position.copy(a).add(b).multiplyScalar(0.5)
     c.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize())
+    if (tag.net !== 'stack') c.userData.netId = tag.net
     g.add(c)
   }
   const joint = (g: THREE.Group, v: THREE.Vector3, r: number, m: THREE.Material) => {
     const s = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), m)
     s.position.copy(v)
+    if (tag.net !== 'stack') s.userData.netId = tag.net
     g.add(s)
   }
   const line = (g: THREE.Group, pts: THREE.Vector3[], r: number, m: THREE.Material) => {
@@ -154,6 +156,7 @@ function buildNetworks(p: Project): THREE.Group[] {
     const def = eqDef(e.type)
     const grp = groups[e.layer === 'plumb' ? 'plumb' : 'elec']
     const src = SOURCE_SHAPES[e.type]
+    const first = grp.children.length
     if (src) {
       // départ ou sortie de réseau : objet reconnaissable, posé contre son mur
       let ang = 0, bd = Infinity, push = { x: 0, z: 0 }
@@ -210,6 +213,7 @@ function buildNetworks(p: Project): THREE.Group[] {
       const q = snap(e.x, e.z)
       tube(groups.plumb, new THREE.Vector3(q.x, 0, q.z), new THREE.Vector3(q.x, ceilAt(e.x, e.z), q.z), 0.05, mat(netDef('drain')?.color ?? '#8e24aa'))
     }
+    for (const o of grp.children.slice(first)) o.userData.eqId = e.id
   }
   let k = 0
   for (const n of p.networks ?? []) {
@@ -402,6 +406,19 @@ function floorColor(name: string) {
   return '#efcfa6'
 }
 
+/** Libère la mémoire graphique d'une scène remplacée (les matériaux partagés sont gardés). */
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    if ((o as THREE.Sprite).isSprite) { const m = (o as THREE.Sprite).material; m.map?.dispose(); m.dispose() }
+    else (o as THREE.Mesh).geometry?.dispose()
+  })
+}
+
+function inFurniture(o: THREE.Object3D | null, id: string) {
+  while (o) { if (o.userData.furnId === id) return true; o = o.parent }
+  return false
+}
+
 export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } = { tech: true }) {
   const group = new THREE.Group()
   const after = !!opts.after
@@ -465,8 +482,8 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
         boxOn(pc, a, b, y0, ya, m, off0, off1, true, rest)
         boxOn(pc, a, b, yb, y1, m, off0, off1, true, rest)
         // fond de la niche : mur aminci
-        if (c.side === 0) boxOn(pc, a, b, ya, yb, nicheMats, off0 + c.d, off1, true, rest)
-        else boxOn(pc, a, b, ya, yb, nicheMats, off0, off1 - c.d, true, rest)
+        const back = c.side === 0 ? boxOn(pc, a, b, ya, yb, nicheMats, off0 + c.d, off1, true, rest) : boxOn(pc, a, b, ya, yb, nicheMats, off0, off1 - c.d, true, rest)
+        if (back) back.userData.nicheId = c.id
         return null
       }
     }
@@ -493,6 +510,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
     mesh.receiveShadow = true
     group.add(mesh)
     mesh.userData.wallId = pc.wallId
+    mesh.userData.piece = pieceKey(pc)
     if (curOp && !isWall) mesh.userData.opId = curOp
     if (isWall) wallMeshes.push(mesh)
     return mesh
@@ -535,9 +553,11 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
         leaf.position.set(H0.x + dv.x * (w - 0.06) / 2 + pc.u.x * toward * 0.02, (y1 - 0.02) / 2 + 0.01, H0.z + dv.z * (w - 0.06) / 2 + pc.u.z * toward * 0.02)
         leaf.rotation.y = Math.atan2(-dv.z, dv.x)
         leaf.castShadow = true
+        leaf.userData.opId = op.id
         group.add(leaf)
         const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), frameMat)
         knob.position.set(H0.x + dv.x * (w - 0.14), 1.0, H0.z + dv.z * (w - 0.14))
+        knob.userData.opId = op.id
         group.add(knob)
         boxOn(pc, sg.s0, sg.s0 + 0.04, 0, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
         boxOn(pc, sg.s1 - 0.04, sg.s1, 0, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
@@ -565,6 +585,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
       : new THREE.MeshStandardMaterial({ color: floorColor(r.name), side: THREE.DoubleSide, roughness: 0.85 })
     const mesh = new THREE.Mesh(geo, fmat)
     mesh.userData.floor = true
+    mesh.userData.roomId = r.id
     mesh.position.y = 0.001
     mesh.receiveShadow = true
     group.add(mesh)
@@ -680,28 +701,134 @@ export class Viewer3D {
     const h = this.ray.intersectObjects(g.children, false)[0]
     return (h?.object.userData.photoId as string) ?? null
   }
-  private hiWall: string | null = null
-  private hiSaved = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
-  /** Met en valeur un mur (teinte bleutée) ; null pour revenir à la normale. */
-  highlightWall(id: string | null) {
-    for (const [m, mat] of this.hiSaved) m.material = mat
+  /** Vue double : un clic sélectionne n'importe quel élément, et la sélection est tenue par le plan. */
+  linked = false
+  onPick: (id: string | null) => void = () => {}
+  private hiId: string | null = null
+  private hiSaved = new Map<THREE.Mesh | THREE.Sprite, THREE.Material | THREE.Material[]>()
+  private hiGroup: THREE.Group | null = null
+
+  /** Met en valeur un mur, une ouverture, une niche, une pièce, un meuble, un équipement ou un réseau ; null pour revenir à la normale. */
+  highlight(id: string | null) {
+    for (const [m, mat] of this.hiSaved) m.material = mat as THREE.Material & THREE.SpriteMaterial
     this.hiSaved.clear()
-    this.hiWall = id
-    if (!id || !this.content) return
+    if (this.hiGroup) { this.scene.remove(this.hiGroup); disposeTree(this.hiGroup); this.hiGroup = null }
+    this.hiId = id
+    const p = this.project
+    if (!id || !this.content || !p) return
+    const tech = [...(p.networks ?? []), ...(p.equipments ?? [])].find((x) => x.id === id)
+    const sel = new THREE.Color(tech ? selColorOf(tech.layer) : SEL_COLOR)
     const tint = (m: THREE.Material) => {
-      const c = (m as THREE.MeshStandardMaterial).clone()
-      if ('emissive' in c) { c.emissive = new THREE.Color('#1D8494'); c.emissiveIntensity = 0.35 }
+      const c = m.clone() as THREE.MeshStandardMaterial
+      c.color?.lerp(sel, 0.8)
+      if ('emissive' in c) { c.emissive = sel.clone(); c.emissiveIntensity = 0.25 }
       c.userData.xrayOp = XRAY_SELECTED
-      if (this.xray) { c.opacity = XRAY_SELECTED; c.color?.set('#4FB3C2') }
+      if (this.xray && c.opacity < XRAY_SELECTED) c.opacity = XRAY_SELECTED
       return c
     }
+    const g = new THREE.Group()
+    const lines = (geo: LineSegmentsGeometry) => { const l = new LineSegments2(geo, this.selMat(sel)); l.renderOrder = 25; g.add(l); return l }
+    const veil = (geo: THREE.BufferGeometry, opacity: number) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: sel, transparent: true, opacity, depthTest: false, depthWrite: false }))
+      m.renderOrder = 24
+      g.add(m)
+      return m
+    }
+    /** Contour visible à travers les murs, avec un voile pour les vides (baie libre, fenêtre). */
+    const box = (w: number, h: number, d: number, at: THREE.Vector3, rot: number, fill = 0) => {
+      const b = new THREE.BoxGeometry(w, h, d), e = new THREE.EdgesGeometry(b)
+      const objs: THREE.Object3D[] = [lines(new LineSegmentsGeometry().fromEdgesGeometry(e))]
+      e.dispose()
+      if (fill) objs.push(veil(b, fill)); else b.dispose()
+      for (const o of objs) { o.position.copy(at); o.rotation.y = rot }
+    }
+    const onPiece = (pc: WallPiece, s0: number, s1: number, y0: number, y1: number, off0 = pc.off0, off1 = pc.off1, fill = 0) => {
+      const c = at(pc, (s0 + s1) / 2, (off0 + off1) / 2)
+      box(s1 - s0, y1 - y0, off1 - off0, new THREE.Vector3(c.x, (y0 + y1) / 2, c.z), Math.atan2(-pc.u.z, pc.u.x), fill)
+    }
+    const pieces = piecesOfWall(p, id)
+    for (const pc of pieces) onPiece(pc, pc.s0, pc.s1, 0, pc.h)
+    if (!pieces.length) for (const pc of wallPieces(p)) {
+      for (const sg of pc.segs) if (sg.op?.id === id) onPiece(pc, sg.s0, sg.s1, Math.max(0, sg.op.y0), Math.min(pc.h, sg.op.y1), pc.off0, pc.off1, 0.22)
+      for (const c of nichesOnPiece(p, pc)) if (c.id === id) onPiece(pc, c.s0, c.s1, c.y0, c.y1, c.side === 0 ? pc.off0 : pc.off1 - c.d, c.side === 0 ? pc.off0 + c.d : pc.off1, 0.22)
+    }
+    const f = this.showFurn ? p.furniture?.find((x) => x.id === id) : undefined
+    if (f) box(f.w + 0.04, f.h + 0.04, f.d + 0.04, new THREE.Vector3(f.x, (f.y ?? 0) + f.h / 2, f.z), (-f.rot * Math.PI) / 180)
+    const room = p.rooms.find((x) => x.id === id), poly = room && roomPoly(room)
+    if (poly) lines(new LineSegmentsGeometry().setPositions(poly.flatMap((a, k) => { const b = poly[(k + 1) % poly.length]; return [a[0], 0.02, a[2], b[0], 0.02, b[2]] })))
+    const shown = (l: LayerKind) => (l === 'plumb' ? this.showPlumb : this.showElec)
+    const net = p.networks?.find((x) => x.id === id)
+    if (net && shown(net.layer)) {
+      const up = new THREE.Vector3(0, 1, 0)
+      for (const sg of (this.content.getObjectByName(net.layer)?.userData.segs ?? []) as NetSeg[]) if (sg.net === id) {
+        const m = veil(new THREE.CylinderGeometry(sg.r + 0.025, sg.r + 0.025, sg.a.distanceTo(sg.b), 10), 0.5)
+        m.position.copy(sg.a).add(sg.b).multiplyScalar(0.5)
+        m.quaternion.setFromUnitVectors(up, sg.b.clone().sub(sg.a).normalize())
+      }
+    }
+    const eq = p.equipments?.find((x) => x.id === id)
+    if (eq && shown(eq.layer)) {
+      const b = new THREE.Box3()
+      this.content.traverse((o) => { if (o.userData.eqId === id && !(o as THREE.Sprite).isSprite) b.expandByObject(o) })
+      if (!b.isEmpty()) {
+        const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3())
+        if (sz.length() < 0.3) veil(new THREE.SphereGeometry(0.14, 20, 14), 0.5).position.copy(c)
+        else box(sz.x + 0.04, sz.y + 0.04, sz.z + 0.04, c, 0, 0.22)
+      }
+    }
+    const keys = new Set(pieces.map(pieceKey))
     this.content.traverse((o) => {
-      const m = o as THREE.Mesh
-      if (!m.isMesh || m.userData.wallId !== id || m.userData.opId) return
+      const m = o as THREE.Mesh, u = o.userData
+      if ((o as THREE.Sprite).isSprite) {
+        if (u.photoId === id) { const sp = o as THREE.Sprite; this.hiSaved.set(sp, sp.material); sp.material = sp.material.clone(); sp.material.color.set('#FFD08A') }
+        return
+      }
+      if (!m.isMesh) return
+      // après travaux, le sol garde le revêtement choisi : seul le contour de la pièce change
+      const on = u.nicheId === id || u.opId === id || (u.roomId === id && !this.after) || (!u.opId && (keys.has(u.piece) || (!u.piece && u.wallId === id))) || (!!f && inFurniture(o, id))
+      if (!on) return
       this.hiSaved.set(m, m.material)
       m.material = Array.isArray(m.material) ? m.material.map(tint) : tint(m.material)
     })
+    if (!g.children.length) return
+    this.hiGroup = g
+    this.scene.add(g)
   }
+
+  /** Sélection venue du plan : mise en valeur, et cotes de l'élément si elles sont affichées. */
+  select(id: string | null) {
+    this.highlight(id)
+    const p = this.project
+    if (!this.dims || !p) return
+    const kind = !id ? null : p.rooms.some((r) => r.id === id) ? 'room' : this.roomOfWall(id) ? 'wall' : p.rooms.some((r) => [...r.doors, ...r.windows, ...r.openings].some((o) => o.id === id)) ? 'op' : null
+    this.selectDim(kind && id ? { kind, id } : null)
+  }
+
+  /** Centre de l'élément mis en valeur. */
+  selectionCenter(): THREE.Vector3 | null {
+    return this.hiGroup ? new THREE.Box3().setFromObject(this.hiGroup).getCenter(new THREE.Vector3()) : null
+  }
+
+  /** Déplace la vue, sans changer l'angle, si l'élément mis en valeur est hors de l'écran. */
+  revealSelection() {
+    const c = this.selectionCenter()
+    if (!c || this.mode !== 'orbit') return
+    this.camera.updateMatrixWorld()
+    const v = c.clone().project(this.camera)
+    if (v.z < 1 && Math.abs(v.x) < 0.92 && Math.abs(v.y) < 0.92) return
+    const d = c.sub(this.controls.target).setY(0)
+    this.controls.target.add(d)
+    this.camera.position.add(d)
+  }
+
+  private selLine: LineMaterial | null = null
+  private selMat(color: THREE.Color) {
+    this.selLine ??= new LineMaterial({ linewidth: 2.5, depthTest: false, transparent: true })
+    this.selLine.color.copy(color)
+    this.selLine.resolution.set(this.host.clientWidth || 1, this.host.clientHeight || 1)
+    return this.selLine
+  }
+
   private sun = new THREE.DirectionalLight(0xffffff, 1.6)
   private clock = new THREE.Clock()
   private clip = { h: null as number | null, axis: null as 'x' | 'z' | null, pos: 0, flip: false }
@@ -758,25 +885,35 @@ export class Viewer3D {
     this.setupDimPick()
   }
 
+  private lastFit = 0
   resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight
     if (!w || !h) return
+    // panneau élargi ou rétréci : on recule ou on avance pour garder le même cadrage
+    const fit = this.fitFactor(1.05)
+    if (this.mode === 'orbit' && this.lastFit && Math.abs(fit - this.lastFit) > 1e-3) this.camera.position.sub(this.controls.target).multiplyScalar(fit / this.lastFit).add(this.controls.target)
+    this.lastFit = fit
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
     this.renderer.setSize(w, h)
     this.labels.setSize(w, h)
     for (const m of this.dimMats.values()) m.resolution.set(w, h)
+    this.selLine?.resolution.set(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
+    // le changement de taille efface l'image : on redessine sans attendre, pour ne pas clignoter
+    if (this.content) this.draw()
   }
+
+  private highlightOff() { const id = this.hiId; this.highlight(null); this.hiId = id }
 
   show(p: Project | null, refit = true) {
     this.project = p
-    if (this.content) this.scene.remove(this.content)
+    if (this.content) { this.highlightOff(); this.scene.remove(this.content); disposeTree(this.content) }
     this.content = null
     this.clearDims()
     if (refit && this.dimSel) { this.dimSel = null; this.onDimSelect(null) }
     if (!p) return
-    if (this.before) { this.scene.remove(this.before); this.before = null }
+    if (this.before) { this.scene.remove(this.before); disposeTree(this.before); this.before = null }
     this.content = buildScene(p, { tech: true, after: this.after || this.split != null })
     if (this.split != null) {
       this.before = buildScene(p, { tech: true, after: false })
@@ -785,10 +922,9 @@ export class Viewer3D {
     }
     this.content.add(issueTags(p))
     this.content.add(photoTags(p))
-    this.applyLayers()
     this.scene.add(this.content)
-    this.hiSaved.clear()
-    if (refit) { this.hiWall = null; this.onWallPick(null) } else if (this.hiWall) this.highlightWall(this.hiWall)
+    if (refit) { if (!this.linked) this.hiId = null; this.onWallPick(null) }
+    this.applyLayers()
     this.colliders = [...wallColliders(p), ...(p.furniture ?? []).filter((f) => furnDef(f.type).solid !== false && (f.y ?? 0) < 1).map((f) => {
       const th = (f.rot * Math.PI) / 180
       return { c: { x: f.x, z: f.z }, u: { x: Math.cos(th), z: Math.sin(th) }, hw: f.w / 2, hd: f.d / 2 }
@@ -804,7 +940,7 @@ export class Viewer3D {
     if (this.showDims) this.buildDims()
     if (refit && this.mode === 'orbit') {
       this.controls.target.set(cx, 0.8, cz)
-      const k = this.fitFactor(1.05)
+      const k = this.lastFit = this.fitFactor(1.05)
       this.camera.position.set(cx + size * 0.45 * k, 0.8 + (size * 0.8 - 0.8) * k, cz + size * 0.75 * k)
     }
     if (this.mode === 'walk' && refit) this.spawn()
@@ -893,6 +1029,7 @@ export class Viewer3D {
   /** Calques visibles (mobilier, électricité, eau) et murs transparents, sur les deux scènes. */
   private ground: THREE.Mesh | null = null
   applyLayers() {
+    this.highlightOff()
     // murs transparents : le sol extérieur descend pour laisser voir les passages sous la dalle
     if (this.ground) this.ground.position.y = this.xray ? -0.35 : -0.02
     for (const c of [this.content, this.before]) {
@@ -915,6 +1052,7 @@ export class Viewer3D {
         }
       })
     }
+    if (this.hiId) this.highlight(this.hiId)
   }
 
   setLayer(name: 'elec' | 'plumb', on: boolean) {
@@ -924,11 +1062,8 @@ export class Viewer3D {
   }
 
   setXray(on: boolean) {
-    const sel = this.hiWall
-    this.highlightWall(null)
     this.xray = on
     this.applyLayers()
-    if (sel) this.highlightWall(sel)
   }
 
   setDims(on: boolean) {
@@ -1015,19 +1150,20 @@ export class Viewer3D {
       if (moved > 8 || dt > 600) return
       const ph = this.pickPhoto(e.clientX, e.clientY)
       if (ph) { this.onPhotoPick(ph); return }
+      if (this.linked && !(this.after && this.split == null)) { this.onPick(this.pickAny(e.clientX, e.clientY)); return }
       const hit = this.pickAt(e.clientX, e.clientY)
       // après travaux : toucher une pièce ouvre ses finitions
       if (this.after && this.split == null) {
         const p = this.project
         const rid = !hit || !p ? null : hit.kind === 'room' ? hit.id : hit.kind === 'wall' ? this.roomOfWall(hit.id) ?? null
           : p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((o) => o.id === hit.id))?.id ?? null
-        this.onRoomPick(rid)
+        if (this.linked) this.onPick(rid); else this.onRoomPick(rid)
         return
       }
       if (this.dims) this.selectDim(hit)
       // toucher un mur ouvre sa fiche (composition, état)
       const wall = hit?.kind === 'wall' ? hit.id : null
-      this.highlightWall(wall)
+      this.highlight(wall)
       this.onWallPick(wall)
     })
   }
@@ -1039,26 +1175,67 @@ export class Viewer3D {
     this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
     const hits = this.ray.intersectObject(this.content, true)
     for (const h of hits) {
-      if (!this.clipKeeps(h.point)) continue
+      if (!this.clipKeeps(h.point) || !this.isShown(h.object)) continue
       let o: THREE.Object3D | null = h.object
       while (o && !o.userData.wallId && !o.userData.opId && o !== this.content) o = o.parent
       if (o?.userData.opId) return { kind: 'op', id: o.userData.opId }
       if (o?.userData.wallId) {
-        // le mur touché appartient à la pièce de ce côté-ci
-        const fr = wallFrames(p).filter((f) => f.w.id === o!.userData.wallId)[0]
-        if (fr) {
-          const side = (h.point.x - fr.a.x) * fr.n.x + (h.point.z - fr.a.z) * fr.n.z
-          if (side > 0.02) {
-            const other = wallFrames(p).find((g) => g.w.id !== fr.w.id && Math.abs(g.n.x + fr.n.x) < 0.05 && Math.abs(g.n.z + fr.n.z) < 0.05 && Math.abs((g.a.x - fr.a.x) * fr.n.x + (g.a.z - fr.a.z) * fr.n.z) < 0.7 && segOverlap(g, fr, h.point))
-            if (other) return { kind: 'wall', id: other.w.id }
-          }
-        }
-        return { kind: 'wall', id: o.userData.wallId }
+        return { kind: 'wall', id: this.wallSide(o.userData.wallId, h.point) }
       }
       const room = p.rooms.find((rm) => { const q = roomPoly(rm); return q && pointInPoly({ x: h.point.x, z: h.point.z }, q) })
       if (room) return { kind: 'room', id: room.id }
     }
     return null
+  }
+
+  /** Le mur touché appartient à la pièce de ce côté-ci : sur une cloison commune, on rend celui de la pièce regardée. */
+  private wallSide(id: string, pt: THREE.Vector3): string {
+    const all = wallFrames(this.project!)
+    const fr = all.find((f) => f.w.id === id)
+    if (!fr || (pt.x - fr.a.x) * fr.n.x + (pt.z - fr.a.z) * fr.n.z <= 0.02) return id
+    const other = all.find((g) => g.w.id !== fr.w.id && Math.abs(g.n.x + fr.n.x) < 0.05 && Math.abs(g.n.z + fr.n.z) < 0.05 && Math.abs((g.a.x - fr.a.x) * fr.n.x + (g.a.z - fr.a.z) * fr.n.z) < 0.7 && segOverlap(g, fr, pt))
+    return other?.w.id ?? id
+  }
+
+  private isShown(o: THREE.Object3D | null) {
+    while (o && o !== this.scene) { if (!o.visible) return false; o = o.parent }
+    return true
+  }
+
+  private lastPick: { x: number; y: number; view: string } | null = null
+  /**
+   * Élément visible sous le pointeur, quel qu'il soit. À travers un mur transparent, un meuble ou un réseau
+   * bien visible passe avant le mur ; recliquer au même endroit passe à l'élément suivant.
+   */
+  private pickAny(cx: number, cy: number): string | null {
+    if (!this.content) return null
+    const r = this.renderer.domElement.getBoundingClientRect()
+    const cast = (x: number, y: number, root: THREE.Object3D) => {
+      this.ray.far = Infinity
+      this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera)
+      return this.ray.intersectObject(root, true).filter((h) => this.clipKeeps(h.point) && this.isShown(h.object))
+    }
+    const solid: string[] = [], ghost: string[] = []
+    const sort = (h: THREE.Intersection) => {
+      let o: THREE.Object3D | null = h.object
+      const u0 = o.userData
+      if (u0.roomId || u0.wallId) { ghost.push(u0.roomId ?? u0.nicheId ?? u0.opId ?? this.wallSide(u0.wallId, h.point)); return }
+      for (; o && o !== this.content; o = o.parent) { const id = o.userData.furnId ?? o.userData.eqId ?? o.userData.netId ?? o.userData.opId; if (id) { solid.push(id); return } }
+    }
+    const hits = cast(cx, cy, this.content)
+    if (this.xray) hits.forEach(sort)
+    else for (const h of hits) { sort(h); if (solid.length + ghost.length) break }
+    // les réseaux et prises sont fins : quelques pixels de tolérance
+    if (!solid.length && this.xray) for (const n of ['elec', 'plumb']) {
+      const g = this.content.getObjectByName(n)
+      if (g) for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
+    }
+    const list = [...new Set([...solid, ...ghost])]
+    const view = this.camera.position.toArray().map((v) => v.toFixed(2)).join()
+    const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < 6
+    this.lastPick = { x: cx, y: cy, view }
+    if (again && this.hiId) return list[(list.indexOf(this.hiId) + 1) % list.length] ?? null
+    return list[0] ?? null
   }
 
   private clipKeeps(pt: THREE.Vector3) {
