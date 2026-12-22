@@ -835,6 +835,12 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .q3d-n { flex: 1.4; text-align: center; font-weight: 650; }
 .e3d-door { margin-top: 6px; gap: 6px; }
 .e3d-door button { flex: 1; border-color: var(--line); font-size: 13px; white-space: nowrap; }
+.e3d.f3d input.e3d-in { width: 132px; }
+.e3d-h.lift { cursor: ns-resize; }
+.e3d-h.lift::before { width: 30px; height: 30px; background: var(--cu-600); border: 2px solid #fff; }
+.e3d-h.lift:hover::before, .e3d-h.lift.on::before { background: var(--cu-600); }
+.e3d-h.lift .ic { color: #fff; }
+.f3d .e3d-c.b { touch-action: none; cursor: ns-resize; background: var(--cu-600); border-color: #fff; color: #fff; }
 .f3d .e3d-kind { max-width: 190px; }
 .f3d .e3d-door { gap: 6px !important; }
 .f3d .e3d-door button { flex: 1 1 auto; padding: 0 7px; gap: 5px; }
