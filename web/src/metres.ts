@@ -18,9 +18,11 @@ export interface RoomMetrics {
 
 export function roomMetrics(r: Room): RoomMetrics {
   const area = (s: { width: number; height: number }) => s.width * s.height
-  const wallGross = r.walls.reduce((a, w) => a + area(w), 0)
+  // une cloison libre a ses deux faces dans la pièce
+  const faces = (w: { free?: boolean }) => (w.free ? 2 : 1)
+  const wallGross = r.walls.reduce((a, w) => a + area(w) * faces(w), 0)
   const openings = [...r.doors, ...r.windows, ...r.openings].reduce((a, s) => a + area(s), 0)
-  const perimeter = r.walls.reduce((a, w) => a + w.width, 0)
+  const perimeter = r.walls.reduce((a, w) => a + w.width * faces(w), 0)
   const height = r.walls.length ? r.walls.reduce((a, w) => a + w.height, 0) / r.walls.length : 0
   const doorW = [...r.doors, ...r.openings].reduce((a, s) => a + s.width, 0)
   const polys = r.floors.map((f) => f.polygon).filter((p): p is number[][] => !!p && p.length >= 3)

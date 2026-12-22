@@ -1357,6 +1357,7 @@ export class Viewer3D {
       if (moved > 8 || dt > 600) return
       const ph = this.pickPhoto(e.clientX, e.clientY)
       if (ph) { this.onPhotoPick(ph); return }
+      this.lastAt = this.pickAt(e.clientX, e.clientY)?.at ?? null
       if (this.linked && !(this.after && this.split == null)) { this.onPick(this.pickAny(e.clientX, e.clientY)); return }
       if (!this.after && this.split == null) {
         // ouverture ou niche : on la corrige sur place ; retoucher au même endroit choisit le mur
@@ -1413,6 +1414,9 @@ export class Viewer3D {
     this.hiId = sel
     this.applyLayers()
   }
+
+  /** Endroit du dernier mur touché. */
+  lastAt: { x: number; z: number } | null = null
 
   private viewKey() { return this.camera.position.toArray().map((v) => v.toFixed(2)).join() }
 

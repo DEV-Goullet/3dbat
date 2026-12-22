@@ -8,7 +8,12 @@ import type { Viewer3D } from './view3d'
 import { parseCm } from './edit3d'
 import { ic } from './icons'
 import { numPad } from './numpad'
-import { dragWall, resetWall, setWallDim, straighten, wallDims, wallTarget, type WallDim, type WallEdit, type WallHandle, type WallTarget } from './walls'
+import { partDepth, snapPart } from './build'
+import { connect, dragWall, nextReach, resetWall, setWallDim, straighten, wallDims, wallTarget, type WallDim, type WallEdit, type WallHandle, type WallTarget } from './walls'
+
+/** Partie de mur choisie : limites le long du mur (m). */
+export interface WallPart { s0: number; s1: number }
+export type PartAct = 'cut' | 'pass' | 'posts' | 'detach'
 
 export interface Wall3DHooks {
   commit(): void
@@ -16,6 +21,10 @@ export interface Wall3DHooks {
   close(): void
   /** composition, porteur, ajouter une ouverture */
   sheet(id: string): void
+  remove(id: string): void
+  /** ouvre le choix d'une partie du mur (null : revient au mur entier) */
+  part(v: WallPart | 'start' | null, live?: boolean): void
+  partAct(a: PartAct): void
   undo(): void
   redo(): void
   history(): { undo: boolean; redo: boolean }
@@ -41,6 +50,11 @@ export class Wall3D {
   private bubble = document.createElement('div')
   private pad = document.createElement('div')
   private knobs = new Map<WallHandle, HTMLButtonElement>()
+  /** choix d'une partie : ses deux limites et sa zone */
+  private part: WallPart | null = null
+  private ends: HTMLButtonElement[] = []
+  private pull: { e: 0 | 1; pid: number; ray0: THREE.Ray; origin: THREE.Vector3; from: number; tol: number } | null = null
+  private zone: THREE.Mesh | null = null
   private dims = new Map<WallDim, HTMLButtonElement>()
   private drag: Drag | null = null
   private pending = 0
@@ -73,6 +87,26 @@ export class Wall3D {
       this.knobs.set(h, b)
       this.root.append(b)
     }
+    for (const e of [0, 1] as const) {
+      const b = document.createElement('button')
+      b.className = 'e3d-h cutend'
+      b.dataset.p = String(e)
+      b.title = 'Limite de la partie'
+      b.setAttribute('aria-label', b.title)
+      b.innerHTML = ic('flip', 15)
+      b.addEventListener('pointerdown', (ev) => this.pullStart(ev, e))
+      b.addEventListener('pointermove', (ev) => this.pullTo(ev))
+      b.addEventListener('pointerup', (ev) => this.pullEnd(ev))
+      b.addEventListener('pointercancel', (ev) => this.pullEnd(ev))
+      b.addEventListener('keydown', (ev) => {
+        const k = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key]
+        if (!k || !this.part) return
+        ev.preventDefault(); ev.stopPropagation()
+        this.setEnd(e, (e ? this.part.s1 : this.part.s0) + (k * (ev.shiftKey ? 10 : 1)) / 100, 0)
+      })
+      this.ends.push(b)
+      this.root.append(b)
+    }
     for (const k of DIMS) {
       const b = document.createElement('button')
       b.className = `e3d-c w${k}`
@@ -96,9 +130,10 @@ export class Wall3D {
     this.closeField()
     this.p = p
     this.t = this.now = p && id ? wallTarget(p, id) : null
-    if (!again) this.last = null
+    if (!again || !this.t) { this.last = null; this.part = null }
     this.root.hidden = !this.t
     this.drawLines()
+    this.drawZone()
     if (!this.t) return
     this.renderBar()
     if (focus && !again) this.focus()
@@ -109,18 +144,90 @@ export class Wall3D {
     const t = this.now
     if (!t) return
     const msg = Date.now() < this.note.until ? this.note.text : null, h = this.on.history(), off = wallDims(t).a !== null
+    if (this.part) { this.partBar(msg); return }
+    const far = this.reach()
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic('wall', 18)}<b></b></span>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
       <button data-a="sheet" title="Fiche du mur : ouvertures, composition" aria-label="Fiche du mur">${ic('layers', 18)}</button>
-      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
+      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div><div class="e3d-row e3d-door"><button data-a="del" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button data-a="part" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button data-a="join" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder</button>` : ''}</div>${off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     this.bar.querySelector('b')!.textContent = `Mur · ${t.roomName}`
     this.bar.querySelector('.e3d-msg')!.textContent = msg ?? 'Croix : déplacer. Flèche ronde : pivoter.'
     const act: Record<string, () => void> = {
+      del: () => this.on.remove(t.id), part: () => this.on.part('start'), join: () => { const r = this.reach(); if (r) this.run((p, x) => connect(p, x, r.e)) },
       straight: () => this.run((p, x) => straighten(p, x)), undo: () => this.on.undo(), redo: () => this.on.redo(),
       sheet: () => this.on.sheet(t.id), ok: () => { if (this.field) this.applyField(); this.on.close() },
     }
     this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = act[x.dataset.a!]))
   }
+  /** Bout libre le plus proche d'un autre mur. */
+  private reach() {
+    const p = this.p, t = this.now
+    if (!p || !t) return null
+    return ([0, 1] as const).flatMap((e) => { const r = nextReach(p, t, e); return r ? [{ e, d: r.d }] : [] }).sort((a, b) => a.d - b.d)[0] ?? null
+  }
+
+  // ---- une partie du mur ----
+
+  setPart(v: WallPart | null) {
+    if (!v && !this.part) return
+    if (!this.t) v = null
+    this.part = v
+    this.closeField()
+    this.root.classList.toggle('parting', !!v)
+    this.drawLines(); this.drawZone(); this.renderBar(); this.place()
+  }
+  private partBar(msg: string | null) {
+    this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic('scissors', 18)}<b>Partie du mur</b></span><button data-a="back" class="primary" title="Revenir au mur entier (Échap)">Retour</button></div>
+      <div class="e3d-row e3d-door parts"><button data-a="cut" class="danger">${ic('trash', 16)}Supprimer</button><button data-a="pass">${ic('bay', 16)}Passage</button><button data-a="posts">${ic('claustra', 16)}Claustra</button><button data-a="detach" title="Couper aux deux limites pour déplacer cette partie seule">${ic('split', 16)}Détacher</button></div><p class="e3d-msg${msg ? ' warn' : ''}"></p>`
+    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? 'Tirez les deux limites, puis choisissez.'
+    this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = () => { if (this.field) this.applyField(); if (x.dataset.a === 'back') this.on.part(null); else this.on.partAct(x.dataset.a as PartAct) }))
+  }
+  private setEnd(e: 0 | 1, s: number, tol: number, live = false) {
+    const v = this.part, t = this.now
+    if (!v || !t || !this.p) return
+    s = snapPart(this.p, t.id, s, tol)
+    this.part = e ? { s0: v.s0, s1: Math.max(v.s0 + 0.05, s) } : { s0: Math.min(v.s1 - 0.05, s), s1: v.s1 }
+    this.last = e
+    this.on.part(this.part, live)
+    this.drawZone(); this.place()
+  }
+  private pullStart(ev: PointerEvent, e: 0 | 1) {
+    ev.preventDefault(); ev.stopPropagation()
+    if (!this.part || this.pull || (ev.pointerType === 'mouse' && ev.button)) return
+    if (this.field) this.applyField()
+    const from = e ? this.part.s1 : this.part.s0, origin = this.pt(from, this.now!.f.h * 0.5)
+    const pxm = (2 * origin.distanceTo(this.v.camera.position) * Math.tan((this.v.camera.fov * Math.PI) / 360)) / Math.max(1, this.host.clientHeight)
+    this.pull = { e, pid: ev.pointerId, ray0: this.rayAt(ev.clientX, ev.clientY), origin, from, tol: Math.min(0.12, pxm * 10) }
+    try { this.ends[e].setPointerCapture(ev.pointerId) } catch { /* pointeur déjà relâché */ }
+    this.ends[e].classList.add('on')
+  }
+  private pullTo(ev: PointerEvent) {
+    const d = this.pull
+    if (!d || ev.pointerId !== d.pid) return
+    const { u } = this.now!.f, axis = new THREE.Vector3(u.x, 0, u.z)
+    const at = (r: THREE.Ray) => { const w = d.origin.clone().sub(r.origin), b = axis.dot(r.direction), k = 1 - b * b; return k < 0.01 ? null : (b * w.dot(r.direction) - w.dot(axis)) / k }
+    const a = at(d.ray0), z = at(this.rayAt(ev.clientX, ev.clientY))
+    if (a !== null && z !== null) this.setEnd(d.e, d.from + z - a, d.tol, true)
+  }
+  private pullEnd(ev: PointerEvent) {
+    if (!this.pull || ev.pointerId !== this.pull.pid) return
+    this.ends[this.pull.e].classList.remove('on')
+    this.pull = null
+    this.on.part(this.part)
+  }
+  private drawZone() {
+    if (this.zone) { this.v.scene.remove(this.zone); this.zone.geometry.dispose(); (this.zone.material as THREE.Material).dispose(); this.zone = null }
+    const v = this.part, t = this.now
+    if (!v || !t || !this.p) return
+    const [o0, o1] = partDepth(this.p, t.id, v.s0, v.s1), f = t.f
+    const m = new THREE.Mesh(new THREE.BoxGeometry(v.s1 - v.s0, f.h + 0.02, o1 - o0 + 0.03), new THREE.MeshBasicMaterial({ color: 0xb3372b, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false }))
+    m.position.copy(this.pt((v.s0 + v.s1) / 2, f.h / 2, (o0 + o1) / 2))
+    m.rotation.y = -Math.atan2(f.u.z, f.u.x)
+    m.renderOrder = 26
+    this.zone = m
+    this.v.scene.add(m)
+  }
+
   say(msg: string) { this.note = { text: msg, until: Date.now() + 4000 }; this.renderBar(); setTimeout(() => { if (Date.now() >= this.note.until && !this.drag) this.renderBar() }, 4100) }
 
   /** Modification en une fois : enregistrée si elle change quelque chose. */
@@ -250,7 +357,7 @@ export class Wall3D {
   // ---- mesures à taper ----
 
   private edit(k: WallDim) {
-    const v = this.t && wallDims(this.t)[k]
+    const v = this.t && (this.part ? this.part.s1 - this.part.s0 : wallDims(this.t)[k])
     if (v === null || v === undefined) return
     if (this.field) this.applyField()
     const f = (this.field = { k, text: '', input: null as HTMLInputElement | null })
@@ -275,11 +382,12 @@ export class Wall3D {
     const f = this.field
     if (!f || !this.t) return
     const raw = (f.input ? f.input.value : f.text).trim()
-    const old = wallDims(this.t)[f.k]!
+    const old = this.part ? this.part.s1 - this.part.s0 : wallDims(this.t)[f.k]!
     this.closeField()
     if (!raw || raw === nb(f.k === 'a' ? old : old * 100)) return
     const v = f.k === 'a' ? parseFloat(raw.replace(',', '.')) : parseCm(raw)
     if (v === null || !Number.isFinite(v)) { this.say('Mesure non comprise. Exemple : 120, ou 1,2 m.'); return }
+    if (this.part) { const e = this.last ?? 1, q = this.part; this.setEnd(e, e ? q.s0 + v : q.s1 - v, 0); return }
     this.run((p, t) => setWallDim(p, t, f.k, v, this.last))
   }
   private closeField() {
@@ -291,9 +399,11 @@ export class Wall3D {
     for (const b of this.dims.values()) b.classList.remove('on')
   }
   private key(e: KeyboardEvent) {
-    if (!this.t || !this.host.offsetParent || e.key !== 'Escape' || (e.target as HTMLElement).tagName === 'INPUT') return
+    if (!this.t || !this.host.offsetParent || /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !this.drag) { e.preventDefault(); e.stopImmediatePropagation(); if (this.part) this.on.partAct('cut'); else this.on.remove(this.t.id); return }
+    if (e.key !== 'Escape') return
     e.preventDefault(); e.stopImmediatePropagation()
-    if (this.drag) this.cancel(); else if (this.field) this.closeField(); else this.on.close()
+    if (this.drag) this.cancel(); else if (this.field) this.closeField(); else if (this.part) this.on.part(null); else this.on.close()
   }
 
   // ---- affichage ----
@@ -302,7 +412,7 @@ export class Wall3D {
   private drawLines() {
     if (this.lines) { this.v.scene.remove(this.lines); this.lines.geometry.dispose(); this.lines = null }
     const t = this.now
-    if (!t) return
+    if (!t || this.part) return
     const m = t.f.L / 2, q: number[] = [], off = this.outer()
     if (t.gap.i) q.push(...this.pt(m, 0.04).toArray(), ...this.pt(m, 0.04, -t.gap.i).toArray())
     if (t.gap.o) q.push(...this.pt(m, 0.04, off).toArray(), ...this.pt(m, 0.04, off + t.gap.o).toArray())
@@ -344,7 +454,17 @@ export class Wall3D {
     const taken: { x: number; y: number; w: number; h: number }[] = [{ x: br.left - hr.left + br.width / 2, y: br.top - hr.top + br.height / 2, w: br.width, h: br.height }]
     const free = (x: number, y: number, w: number, h: number) => !taken.some((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2)
     // la croix d'abord, puis pivoter, puis les bouts : vues de loin, celles qui se toucheraient s'effacent
-    for (const h of ['m', 'r0', 'r1', 'e0', 'e1', 'h'] as WallHandle[]) {
+    const part = this.part
+    this.ends.forEach((b, e) => {
+      vis(b, !!part)
+      if (!part) return
+      const q = this.screen(this.pt(e ? part.s1 : part.s0, t.f.h * 0.5))
+      vis(b, q.front)
+      put(b, q.x, q.y)
+      taken.push({ x: q.x, y: q.y, w: 34, h: 34 })
+    })
+    if (part) for (const b of this.knobs.values()) vis(b, false)
+    if (!part) for (const h of ['m', 'r0', 'r1', 'e0', 'e1', 'h'] as WallHandle[]) {
       const b = this.knobs.get(h)!, q = this.screen(this.pos(h)), on = this.drag?.h === h
       const show = q.front && q.x > 8 && q.x < W - 8 && q.y > 8 && q.y < H - 8 && (on || free(q.x, q.y, 30, 30))
       vis(b, show || on)
@@ -353,10 +473,10 @@ export class Wall3D {
       taken.push({ x: q.x, y: q.y, w: 30, h: 30 })
       if (on) { const m = this.bubble.offsetWidth / 2 + 8; put(this.bubble, Math.max(m, Math.min(W - m, q.x)), Math.max(24, q.y - (coarse() ? 74 : 44))) }
     }
-    const D = wallDims(t), { L, h: hh } = t.f, off = this.outer()
+    const D = part ? { w: part.s1 - part.s0, h: null, a: null, i: null, o: null } : wallDims(t), { L, h: hh } = t.f, off = this.outer()
     const at = (q: THREE.Vector3, dx = 0, dy = 0) => { const s = this.screen(q); return { x: s.x + dx, y: s.y + dy, ok: s.front } }
     const spots: Record<WallDim, { x: number; y: number; ok: boolean }[]> = {
-      w: [at(this.pt(L / 2, 0), 0, 22), at(this.pt(L * 0.3, 0), 0, 22), at(this.pt(L * 0.7, 0), 0, 22)],
+      w: part ? [0.5, 0.3, 0.7].map((k) => at(this.pt(part.s0 + (part.s1 - part.s0) * k, 0), 0, 22)).concat(at(this.pt((part.s0 + part.s1) / 2, hh), 0, -22)) : [at(this.pt(L / 2, 0), 0, 22), at(this.pt(L * 0.3, 0), 0, 22), at(this.pt(L * 0.7, 0), 0, 22)],
       h: [at(this.pt(L / 2, hh), 58, 0), at(this.pt(L / 2, hh), -58, 0)],
       a: [at(this.pt(L / 2, hh * 0.5), 0, -44), at(this.pt(L / 2, hh * 0.5), 0, 44)],
       i: [0.5, 0.7, 0.35].map((k) => at(this.pt(L / 2, 0.04, -(t.gap.i ?? 0) * k))),
