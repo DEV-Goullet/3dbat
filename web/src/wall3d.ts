@@ -9,13 +9,18 @@ import { parseCm } from './edit3d'
 import { ic } from './icons'
 import { numPad } from './numpad'
 import { partDepth, snapPart } from './build'
-import { connect, dragWall, nextReach, resetWall, setWallDim, straighten, wallDims, wallTarget, type WallDim, type WallEdit, type WallHandle, type WallTarget } from './walls'
+import { carried, carriedText, connect, dragWall, nextReach, resetWall, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallDim, type WallEdit, type WallHandle, type WallTarget } from './walls'
 
 /** Partie de mur choisie : limites le long du mur (m). */
 export interface WallPart { s0: number; s1: number }
 export type PartAct = 'cut' | 'pass' | 'posts' | 'detach'
 
+/** Choix commun au plan et à la 3D : ce que le geste emporte. */
+export const modeRow = () => `<div class="wmode" role="group" aria-label="Ce que le geste change"><button data-mode="1" class="${wallMode.alone ? 'active' : ''}" aria-pressed="${wallMode.alone}" title="Les murs voisins gardent leur place">Ce mur seul</button><button data-mode="0" class="${wallMode.alone ? '' : 'active'}" aria-pressed="${!wallMode.alone}" title="Les murs qui le touchent suivent, la pièce reste fermée">Avec ses voisins</button></div>`
+
 export interface Wall3DHooks {
+  /** choix « ce mur seul » ou « avec ses voisins » */
+  mode(alone: boolean): void
   commit(): void
   live(): void
   close(): void
@@ -63,6 +68,9 @@ export class Wall3D {
   private note = { text: '', until: 0 }
   private lines: LineSegments2 | null = null
   private mat = new LineMaterial({ color: 0x1d8494, linewidth: 1.5, depthTest: false, transparent: true, dashed: true, dashSize: 0.08, gapSize: 0.06 })
+
+  private also: LineSegments2 | null = null
+  private matAlso = new LineMaterial({ color: 0xe0862c, linewidth: 5, depthTest: false, transparent: true })
 
   constructor(private v: Viewer3D, private host: HTMLElement, private on: Wall3DHooks) {
     this.root.className = 'e3d w3d'
@@ -129,7 +137,7 @@ export class Wall3D {
     const again = !!id && this.t?.id === id
     this.closeField()
     this.p = p
-    this.t = this.now = p && id ? wallTarget(p, id) : null
+    this.t = this.now = p && id ? wallTarget(p, id, wallMode.alone) : null
     if (!again || !this.t) { this.last = null; this.part = null }
     this.root.hidden = !this.t
     this.drawLines()
@@ -149,9 +157,10 @@ export class Wall3D {
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic('wall', 18)}<b></b></span>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
       <button data-a="sheet" title="Fiche du mur : ouvertures, composition" aria-label="Fiche du mur">${ic('layers', 18)}</button>
-      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div><div class="e3d-row e3d-door"><button data-a="del" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button data-a="part" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button data-a="join" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder</button>` : ''}</div>${off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
+      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${modeRow()}<div class="e3d-row e3d-door"><button data-a="del" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button data-a="part" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button data-a="join" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder</button>` : ''}</div>${off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     this.bar.querySelector('b')!.textContent = `Mur · ${t.roomName}`
-    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? 'Croix : déplacer. Flèche ronde : pivoter.'
+    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? (wallMode.alone ? 'Les autres murs gardent leur place.' : 'Les murs voisins suivent, la pièce reste fermée.')
+    this.bar.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((x) => (x.onclick = () => this.on.mode(x.dataset.mode === '1')))
     const act: Record<string, () => void> = {
       del: () => this.on.remove(t.id), part: () => this.on.part('start'), join: () => { const r = this.reach(); if (r) this.run((p, x) => connect(p, x, r.e)) },
       straight: () => this.run((p, x) => straighten(p, x)), undo: () => this.on.undo(), redo: () => this.on.redo(),
@@ -314,21 +323,34 @@ export class Wall3D {
     this.redraw()
     const D = wallDims(this.now!)
     const main = d.h === 'm' ? `Déplacé de ${nb(Math.abs(r.pose.d) * 100)} cm` : d.h[0] === 'r' ? (D.a === null ? '' : `De travers de ${txt('a', D.a)}`) : d.h === 'h' ? `Hauteur ${txt('h', D.h!)}` : `Longueur ${txt('w', D.w!)}`
-    this.bubble.textContent = [main, r.limit ?? r.label].filter(Boolean).join(' · ')
+    this.bubble.textContent = [main, r.limit ?? r.label ?? carriedText(p, t)].filter(Boolean).join(' · ')
     this.bubble.classList.toggle('stop', !!r.limit)
     this.bubble.hidden = !this.bubble.textContent
     this.place()
   }
   private redraw() {
-    this.now = wallTarget(this.p!, this.t!.id)
+    this.now = wallTarget(this.p!, this.t!.id, wallMode.alone)
     this.v.rebuildWalls(null, this.t!.id)
     this.on.live()
     this.drawLines()
+    this.drawCarried()
+  }
+  /** Pendant le geste, un trait orange signale les autres murs qui bougent. */
+  private drawCarried() {
+    if (this.also) { this.v.scene.remove(this.also); this.also.geometry.dispose(); this.also = null }
+    if (!this.drag || !this.p || !this.t) return
+    const y = this.now!.f.h + 0.03, q = carried(this.p, this.t).flatMap((k) => [k.a.x, y, k.a.z, k.b.x, y, k.b.z])
+    if (!q.length) return
+    this.matAlso.resolution.set(this.host.clientWidth || 1, this.host.clientHeight || 1)
+    this.also = new LineSegments2(new LineSegmentsGeometry().setPositions(q), this.matAlso)
+    this.also.renderOrder = 24
+    this.v.scene.add(this.also)
   }
   private stopDrag() {
     if (this.pending) { cancelAnimationFrame(this.pending); this.pending = 0 }
     if (this.drag) this.knobs.get(this.drag.h)!.classList.remove('on')
     this.drag = null
+    this.drawCarried()
     this.root.classList.remove('dragging')
     this.bubble.hidden = true
   }
@@ -453,7 +475,7 @@ export class Wall3D {
     const br = this.bar.getBoundingClientRect(), hr = this.host.getBoundingClientRect()
     const taken: { x: number; y: number; w: number; h: number }[] = [{ x: br.left - hr.left + br.width / 2, y: br.top - hr.top + br.height / 2, w: br.width, h: br.height }]
     const free = (x: number, y: number, w: number, h: number) => !taken.some((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2)
-    // la croix d'abord, puis pivoter, puis les bouts : vues de loin, celles qui se toucheraient s'effacent
+    // la croix d'abord, puis les bouts, puis pivoter : vues de loin, celles qui se toucheraient s'effacent
     const part = this.part
     this.ends.forEach((b, e) => {
       vis(b, !!part)
@@ -464,7 +486,7 @@ export class Wall3D {
       taken.push({ x: q.x, y: q.y, w: 34, h: 34 })
     })
     if (part) for (const b of this.knobs.values()) vis(b, false)
-    if (!part) for (const h of ['m', 'r0', 'r1', 'e0', 'e1', 'h'] as WallHandle[]) {
+    if (!part) for (const h of ['m', 'e0', 'e1', 'r0', 'r1', 'h'] as WallHandle[]) {
       const b = this.knobs.get(h)!, q = this.screen(this.pos(h)), on = this.drag?.h === h
       const show = q.front && q.x > 8 && q.x < W - 8 && q.y > 8 && q.y < H - 8 && (on || free(q.x, q.y, 30, 30))
       vis(b, show || on)

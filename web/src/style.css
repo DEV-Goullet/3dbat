@@ -139,7 +139,7 @@ main { flex: 1; position: relative; min-height: 0; }
 .plan-wrap .inspector .ins-chev { display: inline-block; margin-left: auto; font-size: 12px; color: var(--ink-3); transition: transform .2s; }
 .plan-wrap .inspector.folded .ins-chev { transform: rotate(180deg); }
 .plan-wrap .inspector.folded { overflow: hidden; padding-bottom: 8px; }
-.plan-wrap .inspector.folded > :not(h4):not(.ins-close):not(.ins-acts) { display: none; }
+.plan-wrap .inspector.folded > :not(h4):not(.ins-close):not(.ins-acts):not(.wmode) { display: none; }
 .plan-wrap .inspector.folded h4 { margin-bottom: 4px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .grid2 label { margin: 6px 0 !important; }
@@ -848,6 +848,11 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .e3d-msg.info { color: var(--p-700); font-weight: 600; }
 .ws-move { width: 100%; margin-bottom: 12px; }
 .ws-kill { margin: -4px 0 12px; }
+.wmode { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 3px; padding: 3px; border-radius: 11px; background: var(--surface-2); }
+.wmode button { min-height: 34px; padding: 0 2px; justify-content: center; border-color: transparent; background: transparent; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.wmode button.active { background: #fff; color: var(--p-800); border-color: var(--p-400); box-shadow: var(--sh-1); }
+.e3d-bar .wmode { margin-top: 6px; }
+.inspector .wmode { margin-bottom: 10px; }
 .ins-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
 .ins-acts button { justify-content: center; padding: 0 4px; gap: 5px; font-size: 13px; white-space: nowrap; }
 .ins-acts button:nth-child(3):last-child { grid-column: 1 / -1; }

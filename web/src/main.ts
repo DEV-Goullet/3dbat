@@ -26,12 +26,12 @@ import type { WallInfo } from './types'
 import { renderQuote, settingsSync, mergeSettings, worksOf, wallColorOf, PRESETS, FLOORS, PALETTE, totals, eur } from './quote'
 import type { RoomWorks } from './quote'
 import { Edit3D } from './edit3d'
-import { Wall3D, type PartAct, type WallPart } from './wall3d'
+import { modeRow, Wall3D, type PartAct, type WallPart } from './wall3d'
 import { Eq3D } from './eq3d'
 import { Furn3D } from './furn3d'
 import { canBeColumn, columnNote, setFurnType } from './furnedit'
 import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
-import { connect, nextReach, setWallDim, straighten, wallDims, wallTarget, type WallEdit } from './walls'
+import { connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
@@ -668,6 +668,7 @@ function makeWall3D(v: Viewer3D) {
     commit: () => { shutRooms(); persist(); if (tab === 'split') { renderInspector(); editor.render() } refresh3d() },
     live: () => { if (tab === 'split') editor.render() },
     close: () => { editor.select(null); syncEdit() },
+    mode: setWallMode,
     remove: (id) => wallDo(id, 'del'),
     part: (v, live) => { if (v === 'start') startPart(wall3d!.id!); else setPart(v, !!live, false) },
     partAct: (a) => partDo(a),
@@ -707,9 +708,16 @@ function editWall3d(id: string) {
   editor.select(id)
   syncEdit(true)
 }
+/** « Ce mur seul » ou « Avec ses voisins », pour les poignées et les cotes du plan et de la 3D. */
+function setWallMode(alone: boolean) {
+  wallMode.alone = alone
+  editor.render()
+  if (tab === 'plan' || tab === 'split') renderInspector()
+  syncEdit()
+}
 /** Correction d'un mur depuis un bouton ou un champ. */
 function changeWall(id: string, f: (p: Project, t: NonNullable<ReturnType<typeof wallTarget>>) => WallEdit) {
-  const p = current(), t = p && wallTarget(p, id)
+  const p = current(), t = p && wallTarget(p, id, wallMode.alone)
   if (!p || !t) return
   const r = f(p, t)
   shutRooms()
@@ -1226,10 +1234,11 @@ function renderInspector() {
     const ext = isExterior(p, id)
     const own = p.wallThickness?.[id]
     const def = ext ? st.wallExt ?? 0.2 : st.wallInt ?? 0.1
-    const wt = wallTarget(p, id), far = wt && ([0, 1] as const).flatMap((e) => { const r = nextReach(p, wt, e); return r ? [{ e, d: r.d }] : [] }).sort((a, b) => a.d - b.d)[0]
+    const wt = wallTarget(p, id, wallMode.alone), far = wt && ([0, 1] as const).flatMap((e) => { const r = nextReach(p, wt, e); return r ? [{ e, d: r.d }] : [] }).sort((a, b) => a.d - b.d)[0]
     const skew = wt && wallDims(wt).a
     host.innerHTML = `<h4>${ic('wall')}Mur · ${esc(wallRoom.name)}</h4>
       <div class="ins-acts"><button id="wDel" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button id="wPart" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button id="wJoin" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder (+${cm(far.d)} cm)</button>` : ''}</div>
+      ${modeRow()}
       <p>${ext ? 'Mur extérieur' : w.free ? 'Cloison dans la pièce' : 'Cloison entre deux pièces'} · hauteur ${fm(w.height)} m</p>
       ${skew ? `<button id="wSq" class="btn primary wide">${ic('compass', 16)}Redresser (${(Math.round(skew * 10) / 10).toLocaleString('fr-FR')}° de travers)</button>` : ''}
       <label>Longueur intérieure (cm)<input id="wL" type="number" min="10" value="${cm(w.width)}"></label>
@@ -1239,6 +1248,7 @@ function renderInspector() {
       <button id="wNiche" class="btn secondary wide">${ic('niche', 16)}Ajouter une niche</button>
       <button id="wElev" class="btn secondary wide">${ic('eye', 16)}Voir l'élévation</button>`
     del = false
+    host.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => (b.onclick = () => setWallMode(b.dataset.mode === '1')))
     $('#wDel').onclick = () => wallDo(id, 'del')
     $('#wPart').onclick = () => startPart(id)
     const wj = host.querySelector<HTMLButtonElement>('#wJoin')
@@ -1295,6 +1305,7 @@ function renderInspector() {
   if (id !== lastInspected) {
     lastInspected = id
     host.classList.toggle('folded', isPhone())
+    if (wallRoom && isPhone() && tab === 'plan') editor.keepWallAbove(id, host.getBoundingClientRect().top)
     if (!isPhone()) host.closest('.tools')?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 }
