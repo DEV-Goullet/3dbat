@@ -59,12 +59,24 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
         scene.rootNode.addChildNode(furniture)
         addLights()
 
+        var corners: [SIMD3<Float>] = []
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
         for f in frames {
-            for p in [f.at(0, f.bottom, 0), f.at(f.length, f.top, 0)] { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+            corners += [f.at(0, f.bottom, 0), f.at(f.length, f.bottom, 0), f.at(0, f.top(at: 0.001), 0), f.at(f.length, f.top(at: f.length - 0.001), 0)]
         }
-        // Le bas du plan 2D reste devant ; sur un écran étroit, on regarde dans la longueur du logement.
-        stage = OrbitStage(scene: scene, min: lo, max: hi, directions: [SIMD3(0.45, 1.05, 0.9), SIMD3(0.95, 1.05, 0.35)], tight: true)
+        for p in corners { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+        // Vues de trois quarts par rapport aux murs. Le bas du plan 2D reste devant, pour s'y retrouver.
+        let axis = frames.max { $0.length < $1.length }?.along ?? SIMD3(1, 0, 0)
+        let heading = atan2(axis.z, axis.x)
+        var directions: [SIMD3<Float>] = []
+        for quarter in 0..<4 {
+            for turn in [Float(-0.45), 0.45] {
+                let a: Float = heading + Float(quarter) * Float.pi / 2 + turn
+                let d = SIMD3<Float>(cos(a), 1.5, sin(a))
+                if d.z > 0.25 { directions.append(d) }
+            }
+        }
+        stage = OrbitStage(scene: scene, min: lo, max: hi, directions: directions, points: corners)
         refresh(camera: stage.camera)
     }
 
@@ -128,6 +140,8 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
                 let fade = opensNearWalls && simd_dot(eye - w.point, w.outward) > 0
                 guard fade != w.faded else { continue }
                 w.faded = fade
+                // Dessiné en dernier une fois transparent, sinon il masquerait ce qui est derrière lui.
+                for n in w.node.childNodes { n.renderingOrder = fade ? 20 : 0 }
                 w.node.removeAllActions()
                 w.node.runAction(.fadeOpacity(to: fade ? 0.07 : 1, duration: 0.2))
             }
@@ -279,7 +293,9 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
     }
 
     private func addObject(_ o: ObjectData) {
-        let box = SCNBox(width: CGFloat(o.width), height: CGFloat(o.height), length: CGFloat(o.depth), chamferRadius: 0.025)
+        // Un peu plus petit que le relevé, pour ne pas scintiller contre les murs.
+        func side(_ v: Float) -> CGFloat { CGFloat(max(v - 0.01, 0.01)) }
+        let box = SCNBox(width: side(o.width), height: side(o.height), length: side(o.depth), chamferRadius: 0.01)
         box.materials = [Paint.object]
         let node = SCNNode(geometry: box)
         node.simdTransform = simd_float4x4(flat: o.transform)
@@ -540,7 +556,7 @@ private enum PlanGeometry {
 
             let solidAtFloor = solids.first.map { $0.y0 <= f.bottom + 0.01 } ?? false
             let y1 = f.bottom + 0.004
-            trace.quad(f.at(s0, y1, 0), f.at(s1, y1, 0), f.at(s1, y1, t), f.at(s0, y1, t), facing: up, solidAtFloor ? 0 : 1)
+            trace.quad(f.at(s0, y1, 0.003), f.at(s1, y1, 0.003), f.at(s1, y1, t - 0.003), f.at(s0, y1, t - 0.003), facing: up, solidAtFloor ? 0 : 1)
         }
         sides(f, at: end, left: previous.map { ($0.y0, $0.top1) }, right: [], body: &body)
     }
@@ -616,8 +632,10 @@ enum LidarOverlay {
             for t in stride(from: 0, to: indices.count, by: 3) { indices.swapAt(t + 1, t + 2) }
             for i in normals.indices { normals[i] = -normals[i] }
         }
-        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: points.map { SCNVector3($0) }),
-                                      SCNGeometrySource(normals: normals.map { simd_length_squared($0) > 0 ? SCNVector3(simd_normalize($0)) : SCNVector3(0, 1, 0) })],
+        for i in normals.indices { normals[i] = simd_length_squared(normals[i]) > 0 ? simd_normalize(normals[i]) : SIMD3(0, 1, 0) }
+        // Décalé de 3 cm vers l'intérieur : un mur bien placé se couvre d'une teinte unie au lieu de scintiller.
+        let shifted = points.indices.map { SCNVector3(points[$0] + normals[$0] * 0.03) }
+        let g = SCNGeometry(sources: [SCNGeometrySource(vertices: shifted), SCNGeometrySource(normals: normals.map { SCNVector3($0) })],
                             elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
         let m = SCNMaterial()
         m.lightingModel = .lambert
