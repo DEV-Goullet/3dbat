@@ -51,6 +51,22 @@ for (const s of sizes) {
   await click('.layer-switch button[data-layer="archi"]')
   await click('#furnBtn'); await click('#elecBtn'); await shot('04-plan-sans-mob-elec'); await click('#furnBtn'); await click('#elecBtn')
   if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
+  // meuble sur le plan : tirer un côté, tourner, mesure impossible refusée
+  {
+    const f = () => pg.evaluate(() => { const x = window.__editor().project().furniture.find((q) => q.id === window.__editor().selected); return x && { w: x.w, d: x.d, h: x.h, rot: x.rot } })
+    await pg.evaluate(() => window.__editor().select(window.__editor().project().furniture.find((x) => x.type === 'dining_table').id)); await shot('02b-plan-meuble')
+    const pull = async (h, dx, dy, name) => {
+      const k = await (await pg.$(`[data-fh="${h}"]`)).boundingBox(), x = k.x + k.width / 2, y = k.y + k.height / 2
+      await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + dx, y + dy, { steps: 5 }); await wait(150); await shot(name); await pg.mouse.up(); await wait(200)
+    }
+    const a = await f()
+    await pull('s1', 25, 0, '02c-plan-meuble-tire'); const c = await f()
+    if (!(c.w > a.w) || c.d !== a.d) problems.push(`${s} : tirer un côté du meuble sur le plan ne change pas sa largeur`)
+    await pull('r', -20, 30, '02d-plan-meuble-tourne')
+    if ((await f()).rot === a.rot) problems.push(`${s} : la poignée ronde ne tourne pas le meuble sur le plan`)
+    await click('#undoBtn'); await click('#undoBtn'); await wait(200)
+    await pg.keyboard.press('Escape')
+  }
   const switchX = () => pg.evaluate(() => Math.round(document.querySelector('.tabs button[data-tab="view3d"]').getBoundingClientRect().x))
   const xPlan = await switchX()
   await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
@@ -238,6 +254,22 @@ for (const s of sizes) {
       await shot('10n2-3d-meuble-monte'); await pg.mouse.up(); await wait(300)
       const m = await meuble()
       if (!(m.y > m1.y + 0.03) || Math.abs(m.h - m1.h) > 1e-6 || Math.abs(m.d - m1.d) > 1e-6) problems.push(`${s} : la poignée de hauteur ne monte pas le meuble (${JSON.stringify(m1)} puis ${JSON.stringify(m)})`)
+      await click('.f3d [data-a="undo"]'); await wait(250)
+    }
+    // croix tirée loin vers le haut : le meuble reste sur son mur ; angle libre, puis annulation
+    {
+      const c = await (await pg.$('.f3d .e3d-h.move')).boundingBox(), pos = () => pg.evaluate(() => { const f = window.__v3d.project.furniture.find((x) => x.id === 'qa-haut'); return { x: f.x, z: f.z, rot: f.rot, y: f.y } })
+      const a = await pos()
+      await pg.mouse.move(c.x + 22, c.y + 22); await pg.mouse.down(); await pg.mouse.move(c.x + 22, 90, { steps: 6 }); await wait(250); await pg.mouse.up(); await wait(300)
+      const m = await pos()
+      if (Math.abs(m.z - a.z) > 0.01 || m.rot !== a.rot || !(m.y > a.y)) problems.push(`${s} : la croix tirée vers le haut éloigne le meuble de son mur (${JSON.stringify(a)} puis ${JSON.stringify(m)})`)
+      if (m.y !== a.y) { await click('.f3d [data-a="undo"]'); await wait(250) }
+      await click('.f3d [data-a="angle"]'); await wait(200)
+      if (await pg.$('.f3d .e3d-in')) { await pg.keyboard.type('215'); await shot('10n3-3d-meuble-angle'); await pg.keyboard.press('Enter') }
+      else { await shot('10n3-3d-meuble-angle'); for (const k of ['2', '1', '5', 'ok']) await click(`.f3d .e3d-pad [data-n="${k}"]`) }
+      await wait(300)
+      if ((await pos()).rot !== 215) problems.push(`${s} : angle tapé 215°, obtenu ${(await pos()).rot}`)
+      await shot('10n4-3d-meuble-tourne')
       await click('.f3d [data-a="undo"]'); await wait(250)
     }
     await click('.f3d [data-a="column"]'); await calme(); await shot('10o-3d-colonne')

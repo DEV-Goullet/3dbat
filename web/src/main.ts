@@ -29,7 +29,7 @@ import { Edit3D } from './edit3d'
 import { modeRow, Wall3D, type PartAct, type WallPart } from './wall3d'
 import { Eq3D } from './eq3d'
 import { Furn3D } from './furn3d'
-import { canBeColumn, columnNote, setFurnType } from './furnedit'
+import { applyBox, boxOf, canBeColumn, columnNote, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
 import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
 import { connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
@@ -1145,17 +1145,26 @@ function renderInspector() {
         <label>Largeur (cm)<input id="fW" type="number" value="${cm(fu.w)}"></label>
         <label>Profondeur (cm)<input id="fD" type="number" value="${cm(fu.d)}"></label>
         <label>Hauteur (cm)<input id="fH" type="number" value="${cm(fu.h)}"></label>
-        <label>Rotation (°)<input id="fR" type="number" step="15" value="${Math.round(fu.rot)}"></label>
+        <label>Rotation (°)<input id="fR" type="number" step="15" value="${Math.round(norm(fu.rot) * 10) / 10}"></label>
         <label>Surélévation (cm)<input id="fY" type="number" value="${cm(fu.y ?? 0)}"></label>
         <label>Nom<input id="fL" value="${esc(fu.label ?? '')}" placeholder="${esc(def.label)}"></label>
       </div>
       <div class="row"><button id="fRot">⟳ 90°</button><button id="fDup">⧉ Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>
       <p class="note">Glissez pour déplacer. R pour tourner, Maj+R par 15°, Ctrl+D pour dupliquer.</p>`
-    num('#fW', (v) => { fu.w = Math.max(0.05, v / 100) })
-    num('#fD', (v) => { fu.d = Math.max(0.05, v / 100) })
-    num('#fH', (v) => { fu.h = Math.max(0.01, v / 100) })
-    num('#fR', (v) => { fu.rot = ((v % 360) + 360) % 360 })
-    num('#fY', (v) => { fu.y = v > 0 ? v / 100 : undefined })
+    // mêmes limites que dans la 3D ; un champ vide ou illisible ne change rien
+    const dim = (sel: string, k: FurnDim) => {
+      const i = host.querySelector<HTMLInputElement>(sel)!
+      i.onchange = () => {
+        const v = i.value.trim() === '' ? NaN : +i.value
+        if (Number.isFinite(v)) {
+          const r = setFurnDim(p, boxOf(fu), k, k === 'a' ? v : v / 100)
+          applyBox(fu, r.box); persist(); editor.render()
+          if (r.limit) toast(r.limit, null, 'sofa', 4000)
+        }
+        renderInspector()
+      }
+    }
+    dim('#fW', 'w'); dim('#fD', 'd'); dim('#fH', 'h'); dim('#fR', 'a'); dim('#fY', 'b')
     $<HTMLInputElement>('#fL').onchange = (e) => { fu.label = (e.target as HTMLInputElement).value || undefined; persist(); renderInspector() }
     const retype = (t: string) => { const n = columnNote(setFurnType(p, fu, t)); persist(); editor.render(); renderInspector(); if (n) toast(n, null, 'oven', 5000) }
     const ft = host.querySelector<HTMLSelectElement>('#fT'), fc = host.querySelector<HTMLButtonElement>('#fCol')

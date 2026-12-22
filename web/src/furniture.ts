@@ -94,22 +94,26 @@ export function furnCorners(f: Furniture): P2[] {
   })
 }
 
-/** Plaque le dos du meuble contre le mur le plus proche. */
+/** Plaque le dos du meuble contre le mur le plus proche. À distance voisine, le mur auquel il tourne déjà le dos l'emporte. */
 export function snapFurniture(p: Project, f: Furniture, maxGap = 0.35) {
   let best: { d: number; nx: number; nz: number; qx: number; qz: number } | null = null
+  const r = (f.rot * Math.PI) / 180, face = { x: -Math.sin(r), z: Math.cos(r) }
   for (const fr of wallFrames(p)) {
     const s = (f.x - fr.a.x) * fr.u.x + (f.z - fr.a.z) * fr.u.z
     if (s < 0 || s > fr.L) continue
     const dn = -((f.x - fr.a.x) * fr.n.x + (f.z - fr.a.z) * fr.n.z) // distance côté intérieur
-    if (dn < 0) continue
-    const gap = dn - Math.min(f.d, f.w) / 2
-    if (Math.abs(gap) < maxGap && (!best || Math.abs(gap) < best.d)) {
-      best = { d: Math.abs(gap), nx: -fr.n.x, nz: -fr.n.z, qx: fr.a.x + fr.u.x * s, qz: fr.a.z + fr.u.z * s }
+    const kept = -(face.x * fr.n.x + face.z * fr.n.z) > 0.99
+    // à cheval sur une cloison, le centre peut être un peu au-delà de sa propre face
+    if (dn < (kept ? -0.12 : 0)) continue
+    const gap = Math.abs(dn - Math.min(f.d, f.w) / 2), cost = gap + (kept ? 0 : 0.08)
+    if (gap < maxGap && (!best || cost < best.d)) {
+      best = { d: cost, nx: -fr.n.x, nz: -fr.n.z, qx: fr.a.x + fr.u.x * s, qz: fr.a.z + fr.u.z * s }
     }
   }
   if (!best) return false
   // dos (local -z) tourné vers le mur : sin θ = -nx, cos θ = nz (n vers l'intérieur)
-  f.rot = Math.round((Math.atan2(-best.nx, best.nz) * 180) / Math.PI)
+  // angle exact du mur, au centième de degré : un scan n'est jamais d'équerre
+  f.rot = Math.round((Math.atan2(-best.nx, best.nz) * 18000) / Math.PI) / 100
   const th = (f.rot * Math.PI) / 180
   const back = { x: Math.sin(th), z: -Math.cos(th) }
   f.x = best.qx - back.x * (f.d / 2 + 0.005)
