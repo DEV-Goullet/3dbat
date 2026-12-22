@@ -9,6 +9,7 @@ import type { Viewer3D } from './view3d'
 import { at } from './arch'
 import { applyRect, dimsOf, dragRect, editTarget, handlesOf, setDim, type DimKey, type EditTarget, type Guide, type Handle, type OpCat, type Rect } from './edit'
 import { ic } from './icons'
+import { numPad } from './numpad'
 
 export interface Edit3DHooks {
   /** modification terminée : enregistrer (une seule étape d'annulation) et redessiner */
@@ -19,6 +20,8 @@ export interface Edit3DHooks {
   remove(id: string): void
   duplicate(id: string): void
   setKind(id: string, k: OpCat): void
+  hinge(id: string): void
+  side(id: string): void
   undo(): void
   redo(): void
   history(): { undo: boolean; redo: boolean }
@@ -92,7 +95,6 @@ export class Edit3D {
     this.root.append(this.bubble, this.bar, this.pad)
     host.append(this.root)
     window.addEventListener('keydown', (e) => this.key(e), true)
-    v.onFrame = () => this.place()
   }
 
   get active() { return !!this.t }
@@ -108,10 +110,8 @@ export class Edit3D {
     this.r = this.t ? { ...this.t.rect } : null
     if (!again) this.lastHandle = null
     this.root.hidden = !this.t
-    this.host.parentElement?.classList.toggle('editing', !!this.t)
     this.setGuides([])
-    if (!this.t) { this.v.setDimsHidden(false); return }
-    this.v.setDimsHidden(true)
+    if (!this.t) return
     const hs = handlesOf(this.t)
     for (const [h, b] of this.knobs) b.classList.toggle('off', !hs.includes(h))
     this.renderBar()
@@ -130,12 +130,12 @@ export class Edit3D {
       <button data-a="zoom" class="primary" title="Rapprocher la vue pour voir les poignées">${ic('zoomIn', 18)}<span>Zoom</span></button>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
       <button data-a="dup" title="Dupliquer sur le même mur" aria-label="Dupliquer">${ic('copy', 18)}</button><button data-a="del" class="danger" title="Supprimer" aria-label="Supprimer">${ic('trash', 18)}</button>
-      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div><p class="e3d-msg${msg ? ' warn' : ''}"></p>`
+      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${t.kind === 'door' ? `<div class="e3d-row e3d-door"><button data-a="hinge" title="Mettre les gonds de l'autre côté">${ic('flip', 17)}Côté des gonds</button><button data-a="side" title="Faire ouvrir la porte de l'autre côté du mur">${ic('refresh', 17)}Sens d'ouverture</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     const b = this.bar.querySelector('b')
     if (b) b.textContent = t.name
     this.bar.querySelector('.e3d-msg')!.textContent = msg ?? 'Tirez un rond, ou touchez une mesure pour la taper.'
     this.bar.querySelector<HTMLSelectElement>('.e3d-kind')?.addEventListener('change', (e) => this.on.setKind(t.id, (e.target as HTMLSelectElement).value as OpCat))
-    const act: Record<string, () => void> = { zoom: () => this.focus(), undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(t.id), del: () => this.on.remove(t.id), ok: () => { if (this.field) this.applyField(); this.on.close() } }
+    const act: Record<string, () => void> = { zoom: () => this.focus(), undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(t.id), hinge: () => this.on.hinge(t.id), side: () => this.on.side(t.id), del: () => this.on.remove(t.id), ok: () => { if (this.field) this.applyField(); this.on.close() } }
     this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = act[x.dataset.a!]))
   }
   /** Message dans la barre, gardé quelques secondes même si la vue se redessine. */
@@ -299,7 +299,7 @@ export class Edit3D {
     this.field = { k, before: { ...r }, text: text ?? '', input: null }
     this.root.classList.add('typing')
     b.classList.add('on')
-    if (coarse() && text === undefined) { this.openPad(k); return }
+    if (coarse() && text === undefined) { numPad(this.pad, { title: DIM_TITLE[k], now: cmTxt(dimsOf(t, r)[k]), unit: 'cm', f: this.field, ok: () => this.applyField(), close: () => this.closeField() }); return }
     const i = document.createElement('input')
     i.className = 'e3d-in'
     i.inputMode = 'decimal'
@@ -317,25 +317,6 @@ export class Edit3D {
       if (e.key === 'Escape') this.closeField()
     })
     i.addEventListener('blur', () => { if (this.field?.input === i) this.applyField() })
-  }
-
-  /** Pavé numérique sur écran tactile : le clavier du téléphone cacherait la 3D. */
-  private openPad(k: DimKey) {
-    const f = this.field!
-    this.pad.hidden = false
-    this.pad.innerHTML = `<div class="pad-top"><span>${DIM_TITLE[k]}</span><output></output><button data-n="x" title="Fermer" aria-label="Fermer">${ic('x', 18)}</button></div><div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', '<'].map((n) => `<button data-n="${n}"${n === '<' ? ' aria-label="Effacer"' : ''}>${n === '<' ? '⌫' : n}</button>`).join('')}</div><button class="primary" data-n="ok">Valider</button>`
-    const out = this.pad.querySelector('output')!, now = cmTxt(dimsOf(this.t!, this.r!)[k])
-    const show = () => { out.textContent = f.text ? `${f.text} cm` : now; out.classList.toggle('old', !f.text) }
-    show()
-    this.pad.onclick = (e) => {
-      const n = (e.target as Element).closest<HTMLElement>('[data-n]')?.dataset.n
-      if (!n) return
-      if (n === 'x') { this.closeField(); return }
-      if (n === 'ok') { this.applyField(); return }
-      if (n === '<') f.text = f.text.slice(0, -1)
-      else if (f.text.length < 6 && !(n === ',' && (!f.text || f.text.includes(',')))) f.text += n
-      show()
-    }
   }
 
   private applyField() {
@@ -429,7 +410,7 @@ export class Edit3D {
     this.v.flyTo(c, to)
   }
 
-  private place() {
+  place() {
     const t = this.t, r = this.r
     if (!t || !r) return
     const hide = this.v.mode !== 'orbit' || this.v.after || this.v.split != null

@@ -24,7 +24,11 @@ export interface OpeningInfo {
   surf: Surface
 }
 
-export interface Seg { kind: SegKind; s0: number; s1: number; op?: OpeningInfo }
+export interface Seg {
+  kind: SegKind; s0: number; s1: number; op?: OpeningInfo
+  /** porte déjà dessinée ailleurs (scannée depuis deux pièces) : ici, seul le passage reste percé ; id de la porte dessinée */
+  dup?: string
+}
 
 export interface WallPiece {
   wallId: string
@@ -159,7 +163,7 @@ let cacheKey = ''
 let cacheVal: WallPiece[] = []
 
 export function wallPieces(p: Project): WallPiece[] {
-  const key = JSON.stringify([p.rooms, p.settings, p.wallThickness])
+  const key = JSON.stringify([p.rooms, p.settings, p.wallThickness, p.openingProps])
   if (key === cacheKey) return cacheVal
   const s = settingsOf(p)
   const fy = floorLevel(p)
@@ -267,9 +271,34 @@ export function wallPieces(p: Project): WallPiece[] {
       make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g, Math.max(f.h, sh.other.h))
     }
   })
+  oneLeafPerDoor(p, pieces)
   cacheKey = key
   cacheVal = pieces
   return pieces
+}
+
+/** Deux ouvertures au même endroit : même direction à peu près, l'une devant l'autre. */
+export function samePlace(a: Surface, b: Surface) {
+  const u = axisX(a), v = axisX(b), c = center(a), q = center(b), dx = q.x - c.x, dz = q.z - c.z
+  if (Math.abs(u.x * v.x + u.z * v.z) < 0.9 || Math.abs(-dx * u.z + dz * u.x) > 0.7) return false
+  const m = dx * u.x + dz * u.z
+  const ov = Math.min(a.width / 2, m + b.width / 2) - Math.max(-a.width / 2, m - b.width / 2)
+  const oy = Math.min(c.y + a.height / 2, q.y + b.height / 2) - Math.max(c.y - a.height / 2, q.y - b.height / 2)
+  return ov > 0.5 * Math.min(a.width, b.width) && oy > 0.5 * Math.min(a.height, b.height)
+}
+
+/** Une porte scannée depuis deux pièces, ou percée dans deux murs trop écartés pour être réunis, n'a qu'un seul battant. */
+function oneLeafPerDoor(p: Project, pieces: WallPiece[]) {
+  const doors = pieces.flatMap((pc) => pc.segs.filter((sg) => sg.kind === 'door').map((sg) => ({ pc, sg, op: sg.op! })))
+  const rank = (d: (typeof doors)[number]) => {
+    const pr = p.openingProps?.[d.op.id]
+    return (pr?.hinge !== undefined || pr?.out !== undefined ? 8 : 0) + (d.pc.ext ? 0 : 4) + (d.op.inside ? 2 : 0) + Math.min(1, (d.sg.s1 - d.sg.s0) / d.op.surf.width)
+  }
+  const kept: typeof doors = []
+  for (const d of [...doors].sort((a, b) => rank(b) - rank(a))) {
+    const k = kept.find((x) => x.op.id === d.op.id || samePlace(x.op.surf, d.op.surf))
+    if (k) d.sg.dup = k.op.id; else kept.push(d)
+  }
 }
 
 export function segQuad(pc: WallPiece, s0: number, s1: number, off0 = pc.off0, off1 = pc.off1): P2[] {
@@ -353,12 +382,6 @@ export function doorIntoInside(p: Project, op: OpeningInfo, pc: WallPiece): bool
     }
   }
   return op.inside
-}
-
-/** Valeur « out » équivalente au sens actuel, pour l'inverser depuis l'inspecteur. */
-export function doorOutById(p: Project, id: string): boolean {
-  for (const pc of wallPieces(p)) for (const sg of pc.segs) if (sg.op?.id === id) return sg.op.inside !== doorIntoInside(p, sg.op, pc)
-  return !!p.openingProps?.[id]?.out
 }
 
 /** Claustra (baie libre garnie de poteaux bois) : nombre de poteaux et hauteur du muret, ou null. */

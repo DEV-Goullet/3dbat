@@ -170,7 +170,7 @@ export function joinery(p: Project): JoineryRow[] {
   const rows: JoineryRow[] = []
   const count: Record<string, number> = { door: 0, window: 0, opening: 0 }
   for (const pc of wallPieces(p)) for (const sg of pc.segs) {
-    if (!sg.op || seen.has(sg.op.id)) continue
+    if (!sg.op || sg.dup || seen.has(sg.op.id)) continue
     seen.add(sg.op.id)
     const room = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((s) => s.id === sg.op!.id))
     const k = sg.kind as 'door' | 'window' | 'opening'

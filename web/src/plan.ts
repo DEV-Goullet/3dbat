@@ -5,6 +5,7 @@ import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, removeElement } from './edit'
+import { dragWall, resetWall, wallDims, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { nearestWall, wallFrames, floorLevel, SEL_COLOR, selColorOf } from './arch'
 
 export type Tool =
@@ -44,6 +45,8 @@ export class PlanEditor {
   private cursor: P2 | null = null
   private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo' } | null = null
   private dragMoved = false
+  /** mur en cours de déplacement, d'allongement ou de rotation */
+  private wall: { t: WallTarget; h: WallHandle; from: P2; text: string; stop: boolean; moved: boolean } | null = null
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
   private touches = new Map<number, { x: number; y: number }>()
   private pinch: { d: number; wx: number; wz: number; w: number } | null = null
@@ -68,6 +71,7 @@ export class PlanEditor {
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
+      if (e.key === 'Escape' && this.wall) { this.dropWall(); return }
       if (e.key === 'Escape') {
         const busy = this.draft || this.poly || this.secA || this.measure
         this.draft = null; this.poly = null; this.secA = null; this.measure = null
@@ -164,6 +168,7 @@ export class PlanEditor {
         // Deux doigts : zoom et déplacement, on annule ce que le premier doigt venait de commencer
         if (this.poly && Date.now() - this.lastPolyAt < 400) { this.poly.pop(); if (!this.poly.length) this.poly = null }
         if (this.drag && !this.dragMoved) this.drag = null
+        this.dropWall()
         this.pan = null
         const st = this.pinchState()
         this.pinch = { d: st.d, wx: this.vb.x + (st.mx / st.r.width) * this.vb.w, wz: this.vb.y + (st.my / st.r.height) * this.vb.h, w: this.vb.w }
@@ -268,6 +273,14 @@ export class PlanEditor {
       this.onNichePlaced(id)
       return
     }
+    // poignées du mur choisi
+    const wh = (e.target as Element).closest('[data-wh]')?.getAttribute('data-wh') as WallHandle | undefined
+    const wt = wh && this.selected ? wallTarget(p, this.selected) : null
+    if (wh && wt) {
+      this.wall = { t: wt, h: wh, from: w, text: '', stop: false, moved: false }
+      this.svg.setPointerCapture(e.pointerId)
+      return
+    }
     // sélection / déplacement
     const target = (e.target as Element).closest('[data-id]')
     if (target) {
@@ -311,6 +324,7 @@ export class PlanEditor {
       return
     }
     const w = this.world(e)
+    if (this.wall) { this.moveWall(p, w); return }
     if (this.drag) {
       this.dragMoved = true
       const raw = { x: w.x + this.drag.dx, z: w.z + this.drag.dz }
@@ -344,10 +358,89 @@ export class PlanEditor {
       this.drag = null; this.pan = null
       return
     }
+    if (this.wall) {
+      const { moved } = this.wall
+      this.wall = null
+      if (moved) { this.changed(); this.onSelect(this.selected) }
+      return
+    }
     if (this.drag && this.dragMoved) this.changed()
     else if (this.drag?.kind === 'photo') this.onPhotoOpen(this.drag.id)
     this.drag = null
     this.pan = null
+  }
+
+  /** Abandonne le geste en cours sur un mur. */
+  private dropWall() {
+    const p = this.project(), g = this.wall
+    this.wall = null
+    if (!p || !g?.moved) return
+    resetWall(p, g.t)
+    this.render()
+    this.onDrag()
+  }
+  private moveWall(p: Project, w: P2) {
+    const g = this.wall!, { a, b, u, n } = g.t.f, k = this.vb.w / Math.max(1, this.svg.clientWidth)
+    const m = { x: w.x - g.from.x, z: w.z - g.from.z }
+    if (!g.moved && Math.hypot(m.x, m.z) < 3 * k) return
+    g.moved = true
+    let v: number
+    if (g.h === 'm') v = m.x * n.x + m.z * n.z
+    else if (g.h[0] === 'e') v = (m.x * u.x + m.z * u.z) * (g.h === 'e1' ? 1 : -1)
+    else {
+      const c = g.h === 'r0' ? b : a, o = { x: g.from.x - c.x, z: g.from.z - c.z }, q = { x: w.x - c.x, z: w.z - c.z }
+      v = Math.max(-1.2, Math.min(1.2, Math.atan2(o.x * q.z - o.z * q.x, o.x * q.x + o.z * q.z)))
+    }
+    const r = dragWall(p, g.t, g.h, v, Math.min(0.08, 9 * k)), t = wallTarget(p, g.t.id), D = t && wallDims(t)
+    const deg = (x: number) => (Math.round(x * 10) / 10).toLocaleString('fr-FR')
+    const main = g.h === 'm' ? `${Math.round(Math.abs(r.pose.d) * 100)} cm` : !D ? '' : g.h[0] === 'e' ? `${fm(D.w!)} m` : D.a === null ? '' : `${deg(D.a)}° de travers`
+    g.text = [main, r.limit ?? r.label].filter(Boolean).join(' · ')
+    g.stop = !!r.limit
+    this.render()
+    this.onDrag()
+  }
+
+  /** Poignées du mur choisi : la croix le déplace, les flèches rondes le font pivoter, les carrés l'allongent. */
+  private drawWallHandles(p: Project) {
+    if (this.tool.kind !== 'select' || this.activeLayer !== 'archi') return
+    const f = wallFrames(p).find((x) => x.w.id === this.selected)
+    if (!f) return
+    const px = this.vb.w / Math.max(1, this.host.clientWidth), touch = matchMedia('(pointer: coarse)').matches
+    const R = 11 * px, hit = (touch ? 22 : 15) * px, gap = 26 * px
+    const g = el('g', { class: 'wall-handles' }, this.svg)
+    const at = (s: number) => ({ x: f.a.x + f.u.x * s, z: f.a.z + f.u.z * s })
+    const deg = (Math.atan2(f.u.z, f.u.x) * 180) / Math.PI
+    const knob = (h: WallHandle, q: P2, label: string, draw: (k: Element) => void) => {
+      const k = el('g', { 'data-wh': h, transform: `translate(${q.x} ${q.z})`, class: `wh wh-${h[0]}` }, g)
+      el('title', {}, k).textContent = label
+      el('circle', { r: hit, fill: 'transparent' }, k)
+      draw(k)
+    }
+    const line = { fill: 'none', 'stroke-width': 1.9 * px, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
+    const pth = (k: Element, d: [string, ...number[]][], stroke: string) => el('path', { ...line, stroke, d: d.map(([c, ...n]) => c + n.map((v) => v * px).join(' ')).join('') }, k)
+    if (f.L > 60 * px) for (const e of [0, 1] as const) knob(e ? 'r1' : 'r0', at(e ? f.L : 0), 'Faire pivoter', (k) => {
+      el('circle', { r: R, fill: '#fff', stroke: SEL_COLOR, 'stroke-width': 2 * px }, k)
+      const s = 4.6 * px
+      el('path', { ...line, stroke: '#7A3B14', d: `M ${s * 0.87} ${-s * 0.5} A ${s} ${s} 0 1 0 ${s} ${s * 0.25}` }, k)
+      pth(k, [['M', 5, -6], ['L', 4.4, -2], ['L', 0.6, -2.8]], '#7A3B14')
+    })
+    for (const e of [0, 1] as const) knob(e ? 'e1' : 'e0', at(e ? f.L + gap : -gap), 'Allonger ou raccourcir', (k) => {
+      const r = el('g', { transform: `rotate(${deg})` }, k)
+      el('rect', { x: -R * 0.8, y: -R * 0.8, width: R * 1.6, height: R * 1.6, rx: R * 0.35, fill: '#fff', stroke: '#1D8494', 'stroke-width': 2 * px }, r)
+      pth(r, [['M', -4.5, 0], ['L', 4.5, 0], ['M', -2, -2.6], ['L', -4.6, 0], ['L', -2, 2.6], ['M', 2, -2.6], ['L', 4.6, 0], ['L', 2, 2.6]], '#1D8494')
+    })
+    knob('m', at(f.L / 2), 'Déplacer le mur', (k) => {
+      el('circle', { r: R * 1.2, fill: '#B4622B', stroke: '#fff', 'stroke-width': 2 * px }, k)
+      const r = el('g', { transform: `rotate(${deg + 90})` }, k)
+      pth(r, [['M', -6, 0], ['L', 6, 0], ['M', -3, -3], ['L', -6.2, 0], ['L', -3, 3], ['M', 3, -3], ['L', 6.2, 0], ['L', 3, 3]], '#fff')
+    })
+    const wd = this.wall
+    if (wd?.text) {
+      const q = wd.h === 'm' ? at(f.L / 2) : at(wd.h[1] === '0' ? 0 : f.L), s = 13 * px, wdt = wd.text.length * s * 0.56 + s * 1.4
+      const x = Math.max(this.vb.x + wdt / 2 + s, Math.min(this.vb.x + this.vb.w - wdt / 2 - s, q.x)), y = q.z - (touch ? 58 : 38) * px
+      el('rect', { x: x - wdt / 2, y: y - s, width: wdt, height: s * 2, rx: s * 0.6, fill: wd.stop ? '#B3372B' : '#0B2A30' }, g)
+      el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g).textContent = wd.text
+    }
   }
 
   private wheel(e: WheelEvent) {
@@ -558,6 +651,7 @@ export class PlanEditor {
       el('circle', { cx: 0, cy: cy + r * 0.01, r: r * 0.22, fill: '#1D8494' }, g2)
       el('rect', { x: -r * 0.22, y: cy - r * 0.5, width: r * 0.44, height: r * 0.18, rx: r * 0.05, fill: '#fff' }, g2)
     }
+    this.drawWallHandles(p)
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
     const sx = this.vb.x + this.vb.w * 0.04, sy = this.vb.y + this.vb.h * 0.95

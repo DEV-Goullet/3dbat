@@ -769,11 +769,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .e3d-h { position: absolute; left: 0; top: 0; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; pointer-events: auto; touch-action: none; cursor: grab; will-change: transform; transition: none; }
 .e3d-h:hover, .e3d-h:active { background: transparent; border: 0; }
 .e3d-h.off { display: none; }
-.e3d-h::before { content: ''; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #fff; border: 3px solid var(--cu-600); box-shadow: 0 1px 5px rgba(7, 31, 36, .4); transition: scale .12s; }
+.e3d-h::before { content: ''; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; translate: -50% -50%; border-radius: 50%; background: #fff; border: 3px solid var(--cu-600); box-shadow: 0 1px 5px rgba(7, 31, 36, .4); transition: scale .12s; }
 .e3d-h:hover::before, .e3d-h.on::before { scale: 1.2; background: var(--cu-100); }
-.e3d-h.move::before { width: 30px; height: 30px; margin: -15px 0 0 -15px; background: var(--cu-600); border: 2px solid #fff; }
+.e3d-h.move::before { width: 30px; height: 30px; background: var(--cu-600); border: 2px solid #fff; }
 .e3d-h.move .ic { position: relative; color: #fff; }
-.e3d-h.d::before { border-radius: 5px; border-color: var(--p-600); rotate: 45deg; width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; }
+.e3d-h.d::before { border-radius: 5px; border-color: var(--p-600); rotate: 45deg; width: 17px; height: 17px; }
 .e3d-h:focus-visible { outline: 2px solid var(--p-500); outline-offset: -4px; }
 .e3d-c, .e3d-in { position: absolute; left: 0; top: 0; height: 28px; min-height: 0; padding: 0 8px; border-radius: 7px; font: 650 13px var(--font); font-variant-numeric: tabular-nums; pointer-events: auto; will-change: transform; transition: none; }
 .e3d-c { background: #fff; border: 1.5px solid var(--cu-600); color: #7A3B14; box-shadow: var(--sh-2); }
@@ -810,6 +810,21 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .e3d-pad .keys button { min-height: 46px; font-size: 19px; font-weight: 600; background: var(--surface-2); }
 .e3d-pad > button { width: 100%; min-height: 46px; margin-top: 8px; }
 .e3d.typing:has(.e3d-pad:not([hidden])) .e3d-bar { display: none; }
+.e3d-h.turn::before { width: 26px; height: 26px; }
+.e3d-h.turn .ic { position: relative; color: #7A3B14; }
+.e3d-c.ww, .e3d-c.wh { border-color: var(--cu-600); color: #7A3B14; }
+.e3d-c.wi, .e3d-c.wo { border-color: var(--p-300); color: var(--p-700); }
+.e3d-c.wa { background: var(--p-900); border-color: var(--p-900); color: #fff; }
+.e3d-c.on { background: var(--cu-600); color: #fff; border-color: var(--cu-600); }
+.e3d-door button.go { background: var(--cu-600); border-color: var(--cu-600); color: #fff; }
+.e3d-door button.go:hover { background: var(--cu-600); filter: brightness(1.08); }
+.e3d-h .ic { position: absolute !important; left: 50%; top: 50%; translate: -50% -50%; }
+.w3d.dragging .e3d-bar, .w3d.dragging .wa { display: none; }
+.e3d-door { margin-top: 6px; gap: 6px; }
+.e3d-door button { flex: 1; border-color: var(--line); font-size: 13px; white-space: nowrap; }
+.ws-move { width: 100%; margin-bottom: 12px; }
+.wh { cursor: grab; }
+.wh-r { cursor: alias; }
 .ws-add3d { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .ws-add3d button { flex-direction: column; gap: 4px; min-height: 58px; padding: 6px 2px; font-size: 12px; }
 .editing .v3d-badge, .editing .dim-chip.show { display: none; }
