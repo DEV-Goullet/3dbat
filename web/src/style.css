@@ -470,7 +470,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .plan-ctrl { right: 14px; top: 14px; }
   .plan-ctrl button { width: 34px; height: 34px; }
   .view3d { margin: 8px; }
-  .v3d-badge { top: 14px; bottom: auto; right: 14px; }
+  .v3d-badge { top: 14px; bottom: auto; left: 14px; right: auto; max-width: calc(100% - 28px); }
   .v3d-split .lb { bottom: auto; top: 14px; }
   .v3d-bar { top: auto; bottom: 14px; left: 14px; right: 14px; transform: none; max-width: none; justify-content: flex-start; }
   .v3d-bar button { font-size: 12.5px; padding: 0 9px; }
