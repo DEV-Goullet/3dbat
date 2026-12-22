@@ -92,9 +92,33 @@ for (const s of sizes) {
     for (let fy = 0.35; fy < 0.75 && !open; fy += 0.05) for (let fx = 0.3; fx < 0.7 && !open; fx += 0.05) {
       await pg.mouse.click(bb.x + bb.width * fx, bb.y + bb.height * fy); await wait(120)
       open = await pg.evaluate(() => document.querySelector('#wallSheet')?.classList.contains('show'))
+      // une ouverture touchée au passage : on la relâche et on reprend la vue de départ
+      if (!open) await pg.evaluate(() => { const v = window.__v3d; if (window.__edit3d?.active) { v.onOpPick(null); v.show(v.project, true) } })
     }
     if (!open) problems.push(`${s} : la fiche du mur ne s'ouvre pas en touchant un mur`)
     else { await shot('10b-3d-fiche-mur'); await click('#wallSheet .ws-x') }
+  }
+  // correction d'une fenêtre en 3D : tirer un bord, taper une largeur, annuler
+  {
+    const largeur = () => pg.evaluate(() => { const v = window.__v3d, id = window.__qaWin; return v.project.rooms.flatMap((r) => r.windows).find((w) => w.id === id)?.width })
+    await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true); window.__qaWin = v.project.rooms.find((r) => r.name === 'Chambre 1').windows[0].id; v.onOpPick(window.__qaWin) })
+    await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200); await shot('10d-3d-fenetre')
+    const w0 = await largeur(), hb = await (await pg.$('.e3d-h.s1')).boundingBox()
+    await pg.mouse.move(hb.x + 22, hb.y + 22); await pg.mouse.down(); await pg.mouse.move(hb.x + 62, hb.y + 22, { steps: 5 }); await wait(200)
+    await shot('10e-3d-fenetre-tiree'); await pg.mouse.up(); await wait(300)
+    const w1 = await largeur()
+    if (!(w1 > w0 + 0.03)) problems.push(`${s} : tirer le bord d'une fenêtre ne l'élargit pas (${w0} puis ${w1})`)
+    await click('.e3d-c.w'); await wait(200)
+    if (await pg.$('.e3d-in')) { await pg.keyboard.type('95'); await shot('10f-3d-mesure'); await pg.keyboard.press('Enter') }
+    else { for (const k of ['9', '5']) await click(`.e3d-pad [data-n="${k}"]`); await shot('10f-3d-mesure'); await click('.e3d-pad [data-n="ok"]') }
+    await wait(300)
+    const w2 = await largeur()
+    if (Math.abs(w2 - 0.95) > 1e-6) problems.push(`${s} : largeur tapée 95 cm, obtenue ${w2}`)
+    await click('.e3d-bar [data-a="undo"]'); await wait(200); await click('.e3d-bar [data-a="undo"]'); await wait(300)
+    const w3 = await largeur()
+    if (Math.abs(w3 - w0) > 1e-6) problems.push(`${s} : annuler ne rend pas la largeur de départ (${w0} puis ${w3})`)
+    await click('.e3d-bar [data-a="ok"]'); await wait(200)
+    if (await pg.evaluate(() => window.__edit3d.active)) problems.push(`${s} : OK ne ferme pas la correction`)
   }
   await click('#v3dTop'); await shot('10c-3d-dessus'); await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true) })
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')

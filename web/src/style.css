@@ -762,3 +762,70 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 @container plan (max-width: 460px) { .plan-ctrl { gap: 0; } .plan-ctrl button, .plan-ctrl button.lay { width: 30px; } .plan-ctrl .sep { margin: 0 2px; } }
 @container vue3d (max-width: 600px) { .v3d-bar { gap: 0; } .v3d-bar button { width: 30px; } .v3d-bar .sep { margin: 0 2px; } .wall-sheet { width: auto; left: 21px; } }
 @media (max-width: 1320px) { .sync { display: none; } }
+
+/* ---- Correction en 3D : poignées et cotes ---- */
+.e3d { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
+.e3d[hidden], .e3d.away, .e3d-bubble[hidden], .e3d-pad[hidden] { display: none; }
+.e3d-h { position: absolute; left: 0; top: 0; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; pointer-events: auto; touch-action: none; cursor: grab; will-change: transform; transition: none; }
+.e3d-h:hover, .e3d-h:active { background: transparent; border: 0; }
+.e3d-h.off { display: none; }
+.e3d-h::before { content: ''; position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #fff; border: 3px solid var(--cu-600); box-shadow: 0 1px 5px rgba(7, 31, 36, .4); transition: scale .12s; }
+.e3d-h:hover::before, .e3d-h.on::before { scale: 1.2; background: var(--cu-100); }
+.e3d-h.move::before { width: 30px; height: 30px; margin: -15px 0 0 -15px; background: var(--cu-600); border: 2px solid #fff; }
+.e3d-h.move .ic { position: relative; color: #fff; }
+.e3d-h.d::before { border-radius: 5px; border-color: var(--p-600); rotate: 45deg; width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; }
+.e3d-h:focus-visible { outline: 2px solid var(--p-500); outline-offset: -4px; }
+.e3d-c, .e3d-in { position: absolute; left: 0; top: 0; height: 28px; min-height: 0; padding: 0 8px; border-radius: 7px; font: 650 13px var(--font); font-variant-numeric: tabular-nums; pointer-events: auto; will-change: transform; transition: none; }
+.e3d-c { background: #fff; border: 1.5px solid var(--cu-600); color: #7A3B14; box-shadow: var(--sh-2); }
+.e3d-c::after { content: ''; position: absolute; inset: -8px -4px; }
+.e3d-c.l, .e3d-c.r, .e3d-c.b { border-color: var(--p-300); color: var(--p-700); }
+.e3d-c.d { border-color: var(--p-600); color: var(--p-700); }
+.e3d-c:hover { background: var(--cu-100); border-color: var(--cu-600); }
+.e3d-c:active, .e3d-h:active { transform: none; }
+.e3d-c.on { background: var(--cu-600); color: #fff; border-color: var(--cu-600); }
+.e3d.dragging .e3d-c, .e3d.dragging .e3d-h:not(.on) { pointer-events: none; }
+.e3d.dragging .e3d-c.l, .e3d.dragging .e3d-c.r { opacity: .85; }
+.e3d input.e3d-in { width: 84px; min-height: 32px; height: 32px; text-align: center; border: 2px solid var(--cu-600); background: #fff; color: var(--ink); z-index: 2; }
+.e3d-bubble { position: absolute; width: max-content; left: 0; top: 0; padding: 6px 11px; border-radius: 9px; background: var(--p-900); color: #fff; font: 600 13px var(--font); white-space: nowrap; box-shadow: var(--sh-2); font-variant-numeric: tabular-nums; z-index: 3; }
+.e3d-bubble.stop { background: var(--danger); }
+.e3d-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 20px); padding: 8px 10px; border-radius: 14px; background: rgba(255,255,255,.97); border: 1px solid var(--line); box-shadow: var(--sh-3); pointer-events: auto; }
+.e3d-row { display: flex; align-items: center; gap: 4px; }
+.e3d-row button { min-height: 40px; min-width: 40px; padding: 0 9px; border-color: transparent; background: transparent; }
+.e3d-row button:hover { background: var(--p-50); }
+.e3d-row button.danger { color: var(--danger); }
+.e3d-row button.primary { background: linear-gradient(180deg, var(--p-600), var(--p-700)); color: #fff; padding: 0 14px; margin-left: 4px; }
+.e3d-row [data-a="zoom"] { display: none; }
+.e3d.tight .e3d-row [data-a="zoom"] { display: inline-flex; }
+.e3d-name { display: flex; align-items: center; gap: 7px; font-weight: 650; min-width: 0; margin-right: 6px; }
+.e3d-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.e3d-kind { min-height: 36px; font-weight: 600; max-width: 130px; }
+.e3d-msg { margin: 5px 4px 0; font-size: 12.5px; color: var(--ink-2); text-align: center; }
+.e3d-msg.warn { color: var(--danger); font-weight: 600; }
+.e3d-pad { position: absolute; right: 14px; bottom: 14px; width: 250px; padding: 12px; border-radius: 16px; background: #fff; border: 1px solid var(--line); box-shadow: var(--sh-3); pointer-events: auto; z-index: 4; touch-action: manipulation; }
+.e3d-pad .pad-top { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
+.e3d-pad output { flex: 1; text-align: right; font: 700 19px var(--font); color: var(--ink); white-space: nowrap; }
+.e3d-pad output.old { color: var(--ink-3); }
+.e3d-pad .pad-top button { width: 34px; padding: 0; min-height: 34px; border-color: transparent; }
+.e3d-pad .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.e3d-pad .keys button { min-height: 46px; font-size: 19px; font-weight: 600; background: var(--surface-2); }
+.e3d-pad > button { width: 100%; min-height: 46px; margin-top: 8px; }
+.e3d.typing:has(.e3d-pad:not([hidden])) .e3d-bar { display: none; }
+.ws-add3d { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.ws-add3d button { flex-direction: column; gap: 4px; min-height: 58px; padding: 6px 2px; font-size: 12px; }
+.editing .v3d-badge, .editing .dim-chip.show { display: none; }
+.editing .labels3d * { visibility: hidden !important; }
+@media (max-width: 760px) {
+  .editing .v3d-bar { display: none; }
+  .e3d-bar { width: calc(100% - 20px); }
+  .e3d-row { gap: 0; }
+  .e3d-row [data-a="undo"] { margin-left: auto; }
+  .e3d-name { margin-right: 0; }
+  .e3d-name > .ic { display: none; }
+  .e3d-name b { max-width: 104px; font-size: 13px; line-height: 1.15; white-space: normal; }
+  .e3d-row [data-a="zoom"] span { display: none; }
+  .e3d.tight .e3d-row [data-a="zoom"], .e3d.tight .e3d-row [data-a="ok"] { padding: 0 10px; }
+  .e3d.tight .e3d-kind { max-width: 88px; }
+  .e3d-kind { max-width: 104px; padding: 0 4px; }
+  .e3d-pad { left: 50%; right: auto; transform: translateX(-50%); bottom: 8px; width: min(320px, calc(100% - 16px)); padding: 10px; }
+  .e3d-pad .keys button, .e3d-pad > button { min-height: 42px; }
+}
