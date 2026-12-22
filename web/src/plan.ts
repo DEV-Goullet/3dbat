@@ -1,7 +1,7 @@
 import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './types'
 import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
-import { planSvg, sectionMarkSvg, dimSvg, fm } from './drawing'
+import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { adoptObject } from './objects'
 import { nearestWall, wallFrames, floorLevel } from './arch'
@@ -81,14 +81,26 @@ export class PlanEditor {
   fit() {
     const p = this.project()
     if (!p) return
-    const b = p.rooms.length ? bounds(p) : { minX: -1, minZ: -1, maxX: 10, maxZ: 7 }
-    const m = 2
-    const w = b.maxX - b.minX + 2 * m, h = b.maxZ - b.minZ + 2 * m
-    const r = this.host.clientWidth / Math.max(1, this.host.clientHeight)
-    const W = Math.max(w, h * r), H = W / r
-    this.vb = { x: b.minX - m - (W - w) / 2, y: b.minZ - m - (H - h) / 2, w: W, h: H }
+    const cw = Math.max(1, this.host.clientWidth), ch = Math.max(1, this.host.clientHeight)
+    // la barre d'outils flotte sur le haut du plan : on cadre en dessous
+    const bar = this.host.parentElement?.querySelector('.plan-ctrl')?.getBoundingClientRect()
+    const top = bar?.height ? Math.min(ch * 0.3, Math.max(0, bar.bottom - this.host.getBoundingClientRect().top)) : 0
+    const r = cw / (ch - top)
+    let b = p.rooms.length ? bounds(p) : { minX: -1, minZ: -1, maxX: 10, maxZ: 7 }
+    let W = Math.max(b.maxX - b.minX + 4, (b.maxZ - b.minZ + 4) * r)
+    // la taille des cotes dépend du zoom, et le zoom des cotes : deux passes suffisent
+    if (p.rooms.length) for (let i = 0; i < 3; i++) {
+      const q = planBox(p, this.textSize(W))
+      b = { minX: q.x, minZ: q.y, maxX: q.x + q.w, maxZ: q.y + q.h }
+      W = Math.max(q.w, q.h * r)
+    }
+    const H = (W / cw) * ch, pad = (W / cw) * top
+    this.vb = { x: (b.minX + b.maxX - W) / 2, y: (b.minZ + b.maxZ - (H - pad)) / 2 - pad, w: W, h: H }
     this.render()
   }
+
+  /** Taille de texte relative au zoom, avec un minimum lisible sur téléphone. */
+  private textSize(w: number) { return Math.max(w / 75, (w / Math.max(1, this.host.clientWidth)) * 9.5) }
 
   setTool(t: Tool) {
     this.tool = t
@@ -470,7 +482,7 @@ export class PlanEditor {
     this.svg.innerHTML = ''
     this.applyViewBox()
     if (!p) return
-    const fs = this.vb.w / 75 // taille de texte relative au zoom
+    const fs = this.textSize(this.vb.w)
     const archi = this.activeLayer === 'archi'
     const layerOpacity = (l: LayerKind) => (archi || this.activeLayer === l ? 1 : 0.25)
     const layerShown = (l: LayerKind) => this.showLayer[l]

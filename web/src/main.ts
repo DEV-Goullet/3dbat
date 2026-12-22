@@ -1152,7 +1152,9 @@ function renderSections() {
     persist(); renderSections()
   }
   const ab = archBounds(p)
-  const fs = Math.min(0.3, Math.max(0.13, Math.max(ab.maxX - ab.minX, ab.maxZ - ab.minZ) / 75))
+  // texte plus grand sur téléphone, où tout le dessin tient sur quelques centimètres
+  const small = host.clientWidth < 600
+  const fs = Math.min(small ? 0.6 : 0.3, Math.max(0.13, Math.max(ab.maxX - ab.minX, ab.maxZ - ab.minZ) / (small ? 32 : 75)))
   const pb = list.querySelector<HTMLButtonElement>('#secPrint')
   if (elevFrame) {
     const title = elevationTitle(p, elevFrame)
