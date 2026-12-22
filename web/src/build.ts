@@ -78,14 +78,14 @@ function carve(p: Project, id: string, s0: number, s1: number, keep = false): st
 
 interface Facing { g: WallFrame; s0: number; s1: number; gap: number }
 /** Autres faces de la cloison devant la portion [s0, s1], même un peu de travers. */
-function facing(p: Project, f: WallFrame, s0: number, s1: number): Facing[] {
+function facing(p: Project, f: WallFrame, s0: number, s1: number, least = 0.02): Facing[] {
   if (f.w.free) return []
   return wallFrames(p).flatMap((g) => {
     if (g.i === f.i || g.w.free || Math.abs(dot(g.u, f.u)) < 0.99 || dot(g.n, f.n) > -0.9) return []
     const da = dot(sub(g.a, f.a), f.n), db = dot(sub(g.b, f.a), f.n), gap = (da + db) / 2
     if (gap < -0.1 || gap > 0.6) return []
     const a = dot(sub(g.a, f.a), f.u), b = dot(sub(g.b, f.a), f.u), lo = Math.max(s0, Math.min(a, b)), hi = Math.min(s1, Math.max(a, b))
-    return hi - lo < 0.02 ? [] : [{ g, s0: lo, s1: hi, gap: Math.max(0, gap) }]
+    return hi - lo < least ? [] : [{ g, s0: lo, s1: hi, gap: Math.max(0, gap) }]
   })
 }
 
@@ -142,23 +142,24 @@ export function removePart(p: Project, id: string, s0: number, s1: number): Done
   if (!r.ok) restore(p, save)
   return r
 }
-function takeOut(p: Project, id: string, s0: number, s1: number): Done {
+function takeOut(p: Project, id: string, s0: number, s1: number, bare = false): Done {
   let f = frame(p, id)
   if (!f) return { ok: false, why: 'Mur introuvable' }
   if (s0 < MIN) s0 = 0
   if (s1 > f.L - MIN) s1 = f.L
-  if (s1 - s0 < 0.02) return { ok: false, why: 'Partie trop petite' }
+  if (s1 - s0 < (bare ? 0.001 : 0.02)) return { ok: false, why: 'Partie trop petite' }
   // les petits murs parasites des coins retirés partent avec : le coin est d'abord refermé
+  // (sauf si on raccourcit seulement le mur : rien d'autre ne doit changer)
   const tips = [s0 === 0 ? f.a : null, s1 === f.L ? f.b : null], from = add(f.a, f.u, s0), to = add(f.a, f.u, s1)
   const ids = [id, ...facing(p, f, s0, s1).map((x) => x.g.w.id)]
-  for (const k of strayWalls(p)) {
+  if (!bare) for (const k of strayWalls(p)) {
     const w = frame(p, k)
     if (w && !ids.includes(k) && tips.some((t) => t && ids.some((x) => { const g = frame(p, x); return g && g.i === w.i && [g.a, g.b].some((q) => dist(q, t) < 0.5 && (dist(q, w.a) < 0.03 || dist(q, w.b) < 0.03)) }))) absorb(p, k, true)
   }
   f = frame(p, id)
   if (!f) return { ok: false, why: 'Mur introuvable' }
   s0 = tips[0] ? 0 : dot(sub(from, f.a), f.u); s1 = tips[1] ? f.L : dot(sub(to, f.a), f.u)
-  const L = f.L, faces = facing(p, f, s0, s1).map((x) => {
+  const L = f.L, faces = facing(p, f, s0, s1, bare ? 0.001 : 0.02).map((x) => {
     // au bout du mur, l'autre face part entière même si elle dépasse un peu
     const ga = dot(sub(x.g.a, f!.a), f!.u), gb = dot(sub(x.g.b, f!.a), f!.u), lo = Math.min(ga, gb), hi = Math.max(ga, gb)
     return { ...x, s0: s0 === 0 && lo < 0 && lo > -SMALL ? lo : x.s0, s1: s1 === L && hi > L && hi < L + SMALL ? hi : x.s1 }
@@ -189,9 +190,47 @@ function takeOut(p: Project, id: string, s0: number, s1: number): Done {
     pushFloor(p.rooms[x.g.i], x.g, Math.min(a, b), Math.max(a, b), x.gap / 2)
     if (!done.has(x.g)) { done.add(x.g); carve(p, x.g.w.id, Math.min(a, b), Math.max(a, b)) }
   }
+  // le même mur enregistré une deuxième fois dans une autre pièce part aussi
+  for (const k of copiesOf(p, id)) {
+    const g = frame(p, k)
+    if (!g || done.has(g)) continue
+    const a = dot(sub(add(f.a, f.u, s0 === 0 ? -SMALL : s0), g.a), g.u), b = dot(sub(add(f.a, f.u, s1 === L ? L + SMALL : s1), g.a), g.u), lo = Math.max(0, Math.min(a, b)), hi = Math.min(g.L, Math.max(a, b))
+    if (hi - lo > 0.001) { ensureFloor(p, p.rooms[g.i]); carve(p, k, lo, hi) }
+  }
   const rest = carve(p, id, s0, s1)
   for (const j of joints) j()
   return { ok: true, id: rest[0] ?? null, gone: { ops: before - count(), eqs } }
+}
+
+/** Le même mur, vu du même côté, enregistré aussi dans une autre pièce (deux scans qui se recouvrent). */
+export function copiesOf(p: Project, id: string): string[] {
+  const f = frame(p, id)
+  if (!f || f.w.free) return []
+  return wallFrames(p).filter((g) => {
+    if (g.i === f.i || g.w.free || dot(g.n, f.n) < 0.995) return false
+    const da = dot(sub(g.a, f.a), f.n), db = dot(sub(g.b, f.a), f.n)
+    if (Math.max(Math.abs(da), Math.abs(db)) > 0.08) return false
+    const a = dot(sub(g.a, f.a), f.u), b = dot(sub(g.b, f.a), f.u)
+    return Math.min(f.L, Math.max(a, b)) - Math.max(0, Math.min(a, b)) > 0.5 * Math.min(f.L, g.L)
+  }).map((g) => g.w.id)
+}
+
+/** Raccourcit un bout de d mètres, sans dépasser une ouverture ; les autres murs ne bougent pas. */
+export function cutEnd(p: Project, id: string, e: 0 | 1, d: number): { d: number; eqs: number; limit: string | null } {
+  const f = frame(p, id)
+  if (!f || d < 0.001) return { d: 0, eqs: 0, limit: null }
+  let limit: string | null = null
+  const range = () => (e ? [f.L - d, f.L] : [0, d])
+  const copies = copiesOf(p, id).map((k) => frame(p, k)!), sides = [f, ...facing(p, f, ...(range() as [number, number]), 0.001).map((x) => x.g), ...copies]
+  for (const g of sides) for (const { o } of opsOn(p.rooms[g.i], g)) {
+    const s = dot(sub({ x: o.transform[12], z: o.transform[14] }, f.a), f.u), lo = s - o.width / 2, hi = s + o.width / 2, [a, b] = range()
+    if (hi < a + 0.001 || lo > b - 0.001) continue
+    d = Math.max(0, e ? f.L - hi : lo)
+    limit = `Bloqué par ${o.category === 'door' ? 'une porte' : o.category === 'window' ? 'une fenêtre' : p.openingProps?.[o.id]?.posts ? 'une claustra' : 'une baie'}`
+  }
+  if (d < 0.001) return { d: 0, eqs: 0, limit }
+  const [a, b] = range(), r = takeOut(p, id, a, b, true)
+  return r.ok ? { d, eqs: r.gone.eqs, limit } : { d: 0, eqs: 0, limit: r.why }
 }
 
 /** Coupe le mur aux deux limites sans rien retirer ; renvoie la partie du milieu, qui se déplace alors seule. */

@@ -145,6 +145,23 @@ for (const s of sizes) {
     if (await pg.$('.w3d [data-a="straight"]')) problems.push(`${s} : « Redresser » laisse la cloison de travers`)
     for (let i = 0; i < 3; i++) { await click('.w3d [data-a="undo"]'); await wait(250) }
     if ((await etat()) !== m0) problems.push(`${s} : annuler ne remet pas la cloison en place`)
+    // un bout tiré : seul, puis avec ses voisins ; vers le milieu du mur pour le raccourcir
+    const murs = () => pg.evaluate(() => Object.fromEntries(window.__v3d.project.rooms.flatMap((r) => r.walls.map((w) => [w.id, [w.transform[12], w.transform[14], w.width].map((v) => +v.toFixed(3)).join()]))))
+    const loin = (a, b) => Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k])
+    const bout = async (nom) => {
+      const vu = async (h) => { const e = await pg.$(`.e3d-h[data-w="${h}"]`); return (await e.evaluate((x) => x.style.visibility !== 'hidden')) ? e.boundingBox() : null }
+      const a = await vu('e0') ?? await vu('r0'), h = (await vu('e1')) ? 'e1' : 'e0', b = await vu(h), c = h === 'e1' ? a : await vu('m')
+      if (b && c) await tirer(h, (c.x - b.x) * 0.15, (c.y - b.y) * 0.15, nom)
+    }
+    const avant = await murs()
+    await bout('10i2-3d-mur-seul')
+    const seul = loin(avant, await murs())
+    if (!seul.length || seul.length > 3) problems.push(`${s} : « Ce mur seul » change ${seul.length} murs`)
+    await click('.w3d [data-a="undo"]'); await wait(300); await click('.w3d [data-mode="0"]'); await wait(200)
+    await bout('10i3-3d-mur-voisins')
+    if (loin(avant, await murs()).length <= seul.length) problems.push(`${s} : « Avec ses voisins » n'emmène pas les murs voisins`)
+    await click('.w3d [data-a="undo"]'); await wait(300); await click('.w3d [data-mode="1"]'); await wait(200)
+    if (loin(avant, await murs()).length) problems.push(`${s} : annuler ne remet pas le mur raccourci`)
     await click('.w3d [data-a="ok"]'); await wait(200)
   }
   // murs : partie supprimée puis annulée, cloison ajoutée et raccordée (la pièce se partage), mur supprimé puis annulé

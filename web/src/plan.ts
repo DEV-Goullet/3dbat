@@ -6,9 +6,9 @@ import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, removeElement } from './edit'
-import { dragWall, resetWall, wallDims, wallTarget, type WallHandle, type WallTarget } from './walls'
+import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
-import { nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
+import { nearestWall, wallFrames, wallPieces, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
 
 export type Tool =
   | { kind: 'select' }
@@ -315,7 +315,7 @@ export class PlanEditor {
     this.lastAt = w
     // poignées du mur choisi
     const wh = (e.target as Element).closest('[data-wh]')?.getAttribute('data-wh') as WallHandle | undefined
-    const wt = wh && this.selected ? wallTarget(p, this.selected) : null
+    const wt = wh && this.selected ? wallTarget(p, this.selected, wallMode.alone) : null
     if (wh && wt) {
       this.wall = { t: wt, h: wh, from: w, text: '', stop: false, moved: false }
       this.svg.setPointerCapture(e.pointerId)
@@ -324,7 +324,7 @@ export class PlanEditor {
     // sélection / déplacement
     const target = (e.target as Element).closest('[data-id]')
     if (target) {
-      const id = target.getAttribute('data-id')!
+      const id = this.wallUnder(p, target, w, e.pointerType === 'mouse') ?? target.getAttribute('data-id')!
       const eq = p.equipments?.find((x) => x.id === id)
       const fu = p.furniture?.find((x) => x.id === id)
       const ph = p.photos?.find((x) => x.id === id)
@@ -336,10 +336,24 @@ export class PlanEditor {
         this.svg.setPointerCapture(e.pointerId)
         return
       }
-      if (!target.classList.contains('room')) return
+      if (!target.classList.contains('room') || id !== target.getAttribute('data-id')) return
     } else this.select(null)
     this.pan = { sx: e.clientX, sy: e.clientY, vx: this.vb.x, vy: this.vb.y }
     this.svg.setPointerCapture(e.pointerId)
+  }
+
+  /** Mur visé quand un trait de coupe, un meuble ou un sol passe dessus ou juste à côté. */
+  private wallUnder(p: Project, target: Element, q: P2, mouse: boolean): string | null {
+    const cut = target.classList.contains('secmark')
+    if (this.activeLayer !== 'archi' || (target.classList.contains('furn') && target.getAttribute('data-id') === this.selected) || (!cut && !target.matches('.furn, .room'))) return null
+    const tol = (mouse ? 0 : cut ? 9 : 4) * (this.vb.w / Math.max(1, this.svg.clientWidth))
+    let best: string | null = null, bd = tol
+    for (const k of wallPieces(p)) {
+      const s = (q.x - k.a.x) * k.u.x + (q.z - k.a.z) * k.u.z, n = (q.x - k.a.x) * k.n.x + (q.z - k.a.z) * k.n.z
+      const d = Math.max(k.s0 - s, s - k.s1, k.off0 - n, n - k.off1, 0)
+      if (d <= bd) { bd = d; best = k.wallId }
+    }
+    return best
   }
 
   private move(e: PointerEvent) {
@@ -451,7 +465,7 @@ export class PlanEditor {
     const r = dragWall(p, g.t, g.h, v, Math.min(0.08, 9 * k)), t = wallTarget(p, g.t.id), D = t && wallDims(t)
     const deg = (x: number) => (Math.round(x * 10) / 10).toLocaleString('fr-FR')
     const main = g.h === 'm' ? `${Math.round(Math.abs(r.pose.d) * 100)} cm` : !D ? '' : g.h[0] === 'e' ? `${fm(D.w!)} m` : D.a === null ? '' : `${deg(D.a)}° de travers`
-    g.text = [main, r.limit ?? r.label].filter(Boolean).join(' · ')
+    g.text = [main, r.limit ?? r.label ?? carriedText(p, g.t)].filter(Boolean).join(' · ')
     g.stop = !!r.limit
     this.render()
     this.onDrag()
@@ -468,6 +482,8 @@ export class PlanEditor {
     const g = el('g', { class: 'wall-handles' }, this.svg)
     const at = (s: number) => ({ x: f.a.x + f.u.x * s, z: f.a.z + f.u.z * s })
     const deg = (Math.atan2(f.u.z, f.u.x) * 180) / Math.PI
+    // pendant le geste : les autres murs qui bougent, en orange
+    if (this.wall?.moved) for (const k of carried(p, this.wall.t)) el('path', { d: `M ${k.a.x} ${k.a.z} L ${k.b.x} ${k.b.z}`, stroke: '#E0862C', 'stroke-width': 6 * px, 'stroke-linecap': 'round', 'pointer-events': 'none' }, g)
     const knob = (h: WallHandle, q: P2, label: string, draw: (k: Element) => void) => {
       const k = el('g', { 'data-wh': h, transform: `translate(${q.x} ${q.z})`, class: `wh wh-${h[0]}` }, g)
       el('title', {}, k).textContent = label
@@ -641,6 +657,18 @@ export class PlanEditor {
     for (const n of p.networks) for (const pt of n.points) if (pt.eq === id) delete pt.eq
     this.select(null)
     this.changed()
+  }
+
+  /** Remonte le plan si la fiche posée en bas de l'écran cache le mur choisi (top : haut de la fiche à l'écran). */
+  keepWallAbove(id: string, top: number) {
+    const p = this.project(), f = p && wallFrames(p).find((x) => x.w.id === id)
+    if (!f || !this.svg) return
+    const b = this.svg.getBoundingClientRect(), k = this.vb.w / Math.max(1, b.width), y0 = Math.min(f.a.z, f.b.z), y1 = Math.max(f.a.z, f.b.z)
+    // sous la barre d'outils en haut, au-dessus de la fiche en bas
+    const lo = this.vb.y + 92 * k, hi = this.vb.y + (top - b.top - 40) * k
+    if (hi <= lo || y1 <= hi) return
+    this.vb.y += y1 - y0 < hi - lo ? y1 - hi : (y0 + y1) / 2 - (lo + hi) / 2
+    this.render()
   }
 
   private applyViewBox() {
