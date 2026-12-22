@@ -48,8 +48,8 @@ struct Scene1: View {
       }.ignoresSafeArea()
       ReticleHUD(state: state, liveDistance: s.d).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea().allowsHitTesting(false)
       VStack {
-        HStack { Button("Fermer") {}.buttonStyle(.bordered); Spacer() }.padding()
-        Text(s.msg).font(.headline).padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        HStack { Button {} label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }.buttonStyle(.candySky); Spacer() }.padding()
+        Text(s.msg).font(.headline).foregroundStyle(Theme.skyInk).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal)
         Spacer()
         HStack(spacing: 16) {
           Button("Effacer") {}.buttonStyle(.candySky)
