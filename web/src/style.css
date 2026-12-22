@@ -53,6 +53,7 @@ input[type="range"] { accent-color: var(--p-600); width: 100%; }
 .proj select:hover { background: rgba(255,255,255,.13); }
 .proj select option { color: var(--ink); }
 .proj .ic { position: absolute; right: 10px; pointer-events: none; opacity: .7; }
+.proj:not(:has(option)) { display: none; }
 .actions { display: flex; gap: 6px; align-items: center; }
 .top .btn.ghost { background: transparent; border-color: transparent; color: rgba(255,255,255,.82); }
 .top .btn.ghost:hover { background: rgba(255,255,255,.1); color: #fff; }
