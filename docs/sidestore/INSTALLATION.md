@@ -55,21 +55,24 @@ WireGuard activé, ouvrir SideStore (autoriser réseau local et notifications), 
 5. Fermer SideStore complètement (balayage vers le haut dans le sélecteur d'apps) et le rouvrir.
 6. Settings > Health Check : tout doit être vert. Settings > « Connection Configuration » : « Reachable » = « Yes ».
 
-## Étape 5 : créer le groupe d'apps (site Apple Developer, sur le PC)
-
-Sur https://developer.apple.com/account, avec l'Apple ID secondaire. Le Team ID est le suffixe de l'identifiant de SideStore (par exemple `com.SideStore.SideStore.XZ292F9ZUA`).
-
-1. Certificates, Identifiers & Profiles > Identifiers > « + » > App Groups > identifiant `group.com.SideStore.SideStore.<Team ID>`.
-2. Identifiers > l'App ID `com.SideStore.SideStore.<Team ID>` > cocher « App Groups » > « Configure » > choisir le groupe > « Save ».
-
-## Étape 6 : se connecter dans SideStore
+## Étape 5 : se connecter dans SideStore
 
 1. Wi-Fi, WireGuard, Health Check vert.
 2. Settings > se connecter avec l'Apple ID, une seule fois, code de validation si demandé.
 3. Si SideStore propose de révoquer l'ancien certificat : « Revoke ». Si l'écran « Resign SideStore » apparaît : « Revoke and Resign Now », jamais « Resign Later ».
-4. Ne pas fermer SideStore : enchaîner directement sur l'étape 7. (Si SideStore s'est fermé tout seul à l'étape 3, le rouvrir et se reconnecter une fois, 30 minutes plus tard si Apple répond 503.)
+4. À partir d'ici, ne plus fermer SideStore jusqu'à la fin de l'étape 7 : tant que le groupe d'apps manque, chaque réouverture efface le compte. (Si SideStore s'est fermé tout seul à l'étape 3, le rouvrir et se reconnecter une fois, 30 minutes plus tard si Apple répond 503.)
+
+## Étape 6 : créer le groupe d'apps, dans SideStore
+
+Toujours dans la même session de SideStore. Le Team ID est affiché en haut de Developer Portal. Si le groupe existe déjà et est associé (réinstallation), passer à l'étape 7.
+
+1. Settings > Developer Portal > App Groups > « + ».
+2. Name : « SideStore ». Identifiant : `group.com.SideStore.SideStore.<Team ID>` (effacer le préfixe `group.` déjà saisi pour ne pas le doubler). « Create ».
+3. Developer Portal > App IDs > SideStore > cocher le groupe dans « Associated App Groups » > « Save Group Associations ».
 
 ## Étape 7 : faire réinstaller SideStore par lui-même
+
+Toujours sans avoir fermé SideStore depuis l'étape 5.
 
 1. My Apps > « + » > choisir `SideStore.ipa` (Fichiers > Téléchargements). Il doit faire 27,8 Mo : si SideStore répond « Archive appears to be corrupt », le retélécharger dans Safari et recommencer.
 2. Question sur les extensions : « Remove App Extensions ».
@@ -125,6 +128,7 @@ Renouvellement (à constater, pas encore testé au 22/12) :
 - « Resign Later » après la révocation : SideStore passe en « REVOKED ».
 - Révoquer alors que « Reachable » est rouge : SideStore ne peut pas se re-signer.
 - Appui long dans My Apps sans groupe d'apps : plantage, compte perdu.
-- Créer le groupe sur le site Apple sans l'étape 7 : SideStore ne l'utilise pas.
+- Créer et associer le groupe sans l'étape 7 : SideStore ne l'utilise pas.
+- Créer le groupe sur developer.apple.com : un compte gratuit n'a pas accès à cette partie du site. Passer par Developer Portal dans SideStore.
 - Se reconnecter à chaque erreur 28 tant que le groupe manque : la session ne tient pas, et les essais répétés mènent au 503.
 - Raccourci « Refresh All Apps » seul, sans ouvrir SideStore avant : « DeviceEndpointNotInitialized ».
