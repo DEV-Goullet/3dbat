@@ -214,6 +214,15 @@ for (const s of sizes) {
     await shot('10n-3d-meuble-tire'); await pg.mouse.up(); await wait(300)
     const m1 = await meuble()
     if (!(m1.h > m0.h + 0.05) || Math.abs(m1.y + m1.h - m0.y - m0.h) > 1e-6) problems.push(`${s} : tirer le bas du meuble ne l'agrandit pas vers le bas`)
+    // monter : la position change, pas les dimensions
+    {
+      const l = await (await pg.$('.f3d .e3d-h.lift')).boundingBox()
+      await pg.mouse.move(l.x + 22, l.y + 22); await pg.mouse.down(); await pg.mouse.move(l.x + 22, l.y - 8, { steps: 5 }); await wait(250)
+      await shot('10n2-3d-meuble-monte'); await pg.mouse.up(); await wait(300)
+      const m = await meuble()
+      if (!(m.y > m1.y + 0.03) || Math.abs(m.h - m1.h) > 1e-6 || Math.abs(m.d - m1.d) > 1e-6) problems.push(`${s} : la poignée de hauteur ne monte pas le meuble (${JSON.stringify(m1)} puis ${JSON.stringify(m)})`)
+      await click('.f3d [data-a="undo"]'); await wait(250)
+    }
     await click('.f3d [data-a="column"]'); await calme(); await shot('10o-3d-colonne')
     const m2 = await meuble()
     if (m2.type !== 'oven_column' || m2.y !== 0 || Math.abs(m2.h - 2.15) > 1e-6) problems.push(`${s} : la colonne de fours n'est pas posée au sol à la hauteur du scan (${JSON.stringify(m2)})`)

@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import type { Furniture, Project } from './types'
 import type { Viewer3D } from './view3d'
 import { parseCm } from './edit3d'
-import { applyBox, boxOf, canBeColumn, columnNote, depthSide, dimsOfFurn, dragFace, furnAxes, handlesOfFurn, isHung, moveFurn, sameBox, setFurnDim, setFurnType, slideFurn, turnFurn, type FurnBox, type FurnDim, type FurnEdit, type FurnHandle } from './furnedit'
+import { applyBox, boxOf, canBeColumn, columnNote, depthSide, dimsOfFurn, dragFace, furnAxes, handlesOfFurn, isHung, liftFurn, moveFurn, sameBox, setFurnDim, setFurnType, slideFurn, turnFurn, type FurnBox, type FurnDim, type FurnEdit, type FurnHandle } from './furnedit'
 import { furnDef, furnOptions } from './furniture'
 import { ic } from './icons'
 import { numPad } from './numpad'
@@ -20,13 +20,13 @@ export interface Furn3DHooks {
   history(): { undo: boolean; redo: boolean }
 }
 
-const TITLE: Record<FurnHandle, string> = { s0: 'Tirer ce côté', s1: 'Tirer ce côté', y0: 'Tirer le bas', y1: 'Tirer le haut', d: 'Régler la profondeur', move: 'Déplacer' }
+const TITLE: Record<FurnHandle, string> = { s0: 'Tirer ce côté', s1: 'Tirer ce côté', y0: 'Tirer le bas', y1: 'Tirer le haut', d: 'Régler la profondeur', move: 'Déplacer', lift: 'Monter ou descendre' }
 const DIM_TITLE: Record<FurnDim, string> = { w: 'Largeur', h: 'Hauteur', d: 'Profondeur', b: 'Hauteur depuis le sol' }
-const DIM_OF: Record<Exclude<FurnHandle, 'move'>, FurnDim> = { s0: 'w', s1: 'w', y0: 'h', y1: 'h', d: 'd' }
+const DIM_OF: Record<Exclude<FurnHandle, 'move' | 'lift'>, FurnDim> = { s0: 'w', s1: 'w', y0: 'h', y1: 'h', d: 'd' }
 const nb = (v: number) => (Math.round(v * 1000) / 10).toLocaleString('fr-FR', { useGrouping: false })
 const coarse = () => matchMedia('(pointer: coarse)').matches
 
-interface Drag { h: FurnHandle; pid: number; x: number; y: number; cx: number; cy: number; from: FurnBox; ray0: THREE.Ray; origin: THREE.Vector3; pxm: number; hung: boolean; free: boolean; moved: boolean }
+interface Drag { h: FurnHandle; pid: number; x: number; y: number; cx: number; cy: number; from: FurnBox; ray0: THREE.Ray; origin: THREE.Vector3; pxm: number; hung: boolean; free: boolean; moved: boolean; flat: boolean; label: boolean }
 
 export class Furn3D {
   private p: Project | null = null
@@ -42,6 +42,8 @@ export class Furn3D {
   private last: FurnHandle | null = null
   /** La vue s'est déjà approchée de ce meuble. */
   private seen = false
+  /** Place de la poignée de hauteur autour de la croix, en pixels. */
+  private liftAt: [number, number] = [0, 0]
   private field: { k: FurnDim; text: string; input: HTMLInputElement | null } | null = null
   private note = { text: '', until: 0 }
 
@@ -53,13 +55,13 @@ export class Furn3D {
     this.bubble.hidden = true
     this.pad.className = 'e3d-pad'
     this.pad.hidden = true
-    for (const h of ['s0', 's1', 'y0', 'y1', 'd', 'move'] as FurnHandle[]) {
+    for (const h of ['s0', 's1', 'y0', 'y1', 'd', 'move', 'lift'] as FurnHandle[]) {
       const b = document.createElement('button')
       b.className = `e3d-h ${h}`
       b.dataset.h = h
       b.title = TITLE[h]
       b.setAttribute('aria-label', TITLE[h])
-      b.innerHTML = h === 'move' ? ic('move', 16) : ''
+      b.innerHTML = h === 'move' ? ic('move', 16) : h === 'lift' ? ic('updown', 17) : ''
       b.addEventListener('pointerdown', (e) => this.start(e, h))
       b.addEventListener('pointermove', (e) => this.moveTo(e))
       b.addEventListener('pointerup', (e) => { if (this.drag?.pid === e.pointerId) this.end() })
@@ -73,7 +75,12 @@ export class Furn3D {
       b.className = `e3d-c ${k}`
       b.dataset.k = k
       b.title = `${DIM_TITLE[k]} : toucher pour taper la mesure`
-      b.addEventListener('click', () => this.edit(k))
+      // la hauteur depuis le sol se tire comme la poignée « monter », ou se tape
+      if (k === 'b') {
+        b.title = 'Hauteur depuis le sol : tirer pour monter ou descendre, toucher pour taper'
+        b.addEventListener('pointerdown', (e) => this.start(e, 'lift', true))
+        b.addEventListener('click', (e) => { if (!e.detail) this.edit(k) })
+      } else b.addEventListener('click', () => this.edit(k))
       this.dims.set(k, b)
       this.root.append(b)
     }
@@ -92,7 +99,7 @@ export class Furn3D {
     this.p = p
     this.f = p?.furniture?.find((x) => x.id === id) ?? null
     this.root.hidden = !this.f
-    if (!again) { this.last = null; this.seen = false }
+    if (!again) { this.last = null; this.seen = false; this.liftAt = [0, 0] }
     if (!this.f) return
     const hs = handlesOfFurn(this.f)
     for (const [h, b] of this.knobs) b.classList.toggle('off', !hs.includes(h))
@@ -119,7 +126,7 @@ export class Furn3D {
       <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div><div class="e3d-row e3d-door">${acts}</div><p class="e3d-msg${msg ? ' info' : ''}"></p>`
     const b = this.bar.querySelector('b')
     if (b) b.textContent = f.label || furnDef(f.type).label
-    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? 'Tirez un rond, ou touchez une mesure pour la taper.'
+    this.bar.querySelector('.e3d-msg')!.textContent = msg ?? (f.type === 'rug' ? 'Tirez un rond, ou touchez une mesure pour la taper.' : 'Rond plein : déplacer. Rond blanc : redimensionner.')
     const sel = this.bar.querySelector<HTMLSelectElement>('.e3d-kind')
     if (sel) sel.onchange = () => this.retype(sel.value)
     const act: Record<string, () => void> = {
@@ -149,8 +156,12 @@ export class Furn3D {
     const f = this.f!, { u, v } = furnAxes(f.rot)
     return new THREE.Vector3(f.x + u.x * s + v.x * t, y, f.z + u.z * s + v.z * t)
   }
-  /** Meuble bas et large : la croix se pose sur le dessus. */
-  private flat() { const f = this.f!; return f.h < 0.75 && f.h < Math.max(f.d, 0.5) }
+  /** Meuble bas et large vu d'en haut : la croix se pose sur le dessus. */
+  private flat() {
+    if (this.drag) return this.drag.flat // les poignées ne sautent pas d'une face à l'autre pendant un geste
+    const f = this.f!, c = this.v.camera.position, over = c.y - (f.y ?? 0) - f.h
+    return f.h < 0.75 && f.h < Math.max(f.d, 0.5) && over * f.d > f.h * Math.hypot(c.x - f.x, c.z - f.z) * 0.8
+  }
   private front() { return depthSide(this.p!, this.f!) }
   private handlePos(h: FurnHandle) {
     const f = this.f!, y0 = f.y ?? 0, y1 = y0 + f.h, my = (y0 + y1) / 2, flat = this.flat(), t = (this.front() * f.d) / 2
@@ -181,15 +192,15 @@ export class Furn3D {
 
   // ---- gestes ----
 
-  private start(e: PointerEvent, h: FurnHandle) {
+  private start(e: PointerEvent, h: FurnHandle, label = false) {
     e.preventDefault(); e.stopPropagation()
     if (!this.f || !this.p || this.drag || (e.pointerType === 'mouse' && e.button)) return
     if (this.field) this.applyField()
     const origin = this.handlePos(h), dist = origin.distanceTo(this.v.camera.position)
     // mètres par pixel au niveau de la poignée
     const pxm = (2 * dist * Math.tan((this.v.camera.fov * Math.PI) / 360)) / Math.max(1, this.host.clientHeight)
-    this.drag = { h, pid: e.pointerId, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, from: boxOf(this.f), ray0: this.rayAt(e.clientX, e.clientY), origin, pxm, hung: isHung(this.p, this.f), free: false, moved: false }
-    this.last = h
+    this.drag = { h, pid: e.pointerId, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, from: boxOf(this.f), ray0: this.rayAt(e.clientX, e.clientY), origin, pxm, hung: isHung(this.p, this.f), free: false, moved: false, flat: this.flat(), label }
+    if (h !== 'lift') this.last = h
     const b = this.knobs.get(h)!
     try { b.setPointerCapture(e.pointerId) } catch { /* pointeur déjà relâché */ }
     b.focus({ preventScroll: true })
@@ -224,7 +235,10 @@ export class Furn3D {
     applyBox(f, d.from)
     const ray = this.rayAt(d.cx, d.cy), tol = d.free ? 0 : Math.min(0.06, d.pxm * 9)
     let r: FurnEdit | null = null
-    if (d.h !== 'move') {
+    if (d.h === 'lift') {
+      const by = this.along(this.axis('y'), ray)
+      if (Number.isFinite(by)) r = liftFurn(p, f, d.from, by, tol)
+    } else if (d.h !== 'move') {
       const by = this.along(this.axis(d.h === 'd' ? 't' : d.h[0] as 's' | 'y'), ray)
       if (Number.isFinite(by)) r = dragFace(p, f, d.from, d.h, by, tol)
     } else {
@@ -237,7 +251,7 @@ export class Furn3D {
     }
     applyBox(f, r ? r.box : now)
     if (!r) return
-    const text = d.h === 'move' ? (d.hung ? `À ${nb(f.y ?? 0)} cm du sol` : 'Déplacer') : `${DIM_TITLE[DIM_OF[d.h]]} ${nb(f[DIM_OF[d.h] as 'w'])} cm`
+    const text = d.h === 'move' || d.h === 'lift' ? (d.hung || d.h === 'lift' ? `À ${nb(f.y ?? 0)} cm du sol` : 'Déplacer') : `${{ w: 'Largeur', h: 'Hauteur du meuble', d: 'Profondeur' }[DIM_OF[d.h] as 'w']} ${nb(f[DIM_OF[d.h] as 'w'])} cm`
     this.bubble.textContent = [text, r.limit ?? r.note].filter(Boolean).join(' · ')
     this.bubble.classList.toggle('stop', !!r.limit)
     this.bubble.hidden = false
@@ -258,6 +272,7 @@ export class Furn3D {
     if (!d) return
     if (this.pending) { cancelAnimationFrame(this.pending); this.pending = 0; this.step() }
     this.stopDrag()
+    if (d.label && !d.moved) { this.edit('b'); return }
     if (!sameBox(d.from, boxOf(this.f!))) this.on.commit()
   }
   private cancel() {
@@ -278,7 +293,8 @@ export class Furn3D {
     // vers la droite de l'écran, quel que soit le côté d'où on regarde
     const flip = (k: 's' | 't') => (this.screen(o.clone().add(this.axis(k).multiplyScalar(0.1))).x < this.screen(o).x ? -1 : 1)
     let r: FurnEdit
-    if (h === 'move') {
+    if (h === 'lift') r = liftFurn(p, f, b, dir[1] * q, 0)
+    else if (h === 'move') {
       const { u, v } = furnAxes(f.rot), s = dir[0] * flip('s') * q
       r = isHung(p, f) ? slideFurn(p, f, b, s, dir[1] * q, 0, true) : moveFurn(p, f, b, u.x * s - v.x * dir[1] * q, u.z * s - v.z * dir[1] * q, 0, true)
     } else r = dragFace(p, f, b, h, h[0] === 'y' ? dir[1] * q : h === 'd' ? (dir[0] + dir[1]) * this.front() * q : dir[0] * flip('s') * q, 0)
@@ -349,12 +365,12 @@ export class Furn3D {
     const f = this.f
     if (!f) return
     this.v.camera.updateMatrixWorld()
-    const W = this.host.clientWidth, H = this.host.clientHeight, high = this.ceiling() + 56, low = H - this.bar.offsetHeight - 30, q = handlesOfFurn(f).map((h) => this.screen(this.handlePos(h)))
+    const W = this.host.clientWidth, H = this.host.clientHeight, high = this.ceiling() + 56, low = H - this.bar.offsetHeight - 30, q = handlesOfFurn(f).filter((h) => h !== 'lift').map((h) => this.screen(this.handlePos(h)))
     const apart = q.every((a, i) => q.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > (coarse() ? 40 : 34)))
     if (!force && apart && q.every((k) => k.front && k.x > 24 && k.x < W - 24 && k.y > high && k.y < low)) return
     const y0 = f.y ?? 0, c = this.pt(0, y0 + f.h / 2, 0), k = Math.tan((this.v.camera.fov * Math.PI) / 360)
     const from = this.v.camera.position.clone().sub(c), n = this.axis('t').multiplyScalar(this.front()), u = this.axis('s')
-    const flat = this.flat(), dir = n.clone().addScaledVector(u, from.dot(u) >= 0 ? 0.55 : -0.55).add(new THREE.Vector3(0, flat ? 1.1 : 0.4, 0)).normalize()
+    const flat = f.h < 0.75 && f.h < Math.max(f.d, 0.5) && y0 + f.h < 1.3, dir = n.clone().addScaledVector(u, from.dot(u) >= 0 ? 0.55 : -0.55).add(new THREE.Vector3(0, flat ? 1.1 : 0.4, 0)).normalize()
     // la barre du bas prend sa part de l'écran
     const free = Math.max(0.4, (low - high + 20) / H), wide = f.w + f.d * 0.6, tall = flat ? f.h + f.d * 0.7 : f.h + f.d * 0.6
     const dist = Math.max(1.4, tall / (0.8 * free * 2 * k), wide / (0.6 * 2 * k * (W / H))) + f.d / 2
@@ -394,7 +410,19 @@ export class Furn3D {
       put(b, q.x, q.y)
       taken.push({ x: q.x, y: q.y, w: 26, h: 26 })
       if (h !== 'move' && h !== 'd') b.style.cursor = Math.abs(q.x - C.x) > Math.abs(q.y - C.y) ? 'ew-resize' : 'ns-resize'
-      if (on && !this.bubble.hidden) { const m = this.bubble.offsetWidth / 2 + 8; put(this.bubble, Math.max(m, Math.min(W - m, q.x)), Math.max(24, q.y - (coarse() ? 74 : 44))) }
+    }
+    // monter ou descendre : à côté de la croix, à la première place libre
+    const lift = this.knobs.get('lift')!, m = this.screen(this.handlePos('move')), seen = handlesOfFurn(f).includes('lift') && m.front && m.x > 0 && m.x < W && m.y > 0 && m.y < H
+    lift.style.visibility = seen || this.drag?.h === 'lift' ? '' : 'hidden'
+    if (seen || this.drag?.h === 'lift') {
+      const room = (o: [number, number]) => Math.min(...taken.map((k) => Math.hypot(k.x - m.x - o[0], k.y - m.y - o[1])), m.x + o[0] - 4, W - 4 - m.x - o[0])
+      const need = coarse() ? 40 : 34, g = need + 8
+      const spots: [number, number][] = [[g, 0], [-g, 0], [0, -g], [0, g], [g, -g], [-g, -g], [g * 2, 0], [-g * 2, 0], [g * 2.6, -g], [-g * 2.6, -g]]
+      // elle garde sa place tant que rien ne la gêne
+      if (this.drag?.h !== 'lift' && room(this.liftAt) < need) this.liftAt = spots.find((o) => room(o) >= need) ?? spots.reduce((x, y) => (room(y) > room(x) ? y : x))
+      const x = m.x + this.liftAt[0], y = m.y + this.liftAt[1]
+      put(lift, x, y)
+      taken.push({ x, y, w: 30, h: 30 })
     }
     this.root.classList.toggle('tight', tight && !this.v.flying && !this.drag)
     // mesures : largeur au-dessus, hauteur sur le côté, profondeur le long du bas, puis hauteur depuis le sol
@@ -405,13 +433,20 @@ export class Furn3D {
       w: { x: top.x, y: top.y - 32, ok: top.front },
       h: { x: side.x + out * 52, y: side.y, ok: side.front },
       d: { x: dm.x + (dm.x > C.x ? 46 : -46), y: dm.y + (flat ? -16 : 14), ok: dm.front },
-      b: { x: bot.x, y: Math.max((bot.y + floor.y) / 2, bot.y + 32), ok: bot.front && y0 > 0.02 },
+      b: { x: bot.x, y: Math.max(Math.min((bot.y + floor.y) / 2, H - this.bar.offsetHeight - 36), bot.y + 32), ok: bot.front && y0 > 0.02 },
+    }
+    if (this.drag && !this.bubble.hidden) {
+      // le message se place hors du meuble : au-dessus de la largeur, sinon dessous
+      const q = [-1, 1].flatMap((i) => [-1, 1].flatMap((j) => [y0, y1].map((y) => S((i * f.w) / 2, y, (j * f.d) / 2)))), up = Math.min(...q.map((c) => c.y), top.y - 46) - 26
+      const bw = this.bubble.offsetWidth, x = Math.max(bw / 2 + 8, Math.min(W - bw / 2 - 8, C.x)), y = up > this.ceiling() + 22 ? up : Math.min(H - this.bar.offsetHeight - 44, Math.max(...q.map((c) => c.y)) + 34)
+      put(this.bubble, x, y)
+      taken.push({ x, y, w: bw, h: 34 })
     }
     const br = this.bar.getBoundingClientRect(), hr = this.host.getBoundingClientRect()
     taken.push({ x: br.left - hr.left + br.width / 2, y: br.top - hr.top + br.height / 2, w: br.width, h: br.height })
     const roof = this.ceiling(), ks = dimsOfFurn(f)
     for (const [k, e] of this.dims) {
-      const q = spots[k], on = this.field?.k === k, text = `${k === 'b' ? 'à ' : ''}${nb(this.value(k))} cm`, w = text.length * 7.6 + 18, h = 28
+      const q = spots[k], on = this.field?.k === k, text = k === 'b' ? `à ${nb(this.value(k))} cm du sol` : `${nb(this.value(k))} cm`, w = text.length * 7.6 + 18, h = 28
       const fits = (x: number, y: number) => x > w / 2 && x < W - w / 2 && y > roof + h / 2 && y < H - h / 2 && !taken.some((o) => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < (o.h + h) / 2)
       // place prévue, sinon juste à côté
       const at = [[0, 0], [0, 30], [0, -30], [out * 40, 0], [-out * 40, 0], [out * 40, 34], [-out * 40, 34]].map(([dx, dy]) => ({ x: q.x + dx, y: q.y + dy })).find((c) => fits(c.x, c.y))

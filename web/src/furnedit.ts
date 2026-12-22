@@ -5,7 +5,7 @@ import { wallFrames } from './arch'
 import type { P2 } from './geometry'
 import { furnCorners, furnDef, snapFurniture } from './furniture'
 
-export type FurnHandle = 's0' | 's1' | 'y0' | 'y1' | 'd' | 'move'
+export type FurnHandle = 's0' | 's1' | 'y0' | 'y1' | 'd' | 'move' | 'lift'
 export type FurnDim = 'w' | 'h' | 'd' | 'b'
 export type FurnBox = Pick<Furniture, 'x' | 'z' | 'w' | 'd' | 'h' | 'rot' | 'y'>
 export interface FurnEdit { box: FurnBox; note?: string; limit?: string }
@@ -65,7 +65,7 @@ export function depthSide(p: Project, b: FurnBox): 1 | -1 {
   return front < 0.15 && front < back - 0.02 ? -1 : 1
 }
 
-export const handlesOfFurn = (f: Furniture): FurnHandle[] => (f.type === 'mezzanine' || f.type === 'rug' ? ['s0', 's1', 'd', 'move'] : ['s0', 's1', 'y0', 'y1', 'd', 'move'])
+export const handlesOfFurn = (f: Furniture): FurnHandle[] => (f.type === 'rug' ? ['s0', 's1', 'd', 'move'] : f.type === 'mezzanine' ? ['s0', 's1', 'd', 'move', 'lift'] : ['s0', 's1', 'y0', 'y1', 'd', 'move', 'lift'])
 export const dimsOfFurn = (f: Furniture): FurnDim[] => (f.type === 'mezzanine' ? ['w', 'd', 'b'] : f.type === 'rug' ? ['w', 'd'] : ['w', 'h', 'd', 'b'])
 
 interface Mark { at: number; label: string }
@@ -76,6 +76,17 @@ function nearest(marks: Mark[], v: number, tol: number): Mark | null {
 }
 const nameOf = (o: Furniture) => (o.label || furnDef(o.type).label).toLowerCase()
 
+/** Un mur sépare les deux meubles : ils ne s'alignent pas l'un sur l'autre. */
+function apart(p: Project, b: FurnBox, o: Furniture) {
+  const d = { x: o.x - b.x, z: o.z - b.z }
+  return wallFrames(p).some((f) => {
+    const k = d.x * f.u.z - d.z * f.u.x, a = { x: f.a.x - b.x, z: f.a.z - b.z }
+    if (Math.abs(k) < 1e-9) return false
+    const t = (a.x * f.u.z - a.z * f.u.x) / k, s = (a.x * d.z - a.z * d.x) / k
+    return t > 0 && t < 1 && s > 0 && s < f.L
+  })
+}
+
 /** Repères d'aimantation : murs, sol, plafond et meubles voisins alignés. */
 function marksFor(p: Project, f: Furniture, b: FurnBox) {
   const w = wallLines(p, b)
@@ -84,7 +95,7 @@ function marksFor(p: Project, f: Furniture, b: FurnBox) {
   for (const o of p.furniture ?? []) {
     if (o.id === f.id || o.type === 'rug' || o.type === 'mezzanine' || !parallel(o.rot, b.rot)) continue
     const q = spanIn(b, o), side = Math.max(q.s0 - b.w / 2, -b.w / 2 - q.s1), deep = Math.max(q.t0 - b.d / 2, -b.d / 2 - q.t1)
-    if (side > 1.2 || deep > 0.3) continue
+    if (side > 1.2 || deep > 0.3 || apart(p, b, o)) continue
     const label = `aligné sur ${nameOf(o)}`
     s.push({ at: q.s0, label }, { at: q.s1, label })
     t.push({ at: q.t0, label }, { at: q.t1, label })
@@ -100,7 +111,7 @@ function stretch(b: FurnBox, axis: 'w' | 'd', side: 1 | -1, size: number): FurnB
 }
 
 /** Tire une face du meuble de `by` mètres vers l'extérieur du repère (s, y ou t croissant). tol : distance d'aimantation. */
-export function dragFace(p: Project, f: Furniture, b: FurnBox, h: Exclude<FurnHandle, 'move'>, by: number, tol: number): FurnEdit {
+export function dragFace(p: Project, f: Furniture, b: FurnBox, h: Exclude<FurnHandle, 'move' | 'lift'>, by: number, tol: number): FurnEdit {
   const m = marksFor(p, f, b)
   const snap = (marks: Mark[], v: number) => { const n = nearest(marks, v, tol); return n ? { v: n.at, note: n.label } : { v: mm(v), note: undefined } }
   if (h === 'y0' || h === 'y1') {
@@ -162,6 +173,27 @@ export function slideFurn(p: Project, f: Furniture, b: FurnBox, ds: number, dy: 
   n.y = Math.max(0, Math.min(top - n.h, n.y!))
   return { box: n, note }
 }
+/** Monte ou descend le meuble sans changer ses dimensions. Son haut ou son bas s'aligne sur les voisins, même en retour d'angle. */
+export function liftFurn(p: Project, f: Furniture, b: FurnBox, dy: number, tol: number): FurnEdit {
+  const y0 = b.y ?? 0, room = Math.max(ceilingAt(p, b), y0 + b.h), marks: { y: number; top: boolean; label: string }[] = [{ y: 0, top: false, label: 'au sol' }, { y: room, top: true, label: 'au plafond' }]
+  for (const o of p.furniture ?? []) {
+    if (o.id === f.id || o.type === 'rug' || o.type === 'mezzanine') continue
+    const q = spanIn(b, o)
+    const gap = Math.max(q.s0 - b.w / 2, -b.w / 2 - q.s1, q.t0 - b.d / 2, -b.d / 2 - q.t1)
+    if (gap > 1.2 || apart(p, b, o)) continue
+    marks.push({ y: q.y1, top: true, label: `haut aligné sur ${nameOf(o)}` }, { y: q.y0, top: false, label: `bas aligné sur ${nameOf(o)}` })
+    if (gap < 0) marks.push({ y: q.y1, top: false, label: `posé sur ${nameOf(o)}` })
+  }
+  const want = mm(y0 + dy)
+  let y = want, near = tol, note: string | undefined
+  for (const m of marks) {
+    const at = m.top ? m.y - b.h : m.y, gap = Math.abs(at - want)
+    if (at >= -1e-9 && at + b.h <= room + 1e-9 && (gap < near - 1e-9 || (!note && gap <= near && tol > 0))) { near = gap; y = at; note = m.label }
+  }
+  const v = Math.max(0, Math.min(room - b.h, y))
+  return { box: { ...b, y: v }, note: v === y ? note : undefined, limit: v === y ? undefined : v === 0 ? 'au sol' : 'au plafond' }
+}
+
 /** Suspendu et adossé à un mur : il se déplace dans le plan du mur. */
 export function isHung(p: Project, f: Furniture) {
   if ((f.y ?? 0) < 0.3 || f.type === 'mezzanine') return false

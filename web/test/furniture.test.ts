@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import type { Furniture, Project, Room } from '../src/types'
 import { makeSurface } from '../src/geometry'
 import { ensureFurniture, furnCorners } from '../src/furniture'
-import { applyBox, boxOf, depthSide, dragFace, isHung, moveFurn, setFurnDim, setFurnType, slideFurn, turnFurn } from '../src/furnedit'
+import { applyBox, boxOf, depthSide, dragFace, isHung, liftFurn, moveFurn, setFurnDim, setFurnType, slideFurn, turnFurn } from '../src/furnedit'
 
 const near = (a: number, b: number, tol = 1e-3, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
 function room(c: [number, number][]): Room {
@@ -67,6 +67,16 @@ test('déplacer : contre le mur puis collé au voisin ; suspendu, il glisse sur 
   assert.ok(isHung(q, h)); assert.ok(!isHung(p, f))
   applyBox(h, slideFurn(q, h, boxOf(h), 0.5, 5, 0).box)
   near(h.x, 2.5); near(h.y! + h.h, 2.5); near(h.z, 0.18)
+})
+test('monter ou descendre : mêmes dimensions, haut aligné sur la colonne voisine, arrêt au plafond', () => {
+  // meuble haut décollé du mur, comme sur un vrai scan
+  const f = F('h', 'wall_cabinet', 1.6, 0.8, 2.34, 0.62, 0.4, 1.904), p = kitchen(f, F('c', 'oven_column', 3.1, 0.8, 0.6, 0.6, 2.42)), b = boxOf(f)
+  assert.ok(!isHung(p, f))
+  const a = liftFurn(p, f, b, 0.09, 0.04); near(a.box.y! + a.box.h, 2.42); assert.equal(a.note, 'haut aligné sur colonne de fours')
+  near(a.box.x, f.x); near(a.box.z, f.z); near(a.box.h, 0.4)
+  near(liftFurn(p, f, b, 0.09, 0).box.y!, 1.994)
+  const t = liftFurn(p, f, b, 2, 0.04); near(t.box.y!, 2.1); assert.equal(t.limit, 'au plafond')
+  near(liftFurn(p, f, b, -3, 0.04).box.y!, 0)
 })
 test('un quart de tour garde le meuble contre son mur', () => {
   const f = F('a', 'counter', 2, 0.305, 1.6, 0.6, 0.9), p = kitchen(f)
