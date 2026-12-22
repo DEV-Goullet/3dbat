@@ -14,6 +14,9 @@ import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
 import { wallTwins } from './wallinfo'
 
+/** Opacité en mode « murs transparents » : mur courant, sol, peinture ou faïence choisie, mur sélectionné. */
+const XRAY_WALL = 0.16, XRAY_FLOOR = 0.55, XRAY_FINISH = 0.45, XRAY_SELECTED = 0.6
+
 /** Réseaux en 3D : tracés ramenés dans l'épaisseur des murs, descentes vers les équipements. */
 function buildNetworks(p: Project): THREE.Group[] {
   const pieces = wallPieces(p)
@@ -433,10 +436,11 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
   const paintMats = new Map<string, THREE.Material>()
   const paintMat = (color: string) => {
     let m = paintMats.get(color)
-    if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: 0.9 }); paintMats.set(color, m) }
+    if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: 0.9 }); m.userData.xrayOp = XRAY_FINISH; paintMats.set(color, m) }
     return m
   }
   const tileMat = new THREE.MeshStandardMaterial({ map: finishTexture('tile.wall'), roughness: 0.35 })
+  tileMat.userData.xrayOp = XRAY_FINISH
   const tileH = (ri: number, h: number) => {
     if (ri < 0) return 0
     const t = worksOf(p, p.rooms[ri]).tiling
@@ -657,7 +661,7 @@ export class Viewer3D {
   showDims = false
   showElec = true
   showPlumb = true
-  xray = false
+  xray = true
   private project: Project | null = null
   private content: THREE.Group | null = null
   private dims: THREE.Group | null = null
@@ -687,6 +691,8 @@ export class Viewer3D {
     const tint = (m: THREE.Material) => {
       const c = (m as THREE.MeshStandardMaterial).clone()
       if ('emissive' in c) { c.emissive = new THREE.Color('#1D8494'); c.emissiveIntensity = 0.35 }
+      c.userData.xrayOp = XRAY_SELECTED
+      if (this.xray) { c.opacity = XRAY_SELECTED; c.color?.set('#4FB3C2') }
       return c
     }
     this.content.traverse((o) => {
@@ -745,6 +751,7 @@ export class Viewer3D {
       if (this.mode === 'walk') this.stepWalk(dt)
       else this.controls.update()
       if (this.dims && ++this.dimTick % 3 === 0) this.layoutDims()
+      if (++this.tagTick % 4 === 0) this.layoutTags()
       this.draw()
       this.labels.render(this.scene, this.camera)
     })
@@ -797,13 +804,20 @@ export class Viewer3D {
     if (this.showDims) this.buildDims()
     if (refit && this.mode === 'orbit') {
       this.controls.target.set(cx, 0.8, cz)
-      this.camera.position.set(cx + size * 0.45, size * 0.8, cz + size * 0.75)
+      const k = this.fitFactor(1.05)
+      this.camera.position.set(cx + size * 0.45 * k, 0.8 + (size * 0.8 - 0.8) * k, cz + size * 0.75 * k)
     }
     if (this.mode === 'walk' && refit) this.spawn()
     this.resize()
   }
 
   bounds() { return this.project ? archBounds(this.project) : { minX: -5, minZ: -5, maxX: 5, maxZ: 5 } }
+
+  /** Recul supplémentaire sur un écran étroit (téléphone, tablette en portrait) pour voir tout le logement. */
+  private fitFactor(minAspect: number) {
+    const w = this.host.clientWidth, h = this.host.clientHeight
+    return w && h ? Math.max(1, (minAspect * h) / w) : 1
+  }
 
   topView() {
     if (!this.project) return
@@ -812,7 +826,34 @@ export class Viewer3D {
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2
     const size = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 3)
     this.controls.target.set(cx, 0, cz)
-    this.camera.position.set(cx, size * 1.6, cz + 0.01)
+    this.camera.position.set(cx, size * 1.6 * this.fitFactor(0.78), cz + 0.01)
+  }
+
+  private tagTick = 0
+  /** Décale vers le haut ou le bas les étiquettes qui se recouvriraient à l'écran. */
+  private layoutTags() {
+    const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent))
+    const e = this.camera.projectionMatrix.elements
+    const placed: { x: number; y: number; w: number; h: number }[] = []
+    const v = new THREE.Vector3()
+    const tags: THREE.Sprite[] = []
+    this.content?.traverse((o) => { if (o.userData.srcTag && shown(o)) tags.push(o as THREE.Sprite) })
+    for (const sp of tags) {
+      v.setFromMatrixPosition(sp.matrixWorld).project(this.camera)
+      if (v.z > 1) continue
+      // taille à l'écran, constante quelle que soit la distance
+      const w = sp.scale.x * e[0], h = sp.scale.y * e[5]
+      const free = (k: number) => placed.every((q) => Math.abs(q.x - v.x) > (q.w + w) / 2 || Math.abs(q.y - v.y - k * h) > (q.h + h) / 2)
+      const k = [0, 1.05, -1.05, 2.1, -2.1, 3.15, -3.15].find(free) ?? 0
+      sp.center.set(0.5, 0.5 - k)
+      placed.push({ x: v.x, y: v.y + k * h, w, h })
+    }
+    // la vue « avant » de la comparaison montre les mêmes départs, aux mêmes endroits
+    this.before?.traverse((o) => {
+      if (!o.userData.srcTag) return
+      const twin = tags.find((t) => t.position.distanceToSquared(o.position) < 1e-6)
+      if (twin) (o as THREE.Sprite).center.copy(twin.center)
+    })
   }
 
   private lidar: THREE.Object3D | null = null
@@ -868,7 +909,7 @@ export class Viewer3D {
         for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
           const o0 = (m.userData.xo ??= { t: m.transparent, o: m.opacity, d: m.depthWrite }) as { t: boolean; o: number; d: boolean }
           m.transparent = this.xray || o0.t
-          m.opacity = this.xray ? Math.min(o0.o, fl ? 0.55 : 0.16) : o0.o
+          m.opacity = this.xray ? Math.min(o0.o, fl ? XRAY_FLOOR : m.userData.xrayOp ?? XRAY_WALL) : o0.o
           m.depthWrite = this.xray ? false : o0.d
           m.needsUpdate = true
         }
@@ -883,8 +924,11 @@ export class Viewer3D {
   }
 
   setXray(on: boolean) {
+    const sel = this.hiWall
+    this.highlightWall(null)
     this.xray = on
     this.applyLayers()
+    if (sel) this.highlightWall(sel)
   }
 
   setDims(on: boolean) {
