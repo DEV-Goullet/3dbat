@@ -93,7 +93,7 @@ for (const s of sizes) {
       await pg.mouse.click(bb.x + bb.width * fx, bb.y + bb.height * fy); await wait(120)
       open = await pg.evaluate(() => document.querySelector('#wallSheet')?.classList.contains('show'))
       // une ouverture touchée au passage : on la relâche et on reprend la vue de départ
-      if (!open) await pg.evaluate(() => { const v = window.__v3d; if (window.__edit3d?.active) { v.onOpPick(null); v.show(v.project, true) } })
+      if (!open) await pg.evaluate(() => { const v = window.__v3d; if (window.__edit3d?.active || window.__furn3d?.active) { v.onOpPick(null); v.show(v.project, true) } })
     }
     if (!open) problems.push(`${s} : la fiche du mur ne s'ouvre pas en touchant un mur`)
     else { await shot('10b-3d-fiche-mur'); await click('#wallSheet .ws-x') }
@@ -172,6 +172,36 @@ for (const s of sizes) {
     if (await pg.evaluate(() => window.__v3d.project.equipments.find((x) => x.id === 'qa-nourrice').outs) !== 5) problems.push(`${s} : « + » n'ajoute pas de départ à la nourrice`)
     await click('.q3d [data-a="del"]'); await wait(400)
     if (await pg.evaluate(() => window.__eq3d.active)) problems.push(`${s} : la nourrice supprimée reste choisie`)
+  }
+  // meuble : élément suspendu isolé par le scan, tiré vers le bas, changé en colonne de fours, hauteur tapée, annulé
+  {
+    const etat = () => pg.evaluate(() => window.__v3d.project.furniture.filter((f) => f.id === 'qa-haut' || f.type === 'counter').map((f) => [f.type, ...[f.x, f.z, f.w, f.d, f.h, f.y ?? 0].map((v) => +v.toFixed(3))].join(' ')).join(' | '))
+    const meuble = () => pg.evaluate(() => { const f = window.__v3d.project.furniture.find((x) => x.id === 'qa-haut'); return f && { type: f.type, h: f.h, y: f.y ?? 0, d: f.d } })
+    const calme = async () => { await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200) }
+    await pg.evaluate(() => {
+      const v = window.__v3d
+      v.project.furniture.push({ id: 'qa-haut', type: 'wall_cabinet', x: 3.83, z: 6.815, w: 0.6, d: 0.37, h: 0.7, rot: 180, y: 1.45 })
+      window.__furn3d.on.commit(); v.show(v.project, true); v.onFurnPick('qa-haut')
+    })
+    await calme(); await shot('10m-3d-meuble')
+    const f0 = await etat(), m0 = await meuble()
+    const q = await (await pg.$('.f3d .e3d-h.y0')).boundingBox()
+    await pg.mouse.move(q.x + 22, q.y + 22); await pg.mouse.down(); await pg.mouse.move(q.x + 22, q.y + 62, { steps: 5 }); await wait(250)
+    await shot('10n-3d-meuble-tire'); await pg.mouse.up(); await wait(300)
+    const m1 = await meuble()
+    if (!(m1.h > m0.h + 0.05) || Math.abs(m1.y + m1.h - m0.y - m0.h) > 1e-6) problems.push(`${s} : tirer le bas du meuble ne l'agrandit pas vers le bas`)
+    await click('.f3d [data-a="column"]'); await calme(); await shot('10o-3d-colonne')
+    const m2 = await meuble()
+    if (m2.type !== 'oven_column' || m2.y !== 0 || Math.abs(m2.h - 2.15) > 1e-6) problems.push(`${s} : la colonne de fours n'est pas posée au sol à la hauteur du scan (${JSON.stringify(m2)})`)
+    await click('.f3d .e3d-c.h'); await wait(200)
+    if (await pg.$('.f3d .e3d-in')) { await pg.keyboard.type('220'); await pg.keyboard.press('Enter') }
+    else for (const k of ['2', '2', '0', 'ok']) await click(`.f3d .e3d-pad [data-n="${k}"]`)
+    await wait(300)
+    if (Math.abs((await meuble()).h - 2.2) > 1e-6) problems.push(`${s} : hauteur tapée 220 cm, obtenue ${(await meuble()).h}`)
+    for (let i = 0; i < 3; i++) { await click('.f3d [data-a="undo"]'); await wait(250) }
+    if ((await etat()) !== f0) problems.push(`${s} : annuler ne remet pas les meubles comme avant`)
+    await click('.f3d [data-a="del"]'); await wait(300)
+    if (await meuble() || await pg.evaluate(() => window.__furn3d.active)) problems.push(`${s} : le meuble supprimé reste là`)
   }
   await click('#v3dTop'); await shot('10c-3d-dessus'); await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true) })
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')

@@ -6,7 +6,8 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
 - `.github/workflows/ios-build.yml` : compile l'app sur un Mac GitHub et produit une IPA non signée.
 - `web/` : WebApp (TypeScript, three.js), en ligne sur https://x3dbat.web.app (ancienne adresse https://dbat-d2b5d.web.app toujours active). `npm ci && npm run dev` dans `web/`. Installable comme application depuis Chrome et Edge (`web/public/manifest.webmanifest`).
   - Plan d'architecte : murs épais (épaisseur globale et par mur), portes avec débattement, fenêtres, chaînes de cotes, surfaces et HSP, dessin de pièces sans scan, outil de mesure, annuler/refaire.
-  - Mobilier (27 meubles aimantés aux murs), calques électricité et plomberie, coupes et façades, tableau des menuiseries et métrés.
+  - Mobilier (28 meubles aimantés aux murs), calques électricité et plomberie, coupes et façades, tableau des menuiseries et métrés.
+  - Meubles dans la 3D : toucher un meuble pour tirer ses faces, le déplacer, taper ses mesures ou changer son type. « Colonne de fours » remplace en un geste les éléments séparés par le scan.
   - Eau : sortie d'évacuation au sol ou à travers un mur (avec colonne de descente en façade), pente réglable et contrôlée jusqu'à chaque appareil, nourrices eau froide et eau chaude de 2 à 12 départs. Sorties et nourrices se déplacent aussi dans la 3D.
   - 3D : maquette, visite à la 3e personne (clavier ZQSD ou joystick tactile), cotes, coupes horizontale et verticale, capture d'image.
   - Plan + 3D (écran d'au moins 1200 px) : les deux vues côte à côte, avec sélection, calques et modifications communs. Recliquer au même endroit de la 3D passe à l'élément situé derrière.

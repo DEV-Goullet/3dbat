@@ -27,6 +27,7 @@ export const FURNITURE: FurnDef[] = [
   { type: 'cooktop_unit', label: 'Plaque sur meuble', icon: '🍳', group: 'Cuisine', w: 0.6, d: 0.62, h: 0.9 },
   { type: 'kitchen_sink', label: 'Évier sur meuble', icon: '🚰', group: 'Cuisine', w: 1.2, d: 0.62, h: 0.9 },
   { type: 'wall_cabinet', label: 'Meuble haut', icon: '🗄️', group: 'Cuisine', w: 1.2, d: 0.35, h: 0.7, y: 1.45, solid: false },
+  { type: 'oven_column', label: 'Colonne de fours', icon: '', group: 'Cuisine', w: 0.6, d: 0.6, h: 2.1 },
   { type: 'fridge', label: 'Réfrigérateur', icon: '🧊', group: 'Cuisine', w: 0.6, d: 0.65, h: 1.85 },
   { type: 'island', label: 'Îlot', icon: '🏝️', group: 'Cuisine', w: 1.8, d: 0.9, h: 0.92 },
   { type: 'bathtub', label: 'Baignoire', icon: '🛁', group: 'Salle de bain', w: 1.7, d: 0.75, h: 0.55 },
@@ -47,14 +48,28 @@ export const furnDef = (type: string): FurnDef => {
   return FURNITURE.find((f) => f.type === type) ?? FURNITURE[FURNITURE.length - 1]
 }
 
+/** Choix du type, groupés par pièce. */
+export function furnOptions(sel: string) {
+  const groups = [...new Set(FURNITURE.map((f) => f.group))]
+  return groups.map((g) => `<optgroup label="${g}">${FURNITURE.filter((f) => f.group === g).map((f) => `<option value="${f.type}"${f.type === sel ? ' selected' : ''}>${f.label}</option>`).join('')}</optgroup>`).join('')
+}
+
 export function newFurniture(type: string, x: number, z: number): Furniture {
   const d = furnDef(type)
   return { id: crypto.randomUUID(), type, x, z, w: d.w, d: d.d, h: d.h, rot: 0, y: d.y, ...(isScanType(type) ? { label: d.label } : {}) }
 }
 
+/** Dessous à hauteur de meuble haut (plus haut, on est sur une mezzanine). */
+const hangs = (y?: number) => !!y && y > 1 && y < 2.2
+
 /** Convertit les objets reconnus par le scan en mobilier modifiable (une seule fois). */
 export function ensureFurniture(p: Project) {
-  if (p.furniture) return
+  if (p.furniture) {
+    // anciens scans : un rangement suspendu était pris pour un meuble bas, avec plan de travail et socle
+    const seen = new Set(p.rooms.flatMap((r) => r.objects.filter((o) => o.category === 'storage').map((o) => o.id)))
+    for (const f of p.furniture) if (f.type === 'counter' && seen.has(f.id) && hangs(f.y)) f.type = 'wall_cabinet'
+    return
+  }
   const map: Record<string, string> = {
     refrigerator: 'fridge', stove: 'cooktop_unit', oven: 'cooktop_unit', bed: 'bed_double',
     sink: 'kitchen_sink', washerDryer: 'washer', toilet: 'wc', bathtub: 'bathtub', dishwasher: 'counter',
@@ -64,9 +79,9 @@ export function ensureFurniture(p: Project) {
   p.furniture = p.rooms.flatMap((r) => r.objects.map((o) => {
     const t = o.transform
     // rangements bas (meubles de cuisine) ou hauts (armoires)
-    if (o.category === 'storage') map.storage = o.height < 1.3 ? 'counter' : 'wardrobe'
     const rot = (Math.atan2(t[2], t[0]) * 180) / Math.PI
     const bottom = t[13] - o.height / 2 - fy
+    if (o.category === 'storage') map.storage = o.height >= 1.3 ? 'wardrobe' : hangs(bottom) ? 'wall_cabinet' : 'counter'
     return { id: o.id, type: map[o.category] ?? 'box', x: t[12], z: t[14], w: o.width, d: o.depth, h: o.height, rot, y: bottom > 0.3 ? bottom : undefined, label: undefined }
   }))
 }
@@ -175,7 +190,13 @@ export function furniturePlanSvg(f: Furniture, o: { sel?: boolean; ids?: boolean
     }
     case 'kitchen_sink': s += R(x0, z0, W, D, `fill="${tint('#f5f5f4')}"`) + R(x0 + W * 0.1, z0 + 0.1, W * 0.45, D - 0.2, `fill="${tint('#e0f2fe')}"`, 0.04) + C(x0 + W * 0.32, z0 + 0.06, 0.025); break
     case 'wall_cabinet': s += R(x0, z0, W, D, 'fill="none" stroke-dasharray="0.08 0.05"') + L(x0, z0, -x0, -z0, 'stroke-dasharray="0.08 0.05"'); break
-    case 'fridge': s += R(x0, z0, W, D, `fill="${tint('#f1f5f9')}"`) + L(x0, -z0 - 0.06, -x0, -z0 - 0.06) + `<text x="0" y="0" font-size="${n2(Math.min(W, D) * 0.35)}" text-anchor="middle" dominant-baseline="central" fill="${st}" stroke="none">R</text>`; break
+    case 'oven_column': {
+      const m = Math.min(W, D) * 0.14
+      s += R(x0, z0, W, D, `fill="${tint('#f5f5f4')}"`) + L(x0, -z0 - 0.05, -x0, -z0 - 0.05) + R(x0 + m, z0 + m, W - 2 * m, D - 2 * m - 0.05, `fill="${tint('#e2e8f0')}"`, 0.02)
+      s += `<text x="0" y="-0.025" font-size="${n2(Math.min(W, D) * 0.35)}" text-anchor="middle" dominant-baseline="central" fill="${st}" stroke="none" transform="rotate(${n2(-f.rot)} 0 -0.025)">F</text>`
+      break
+    }
+    case 'fridge': s += R(x0, z0, W, D, `fill="${tint('#f1f5f9')}"`) + L(x0, -z0 - 0.06, -x0, -z0 - 0.06) + `<text x="0" y="0" font-size="${n2(Math.min(W, D) * 0.35)}" text-anchor="middle" dominant-baseline="central" fill="${st}" stroke="none" transform="rotate(${n2(-f.rot)})">R</text>`; break
     case 'bathtub': s += R(x0, z0, W, D, `fill="${tint('#fff')}"`, 0.06) + R(x0 + 0.07, z0 + 0.07, W - 0.14, D - 0.14, `fill="${tint('#e0f2fe')}"`, Math.min(W, D) * 0.3) + C(x0 + 0.22, 0, 0.03); break
     case 'shower': s += R(x0, z0, W, D, `fill="${tint('#e0f2fe')}"`) + L(x0, z0, -x0, -z0) + L(-x0, z0, x0, -z0) + C(0, 0, 0.04, `fill="${tint('#fff')}"`); break
     case 'wc': s += R(x0, z0, W, 0.2, `fill="${tint('#fff')}"`, 0.03) + E(0, z0 + 0.2 + (D - 0.2) / 2, W / 2, (D - 0.2) / 2, `fill="${tint('#fff')}"`) + E(0, z0 + 0.2 + (D - 0.2) / 2, W * 0.3, (D - 0.2) * 0.33, 'fill="none"'); break
@@ -289,7 +310,7 @@ export function furnitureObject(f: Furniture): THREE.Group {
     }
     case 'chair': {
       box(W, 0.04, D, 0, 0.45, 0, '#fcd34d'); legs(W, D, 0.45, '#92400e', 0.03)
-      box(W, H - 0.49, 0.04, 0, 0.49, z0 + 0.02, '#fcd34d')
+      box(W, 0.41, 0.04, 0, 0.49, z0 + 0.02, '#fcd34d')
       break
     }
     case 'tv_unit': box(W, H, D, 0, 0, 0, '#e7e5e4'); box(W * 0.7, W * 0.4, 0.04, 0, H, z0 + 0.1, '#1e293b'); break
@@ -320,12 +341,34 @@ export function furnitureObject(f: Furniture): THREE.Group {
       break
     }
     case 'wall_cabinet': box(W, H, D, 0, 0, 0, '#ffffff'); break
+    case 'oven_column': {
+      // socle, tiroir, four, four compact ou micro-ondes, placard : un seul élément
+      const f0 = D / 2 - 0.02, foot = Math.min(0.1, H * 0.1), gap = 0.006, wd = W - 0.012
+      box(W, foot, D - 0.07, 0, 0, -0.035, '#cbd5e1')
+      box(W, H - foot, D - 0.02, 0, foot, -0.01, '#e7e5e4')
+      const front = (y0: number, y1: number, color: string, rough = 0.8) => { if (y1 - y0 > 0.03) box(wd, y1 - y0 - gap, 0.02, 0, y0 + gap / 2, f0 + 0.01, color, { rough }) }
+      const oven = (y0: number, y1: number) => {
+        const k = y1 - y0
+        front(y0, y1, '#1f2937', 0.3)
+        box(wd * 0.8, k * 0.55, 0.004, 0, y0 + k * 0.12, f0 + 0.022, '#475569', { rough: 0.15 })
+        box(wd * 0.8, 0.014, 0.03, 0, y0 + k * 0.74, f0 + 0.035, '#cbd5e1', { rough: 0.3 })
+        box(wd * 0.22, k * 0.07, 0.004, 0, y0 + k * 0.87, f0 + 0.022, '#7dd3fc', { rough: 0.2 })
+      }
+      const k = Math.min(1, (H - foot) / 1.75), a = foot + 0.6 * k, b = a + 0.6 * k, c = b + 0.45 * k
+      const grip = (y: number) => box(Math.min(0.3, W * 0.5), 0.012, 0.025, 0, y, f0 + 0.03, '#94a3b8', { rough: 0.3 })
+      front(foot, foot + (a - foot) / 2, '#ffffff'); front(foot + (a - foot) / 2, a, '#ffffff')
+      grip(foot + (a - foot) / 2 - 0.05); grip(a - 0.05)
+      oven(a, b); oven(b, c)
+      front(c, H, '#ffffff')
+      if (H - c > 0.15) grip(c + 0.04)
+      break
+    }
     case 'fridge': box(W, H, D, 0, 0, 0, '#f1f5f9', { rough: 0.3 }); box(0.02, 0.4, 0.03, W / 2 - 0.06, H * 0.55, D / 2, '#94a3b8'); box(W, 0.01, 0.01, 0, H * 0.4, D / 2, '#cbd5e1'); break
     case 'bathtub': box(W, H, D, 0, 0, 0, '#ffffff', { rough: 0.2 }); box(W - 0.14, 0.02, D - 0.14, 0, H - 0.05, 0, '#7dd3fc', { opacity: 0.8 }); break
     case 'shower': {
       box(W, 0.05, D, 0, 0, 0, '#ffffff')
-      box(W, H - 0.05, 0.01, 0, 0.05, D / 2, '#bae6fd', { opacity: 0.35, rough: 0.1 })
-      box(0.01, H - 0.05, D, W / 2, 0.05, 0, '#bae6fd', { opacity: 0.35, rough: 0.1 })
+      box(W, 1.95, 0.01, 0, 0.05, D / 2, '#bae6fd', { opacity: 0.35, rough: 0.1 })
+      box(0.01, 1.95, D, W / 2, 0.05, 0, '#bae6fd', { opacity: 0.35, rough: 0.1 })
       cyl(0.012, 1.4, -W / 2 + 0.1, 0.6, z0 + 0.06, '#94a3b8'); cyl(0.08, 0.02, -W / 2 + 0.25, 1.95, z0 + 0.2, '#94a3b8')
       break
     }
@@ -366,6 +409,9 @@ export function furnitureObject(f: Furniture): THREE.Group {
     }
     default: box(W, H, D, 0, 0, 0, '#cbd5e1')
   }
+  // modèles dessinés à une hauteur donnée : ils suivent la hauteur choisie
+  const natural = { bed_double: 0.55, bed_single: 0.55, wc: 0.8, shower: 2, chair: 0.9 }[f.type]
+  if (natural) g.scale.y = H / natural
   g.position.set(f.x, f.y ?? 0, f.z)
   g.rotation.y = (-f.rot * Math.PI) / 180
   g.userData.furnId = f.id
