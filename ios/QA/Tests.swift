@@ -1,37 +1,37 @@
 import XCTest
 final class Tests: XCTestCase {
     let app = XCUIApplication()
-    func open(_ scene: String, flip: Bool = false) {
-        app.launchEnvironment = ["SCENE": scene, "FLIP": flip ? "1" : "0"]
-        app.launch(); sleep(6)
-    }
+    func open(_ s: String) { app.launchEnvironment = ["SCENE": s]; app.launch(); sleep(5) }
     func shot(_ n: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "SHOT_" + n; a.lifetime = .keepAlways; add(a)
     }
-    func testStatic() {
-        for s in ["processing", "failed", "viewer", "lists"] { open(s); shot(s) }
-        open("reticle", flip: true); shot("reticle-flip")
-        open("viewer", flip: true); shot("viewer-flip")
+    var stage: XCUIElement { app.otherElements["Maquette 3D du logement"].firstMatch }
+    func testScan() {
+        open("scan"); shot("carte")
+        app.buttons["Voir en 3D"].tap(); sleep(5); shot("scan")
+        XCTAssertTrue(stage.exists)
+        var seen: [String] = []
+        for (x, y) in [(0.5, 0.5), (0.35, 0.55), (0.6, 0.42), (0.7, 0.55), (0.3, 0.4), (0.5, 0.62), (0.45, 0.35)] {
+            stage.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap(); usleep(700_000)
+            seen.append(app.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.contains("cm") || $0.contains("m²") || $0.contains("de haut") }.joined(separator: "|"))
+        }
+        print("COTES", seen); shot("scan-touche")
+        app.buttons["Relevé LiDAR"].tap(); sleep(4); shot("scan-lidar")
+        app.buttons["Meubles"].tap(); app.buttons["Relevé LiDAR"].tap(); sleep(1)
+        stage.swipeLeft(); sleep(3); shot("scan-tourne")
+        stage.swipeLeft(); sleep(3); shot("scan-tourne2")
+        app.buttons["Recentrer"].tap(); app.buttons["Murs entiers"].tap(); sleep(2); shot("scan-murs")
+        app.buttons["2D"].tap(); sleep(1); shot("scan-2d")
+        app.buttons["Fermer"].tap(); sleep(1)
+        app.buttons["Projeter en réalité augmentée"].tap()
+        XCTAssertEqual(app.staticTexts["log"].label, "ar")
     }
-    func testReview() {
-        open("review"); shot("review")
-        let m = app.otherElements["Modèle 3D"].firstMatch
-        XCTAssertTrue(m.exists)
-        m.swipeLeft(); sleep(2); shot("review-tourne")
-        m.pinch(withScale: 2, velocity: 2); sleep(1); shot("review-zoom")
-        app.buttons["Recentrer"].tap(); app.buttons["Forme"].tap(); sleep(1); shot("review-forme")
-        app.textFields.firstMatch.tap(); sleep(2); shot("review-clavier")
+    func testLoft() {
+        open("loft"); app.buttons["Voir en 3D"].tap(); sleep(5); shot("loft")
+        stage.pinch(withScale: 2.2, velocity: 2); sleep(2); shot("loft-zoom")
+        app.buttons["Recentrer"].tap(); sleep(1); stage.swipeDown(); sleep(3); shot("loft-dessus")
     }
-    func testFlipped() {
-        open("review", flip: true); shot("flip-review")
-        let m = app.otherElements["Modèle 3D"].firstMatch
-        m.swipeLeft(); sleep(2); shot("flip-tourne")
-        app.buttons["Recommencer"].firstMatch.tap(); sleep(1); shot("flip-question")
-        app.buttons["Continuer avec celui-ci"].tap(); sleep(1)
-        app.textFields.firstMatch.tap(); sleep(2); shot("flip-clavier")
-        app.typeText(" X\n"); sleep(2)
-        app.buttons["Garder"].tap(); sleep(1)
-        XCTAssertTrue(app.staticTexts["log"].label.hasPrefix("garde"), app.staticTexts["log"].label)
-        shot("flip-garde")
+    func testObjet() {
+        open("objet"); shot("objet"); app.buttons["Forme"].tap(); sleep(1); shot("objet-forme")
     }
 }

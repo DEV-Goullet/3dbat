@@ -1,5 +1,5 @@
 name: QA temporaire
-on: {push: {branches: [claude/project-thread-yp89hf]}}
+on: {push: {branches: [claude/project-thread-d371yp]}}
 permissions: {contents: read}
 jobs:
   shots:
@@ -40,4 +40,4 @@ jobs:
       - run: |
           cd ios && xcodegen generate
           set -o pipefail
-          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning|warning: .*App"

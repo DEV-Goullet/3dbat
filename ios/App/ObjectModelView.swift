@@ -6,10 +6,7 @@ enum ObjectScene {
     enum Style: String, CaseIterable { case photo = "Couleurs", shape = "Forme" }
 
     struct Loaded {
-        let scene: SCNScene
-        fileprivate let camera: SCNNode
-        fileprivate let center: SCNVector3
-        fileprivate let radius: Float
+        let stage: OrbitStage
         fileprivate let original: [(SCNGeometry, [SCNMaterial])]
 
         /// Couleurs réelles sans ombrage ajouté, ou forme seule en gris pour repérer trous et déformations.
@@ -17,16 +14,6 @@ enum ObjectScene {
             for (geometry, materials) in original {
                 geometry.materials = style == .photo ? materials : [ObjectScene.clay]
             }
-        }
-
-        /// Replace la caméra de trois quarts, l'objet entier dans le cadre.
-        func frameCamera(aspect: CGFloat) {
-            guard let lens = camera.camera else { return }
-            lens.projectionDirection = aspect < 1 ? .horizontal : .vertical
-            let distance = radius / sin(Float(lens.fieldOfView) * .pi / 360) * 1.05
-            let direction = simd_normalize(SIMD3<Float>(0.6, 0.45, 1))
-            camera.simdPosition = SIMD3(center.x, center.y, center.z) + direction * distance
-            camera.look(at: center)
         }
     }
 
@@ -50,68 +37,10 @@ enum ObjectScene {
         let (lo, hi) = scene.rootNode.boundingBox
         let size = SIMD3<Float>(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z)
         guard simd_length(size) > 0 else { return nil }
-        let camera = SCNNode()
-        camera.camera = SCNCamera()
-        camera.camera?.fieldOfView = 40
-        camera.camera?.automaticallyAdjustsZRange = true
-        scene.rootNode.addChildNode(camera)
-        let loaded = Loaded(scene: scene, camera: camera,
-                            center: SCNVector3((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2),
-                            radius: simd_length(size) / 2, original: original)
-        loaded.frameCamera(aspect: 1)
-        return loaded
-    }
-}
-
-/// Vue SceneKit : un doigt pour tourner, deux pour déplacer, pincer pour zoomer.
-private struct ObjectSceneView: UIViewRepresentable {
-    let model: ObjectScene.Loaded
-    let style: ObjectScene.Style
-    let resetCount: Int
-
-    final class StageView: SCNView {
-        var model: ObjectScene.Loaded?
-        var resetCount = 0
-        private var framedSize = CGSize.zero
-
-        func frameModel() {
-            guard let model, bounds.height > 0 else { return }
-            framedSize = bounds.size
-            defaultCameraController.stopInertia()
-            model.frameCamera(aspect: bounds.width / bounds.height)
-            pointOfView = model.camera
-            defaultCameraController.target = model.center
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            if bounds.size != framedSize { frameModel() }
-        }
-    }
-
-    func makeUIView(context: Context) -> StageView {
-        let v = StageView()
-        v.backgroundColor = .clear
-        v.antialiasingMode = .multisampling4X
-        v.autoenablesDefaultLighting = true
-        v.allowsCameraControl = true
-        v.defaultCameraController.interactionMode = .orbitTurntable
-        v.defaultCameraController.minimumVerticalAngle = -89
-        v.defaultCameraController.maximumVerticalAngle = 89
-        v.model = model
-        v.scene = model.scene
-        v.resetCount = resetCount
-        v.isAccessibilityElement = true
-        v.accessibilityLabel = "Modèle 3D"
-        return v
-    }
-
-    func updateUIView(_ v: StageView, context: Context) {
-        model.apply(style)
-        if v.resetCount != resetCount {
-            v.resetCount = resetCount
-            v.frameModel()
-        }
+        // Vue de trois quarts, avec la marge pour tourner autour sans rien couper.
+        let stage = OrbitStage(scene: scene, min: SIMD3(lo.x, lo.y, lo.z), max: SIMD3(hi.x, hi.y, hi.z),
+                               directions: [SIMD3(0.6, 0.45, 1)])
+        return Loaded(stage: stage, original: original)
     }
 }
 
@@ -127,8 +56,9 @@ struct ObjectModelView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white)
             if let model {
-                ObjectSceneView(model: model, style: style, resetCount: resetCount)
+                OrbitSceneView(stage: model.stage, resetCount: resetCount)
                     .id(url)
+                    .onChange(of: style) { _, new in model.apply(new) }
                 VStack {
                     Text("Glissez pour tourner, pincez pour zoomer")
                         .font(.caption.weight(.semibold)).foregroundStyle(Theme.bark.opacity(0.6))
@@ -163,6 +93,7 @@ struct ObjectModelView: View {
             let url = url
             let loaded = await Task.detached(priority: .userInitiated) { ObjectScene.load(url) }.value
             guard !Task.isCancelled else { return }
+            loaded?.apply(style)
             model = loaded
             failed = loaded == nil
         }
@@ -179,9 +110,9 @@ actor ObjectThumbnailer {
         if let known = UIImage(contentsOfFile: file.path) { return known }
         guard let model = ObjectScene.load(usdz), let device = MTLCreateSystemDefaultDevice() else { return nil }
         let renderer = SCNRenderer(device: device, options: nil)
-        model.scene.background.contents = UIColor.white
-        renderer.scene = model.scene
-        renderer.pointOfView = model.scene.rootNode.childNodes.first { $0.camera != nil }
+        model.stage.scene.background.contents = UIColor.white
+        renderer.scene = model.stage.scene
+        renderer.pointOfView = model.stage.camera
         let image = renderer.snapshot(atTime: 0, with: CGSize(width: 360, height: 360), antialiasingMode: .multisampling4X)
         try? image.pngData()?.write(to: file, options: .atomic)
         return image

@@ -7,12 +7,12 @@ targets:
   QA:
     type: application
     platform: iOS
-    sources: [main.swift, chaise.usdz, ../App/DeviceFlip.swift, ../App/ObjectModelView.swift, ../App/ObjectResultViews.swift, ../App/MeasureReticle.swift, ../App/Theme.swift]
+    sources: [main.swift, chaise.usdz, loft.json, scan.json, ../App/Models.swift, ../App/Plan2DView.swift, ../App/Plan3DScene.swift, ../App/Plan3DView.swift, ../App/OrbitSceneView.swift, ../App/ObjectModelView.swift, ../App/Theme.swift]
     info: {path: Info.plist, properties: {UILaunchScreen: {}, UIUserInterfaceStyle: Light, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]}}
-    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: qa.objets, TARGETED_DEVICE_FAMILY: "1,2"}}
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: qa.plan3d, TARGETED_DEVICE_FAMILY: "1,2"}}
   QATests:
     type: bundle.ui-testing
     platform: iOS
     sources: [Tests.swift]
     dependencies: [{target: QA}]
-    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: qa.objets.tests, GENERATE_INFOPLIST_FILE: YES}}
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: qa.plan3d.tests, GENERATE_INFOPLIST_FILE: YES}}
