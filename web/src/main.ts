@@ -27,10 +27,12 @@ import { renderQuote, settingsSync, mergeSettings, worksOf, wallColorOf, PRESETS
 import type { RoomWorks } from './quote'
 import { Edit3D } from './edit3d'
 import { modeRow, Wall3D, type PartAct, type WallPart } from './wall3d'
-import { Eq3D } from './eq3d'
+import { Eq3D, type Eq3DHooks } from './eq3d'
+import { Net3D } from './net3d'
+import { addPoint, hasRunHeight, removePoint, setRunHeight } from './route'
 import { Furn3D } from './furn3d'
 import { applyBox, boxOf, canBeColumn, columnNote, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
-import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
+import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, outside, outsOf, placeEquipment, setHeight, setMount, SLOPE, usedOuts } from './plumbing'
 import { connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
@@ -85,7 +87,7 @@ function restore(s: string) {
   if (cloud.user) cloud.pushProject(p).catch(() => {})
   editor.select(null)
   // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
-  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || movable(p.equipments?.find((e) => e.id === keep)) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
+  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || [...(p.equipments ?? []), ...(p.networks ?? [])].some((e) => e.id === keep) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
   updateUndoButtons()
   refreshTab()
 }
@@ -595,14 +597,15 @@ function refresh3d() {
   if (first) {
     edit3d = makeEdit3D(viewer)
     wall3d = makeWall3D(viewer)
-    eq3d = makeEq3D(viewer)
+    eq3d = new Eq3D(viewer, $('#view3dHost'), techHooks)
+    net3d = new Net3D(viewer, $('#view3dHost'), techHooks)
     furn3d = makeFurn3D(viewer)
-    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); furn3d!.place() }
-    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __furn3d: furn3d })
-    viewer.onEqPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
+    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place() }
+    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d })
+    viewer.onTechPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onFurnPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onOpPick = (id) => {
-      if (!id && !edit3d?.active && !eq3d?.active && !furn3d?.active) return // un mur en cours de correction : onWallPick décide
+      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active) return // un mur en cours de correction : onWallPick décide
       if (id) renderWallSheet($('#wallSheet'), null)
       editor.select(id)
       syncEdit(true)
@@ -642,6 +645,7 @@ function refresh3d() {
 let edit3d: Edit3D | null = null
 let wall3d: Wall3D | null = null
 let eq3d: Eq3D | null = null
+let net3d: Net3D | null = null
 let furn3d: Furn3D | null = null
 /** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
 let wallTouch: { id: string; at: { x: number; z: number } } | null = null
@@ -678,15 +682,14 @@ function makeWall3D(v: Viewer3D) {
   })
 }
 
-function makeEq3D(v: Viewer3D) {
-  return new Eq3D(v, $('#view3dHost'), {
-    commit: () => { persist(); if (tab === 'split') { renderInspector(); editor.render() } refresh3d() },
-    live: () => { if (tab === 'split') editor.render() },
-    close: () => { editor.select(null); syncEdit() },
-    remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
-    undo, redo,
-    history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
-  })
+/** Équipements et tracés : mêmes suites à donner. */
+const techHooks: Eq3DHooks = {
+  commit: () => { persist(); if (tab === 'split') { renderInspector(); editor.render() } refresh3d() },
+  live: () => { if (tab === 'split') editor.render() },
+  close: () => { editor.select(null); syncEdit() },
+  remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
+  undo: () => undo(), redo: () => redo(),
+  history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
 }
 
 function makeFurn3D(v: Viewer3D) {
@@ -789,15 +792,16 @@ function cleanUI() {
 
 /** Montre les poignées de l'élément choisi, ou les retire. */
 function syncEdit(focus = false) {
-  if (!viewer || !edit3d || !wall3d || !eq3d || !furn3d) return
+  if (!viewer || !edit3d || !wall3d || !eq3d || !net3d || !furn3d) return
   const on = (tab === 'view3d' || tab === 'split') && viewer.mode === 'orbit' && !viewer.after && viewer.split == null
   const p = current(), id = on ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
   edit3d.target(p, wall ? null : id, focus)
   wall3d.target(p, wall ? id : null, focus)
   if (!editor.part) wall3d.setPart(null)
   eq3d.target(p, id, focus)
+  net3d.target(p, id, focus)
   furn3d.target(p, id, focus)
-  const editing = edit3d.active || wall3d.active || eq3d.active || furn3d.active
+  const editing = edit3d.active || wall3d.active || eq3d.active || net3d.active || furn3d.active
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
   viewer.setDimsHidden(editing)
 }
@@ -1093,10 +1097,12 @@ function renderInspector() {
   const niche = p.niches?.find((n) => n.id === id)
   const cm = (v: number) => Math.round(v * 100)
   const num = (sel: string, fn: (v: number) => void) => { const i = host.querySelector<HTMLInputElement>(sel); if (i) i.onchange = () => { fn(+i.value); persist(); editor.render(); renderInspector() } }
+  /** Mesure tapée : champ vidé, l'ancienne valeur revient ; hors limites, on s'arrête à la limite et on le dit. */
+  const typed = (sel: string, fn: (v: number | null) => string | null) => { const i = host.querySelector<HTMLInputElement>(sel); if (i) i.onchange = () => { const t = i.value.trim(), v = t === '' ? null : +t; const limit = Number.isNaN(v) ? null : fn(v); persist(); editor.render(); renderInspector(); if (limit) toast(`${limit}.`, null, 'ruler', 5000) } }
   let del = true
   if (eq) {
     const def = eqDef(eq.type)
-    const wall = isWallOut(eq), hub = isManifold(eq), mv: boolean = movable(eq)
+    const wall = isWallOut(eq), hub = isManifold(eq)
     const issues = hub ? manifoldIssues(p, eq) : (p.networks ?? []).filter((n) => n.type === 'drain' && n.points.some((q) => q.eq === eq.id)).flatMap((n) => networkChecks(p, n).filter((c) => c.level === 'error'))
     host.innerHTML = `<h4>${eq.type === 'drain_out' ? "Sortie d'évacuation" : def?.label ?? eq.type}</h4>
       ${eq.type === 'drain_out' ? `<div class="seg2" role="group" aria-label="Emplacement"><button id="eFloor" class="${wall ? '' : 'active'}">Au sol</button><button id="eWall" class="${wall ? 'active' : ''}">Sur un mur</button></div>
@@ -1106,17 +1112,16 @@ function renderInspector() {
       <p class="note">${usedOuts(p, eq)} utilisé(s) sur ${outsOf(eq)}. Tracez une alimentation depuis la nourrice vers chaque appareil.</p>
       ${(() => { const m = manifoldPlan(p, eq); return m.slots.size ? `<ul class="outs">${(p.networks ?? []).filter((n) => m.slots.has(n.id)).map((n) => `<li>${esc(n.name)}</li>`).join('')}</ul>` : '' })()}` : ''}
       ${issues.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
-      ${mv ? (wall || hub ? `<label>Hauteur depuis le sol (cm) <input id="eH" type="number" min="5" value="${cm(eq.h)}"></label>` : '') : `<label>Hauteur (m) <input id="insH" type="number" step="0.05" value="${eq.h}"></label>`}
+      ${hasHeight(eq) ? `<label>Hauteur depuis le sol (cm) <input id="eH" type="number" inputmode="numeric" min="${wall || hub ? 5 : 0}" max="${cm(ceilingOver(p, eq))}" value="${cmR(eq.h)}"></label>` : ''}
       <label>Repère <input id="insL" value="${esc(eq.label ?? '')}" placeholder="ex. cuisine plan de travail"></label>
       <button id="insDel" class="danger">Supprimer</button>`
-    if (!mv) $<HTMLInputElement>('#insH').onchange = (e) => { eq.h = +(e.target as HTMLInputElement).value; persist() }
     const tap = (sel: string, fn: () => void) => { const b = host.querySelector<HTMLElement>(sel); if (b) b.onclick = () => { fn(); persist(); editor.render(); renderInspector() } }
     tap('#eFloor', () => setMount(p, eq, 'floor'))
     tap('#eWall', () => { if (!setMount(p, eq, 'wall')) toast("Dessinez d'abord une pièce : il n'y a pas encore de mur.", null, 'wall', 5000) })
     tap('#eCol', () => { eq.column = eq.column === false ? undefined : false })
     tap('#eLess', () => { eq.outs = outsOf(eq) - 1 })
     tap('#eMore', () => { eq.outs = outsOf(eq) + 1; placeEquipment(p, eq, eq) })
-    num('#eH', (v) => { eq.h = Math.max(0.05, Math.min(2.4, v / 100)); placeEquipment(p, eq, eq) })
+    typed('#eH', (v) => { if (v === null) return null; const limit = setHeight(p, eq, v / 100); placeEquipment(p, eq, eq); return limit })
     $<HTMLInputElement>('#insL').onchange = (e) => { eq.label = (e.target as HTMLInputElement).value; persist() }
   } else if (net) {
     const L = networkLength(p, net)
@@ -1127,8 +1132,14 @@ function renderInspector() {
       <div class="note">${def?.detail ?? ''}</div>
       <p>Tracé : ${nf(L.horiz)} m · Descentes : ${nf(L.vertical)} m<br><strong>Total avec marge : ${nf(L.total)} m</strong><br>${L.equipments.length} équipement(s) raccordé(s)</p>
       ${net.type === 'drain' ? `<label>Pente (cm par mètre) <input id="nS" type="number" min="1" max="5" step="0.5" value="${net.slope ?? SLOPE}"></label>` : ''}
+      ${hasRunHeight(net) ? `<label>Hauteur de passage (cm) <input id="nH" type="number" inputmode="numeric" min="2" value="${net.h == null ? '' : cmR(net.h)}" placeholder="${net.layer === 'elec' ? 'Auto, au plafond' : 'Auto, au ras du sol'}"></label>` : ''}
+      <label>Points du tracé</label><div class="grid2"><button id="nAdd" title="Ajouter un point au milieu du tronçon">${ic('plus', 15)}Ajouter</button><button id="nCut" title="Retirer le point choisi sur le plan"${editor.vertex === null || net.points.length < 3 ? ' disabled' : ''}>${ic('x', 15)}Retirer</button></div>
+      <p class="note">Sur le plan, tirez un rond pour déplacer un point, un trait pour décaler le tronçon.</p>
       ${checks.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
-      <button id="insDel" class="danger">Supprimer</button>`
+      <button id="insDel" class="danger">Supprimer le tracé</button>`
+    typed('#nH', (v) => setRunHeight(p, net, v === null ? null : v / 100))
+    $('#nAdd').onclick = () => { editor.vertex = addPoint(net, editor.vertex === null ? -1 : Math.min(editor.vertex, net.points.length - 2)); persist(); editor.render(); renderInspector() }
+    $('#nCut').onclick = () => { if (editor.vertex !== null && removePoint(p, net, editor.vertex)) { editor.vertex = null; persist(); editor.render(); renderInspector() } }
     num('#nS', (v) => { net.slope = Math.max(1, Math.min(5, v || SLOPE)) })
     $<HTMLInputElement>('#insN').onchange = (e) => { net.name = (e.target as HTMLInputElement).value; persist() }
   } else if (fu) {

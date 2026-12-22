@@ -6,13 +6,12 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Equipment, Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
-import { ceilingHeight } from './geometry'
 import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
-import { drainRuns, hasColumn, isManifold, isFloorOut, isWallOut, manifoldPlan, movable, OUT_STEP, TUBE_STEP, wallSpot, type ManifoldPlan } from './plumbing'
+import { drainRuns, hasColumn, isManifold, isFloorOut, isWallOut, manifoldPlan, ceilingOver, OUT_STEP, TUBE_STEP, wallSpot, type ManifoldPlan } from './plumbing'
 import { wallTwins, pieceKey, piecesOfWall } from './wallinfo'
 
 /** Opacité en mode « murs transparents » : mur courant, sol, peinture ou faïence choisie, mur sélectionné. */
@@ -21,12 +20,7 @@ const XRAY_WALL = 0.16, XRAY_FLOOR = 0.55, XRAY_FINISH = 0.45, XRAY_SELECTED = 0
 /** Réseaux en 3D : tracés ramenés dans l'épaisseur des murs, descentes vers les équipements. */
 function buildNetworks(p: Project): THREE.Group[] {
   const pieces = wallPieces(p)
-  const polys = p.rooms.map((r) => ({ poly: roomPoly(r), h: Math.max(2.2, ...r.walls.map((w) => w.height)) }))
-  const ceilAt = (x: number, z: number) => {
-    let h = Infinity
-    for (const { poly, h: rh } of polys) if (poly && [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]].some(([dx, dz]) => pointInPoly({ x: x + dx, z: z + dz }, poly))) h = Math.min(h, rh)
-    return Number.isFinite(h) ? h : ceilingHeight(p)
-  }
+  const ceilAt = (x: number, z: number) => ceilingOver(p, { x, z })
   /** Normale du mur orientée toujours du même côté, pour que chaque réseau garde sa « voie » d'un mur à l'autre. */
   const cn = (pc: { n: { x: number; z: number } }) => (pc.n.x < -1e-6 || (Math.abs(pc.n.x) <= 1e-6 && pc.n.z < 0) ? -1 : 1)
   let lane = 0
@@ -135,6 +129,8 @@ function buildNetworks(p: Project): THREE.Group[] {
   }
   const up = new THREE.Vector3(0, 1, 0)
   const segs3: NetSeg[] = []
+  /** place de chaque sommet de tracé, pour ses poignées */
+  const nodes = new Map<string, THREE.Vector3[]>()
   let tag = { type: '', net: '' }
   const tube = (g: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material) => {
     const len = a.distanceTo(b)
@@ -252,20 +248,20 @@ function buildNetworks(p: Project): THREE.Group[] {
     const r = n.type === 'drain' ? 0.04 : n.layer === 'plumb' ? 0.02 : 0.016
     const lift = n.layer === 'elec' ? (k++ % 6) * 0.035 : 0
     const ty = tubeY.get(n.id), lv = (ty?.level ?? 0) * TUBE_STEP
-    const base = ty?.y ?? (n.type === 'hot' ? Math.max(0.32, coldTop ? 0.28 + coldTop : 0) + lv : n.type === 'cold' ? 0.22 + lv : 0)
+    const base = n.h ?? ty?.y ?? (n.type === 'hot' ? Math.max(0.32, coldTop ? 0.28 + coldTop : 0) + lv : n.type === 'cold' ? 0.22 + lv : 0)
     const run = runs.get(n.id)
     // bouts accrochés à une nourrice : chaque tube part de son propre départ
     const hubAt = (q: { x: number; z: number; eq?: string }) => [...hubs.values()].find((h) => (h.feeds.has(n.id) || h.slots.has(n.id)) && (q.eq ? q.eq === h.e.id : Math.hypot(h.e.x - q.x, h.e.z - q.z) < 0.12))
     const offOf = (h: ManifoldPlan) => (h.feeds.has(n.id) ? h.feeds.get(n.id)! * (h.width / 2 + 0.05) : h.slots.get(n.id)!.off)
-    let path = n.points
+    let path: { x: number; z: number; eq?: string; src: number }[] = n.points.map((q, src) => ({ ...q, src }))
     if (hubs.size) {
       const shift = (list: typeof path) => {
         const h = list[0] && hubAt(list[0])
         if (!h) return list
         const o = offOf(h), mv = (q: { x: number; z: number }) => ({ x: q.x + h.u.x * o, z: q.z + h.u.z * o }), nx = list[1]
-        const out = [{ ...mv(list[0]), eq: h.e.id }, ...list.slice(1)]
+        const out = [{ ...mv(list[0]), eq: h.e.id, src: list[0].src }, ...list.slice(1)]
         // départ perpendiculaire au mur : le tube file droit, puis rejoint l'axe du tracé
-        if (nx && Math.abs((nx.x - list[0].x) * h.u.x + (nx.z - list[0].z) * h.u.z) < 0.5 * Math.hypot(nx.x - list[0].x, nx.z - list[0].z)) out.splice(1, 0, { ...mv(nx), eq: undefined as unknown as string })
+        if (nx && Math.abs((nx.x - list[0].x) * h.u.x + (nx.z - list[0].z) * h.u.z) < 0.5 * Math.hypot(nx.x - list[0].x, nx.z - list[0].z)) out.splice(1, 0, { ...mv(nx), src: -1 })
         return out
       }
       path = shift([...shift([...path])].reverse()).reverse()
@@ -273,7 +269,7 @@ function buildNetworks(p: Project): THREE.Group[] {
     const pts = path.map((q, qi) => {
       const s = snap(q.x, q.z)
       const ceil = ceilAt(q.x, q.z)
-      const y = run ? run.y[qi] : n.layer === 'plumb' ? base : s.wall ? Math.min(2.3, ceil - 0.2) - lift : ceil - 0.04 - lift / 2
+      const y = run ? run.y[qi] : n.layer === 'plumb' ? base : n.h != null ? Math.min(n.h, ceil - 0.04) : s.wall ? Math.min(2.3, ceil - 0.2) - lift : ceil - 0.04 - lift / 2
       const eq = (p.equipments ?? []).find((e) => (q.eq ? e.id === q.eq : e.layer === n.layer && Math.hypot(e.x - q.x, e.z - q.z) < 0.12))
       return { q, s, y, wall: s.wall, eq }
     })
@@ -301,8 +297,11 @@ function buildNetworks(p: Project): THREE.Group[] {
         break
       }
     }
+    const spots: THREE.Vector3[] = []
+    nodes.set(n.id, spots)
     pts.forEach((pt, i) => {
       const at0 = segs[i]?.a ?? segs[i - 1]?.b ?? V(pt.s.x, pt.y, pt.s.z)
+      if (pt.q.src >= 0) spots[pt.q.src] = at0.clone()
       joint(g, at0, r, m)
       const hub = pt.eq && (i === 0 || i === pts.length - 1) ? hubAt({ ...pt.q, eq: pt.eq.id }) : undefined
       if (hub) {
@@ -331,6 +330,7 @@ function buildNetworks(p: Project): THREE.Group[] {
   }
   groups.plumb.userData.segs = segs3.filter((x) => x.type === 'cold' || x.type === 'hot' || x.type === 'drain')
   groups.elec.userData.segs = segs3.filter((x) => !groups.plumb.userData.segs.includes(x))
+  groups.plumb.userData.nodes = groups.elec.userData.nodes = nodes
   return [groups.elec, groups.plumb]
 }
 
@@ -840,8 +840,8 @@ export class Viewer3D {
   onWallPick: (wallId: string | null, at?: { x: number; z: number }) => void = () => {}
   /** Maquette seule : ouverture ou niche touchée (null : autre chose). */
   onOpPick: (id: string | null) => void = () => {}
-  /** Maquette seule : sortie d'évacuation ou nourrice touchée. */
-  onEqPick: (id: string) => void = () => {}
+  /** Équipement ou tracé touché dans la 3D seule. */
+  onTechPick: (id: string) => void = () => {}
   /** Meuble touché dans la 3D seule. */
   onFurnPick: (id: string) => void = () => {}
   /** Appelé à chaque image, pour placer les poignées de modification. */
@@ -1364,12 +1364,11 @@ export class Viewer3D {
       if (!this.after && this.split == null) {
         // ouverture ou niche : on la corrige sur place ; retoucher au même endroit choisit le mur
         const again = this.hiId && this.lastPick && this.lastPick.view === this.viewKey() && Math.hypot(e.clientX - this.lastPick.x, e.clientY - this.lastPick.y) < 6
-        const eq = again ? null : this.pickMovable(e.clientX, e.clientY)
-        if (eq) { this.lastPick = null; this.onEqPick(eq); return }
-        // le plus proche d'abord, meuble, ouverture ou niche
-        const list = [...this.pickFurniture(e.clientX, e.clientY), ...this.pickOpenings(e.clientX, e.clientY).map((o) => ({ ...o, furn: false }))].sort((a, b) => a.d - b.d)
+        // le plus proche d'abord : équipement, tracé, meuble, ouverture ou niche
+        const list: { id: string; d: number; furn?: boolean; tech?: boolean }[] = [...this.pickTech(e.clientX, e.clientY, e.pointerType !== 'mouse'), ...this.pickFurniture(e.clientX, e.clientY), ...this.pickOpenings(e.clientX, e.clientY)].sort((a, b) => a.d - b.d)
         this.lastPick = { x: e.clientX, y: e.clientY, view: this.viewKey() }
         const el = again ? list[list.findIndex((o) => o.id === this.hiId) + 1] : list[0]
+        if (el?.tech) { this.onTechPick(el.id); return }
         if (el?.furn) { this.onFurnPick(el.id); return }
         this.onOpPick(el?.id ?? null)
         if (el) return
@@ -1391,21 +1390,39 @@ export class Viewer3D {
     })
   }
 
-  /** Sortie d'évacuation ou nourrice sous le pointeur, avec quelques pixels de tolérance. */
-  private pickMovable(cx: number, cy: number): string | null {
-    const g = this.content?.getObjectByName('plumb'), p = this.project
-    if (!g?.visible || !p) return null
-    const r = this.renderer.domElement.getBoundingClientRect()
+  /** Équipements et tracés sous le pointeur ou à quelques pixels, du plus proche au plus lointain. Un mur ou un sol plein les cache. */
+  private pickTech(cx: number, cy: number, touch: boolean): { id: string; d: number; tech: true }[] {
+    const c = this.content, out = new Map<string, number>()
+    if (!c) return []
+    const r = this.renderer.domElement.getBoundingClientRect(), tol = touch ? 13 : 7
     this.ray.far = Infinity
-    for (const [dx, dy] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]]) {
-      this.ray.setFromCamera(new THREE.Vector2(((cx + dx - r.left) / r.width) * 2 - 1, -((cy + dy - r.top) / r.height) * 2 + 1), this.camera)
-      const h = this.ray.intersectObjects(g.children.filter((o) => o.visible && movable(p.equipments?.find((e) => e.id === o.userData.eqId))), false).find((x) => this.clipKeeps(x.point))
-      if (!h) continue
-      // murs pleins : un mur devant cache l'élément
-      if (!this.xray && this.ray.intersectObjects(this.content!.userData.wallMeshes as THREE.Mesh[], false).some((x) => x.distance < h.distance - 0.02 && this.clipKeeps(x.point))) return null
-      return h.object.userData.eqId as string
+    const solid: THREE.Object3D[] = []
+    if (!this.xray) c.traverse((o) => { if (o.userData.roomId || o.userData.wallId) solid.push(o) })
+    for (const [k, ring] of [[0, [[0, 0]]], [tol / 2, [[1, 0], [-1, 0], [0, 1], [0, -1]]], [tol, [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]]] as [number, number[][]][]) {
+      if (out.size) break
+      for (const [dx, dy] of ring) {
+        this.ray.setFromCamera(new THREE.Vector2(((cx + dx * k - r.left) / r.width) * 2 - 1, -((cy + dy * k - r.top) / r.height) * 2 + 1), this.camera)
+        const wall = solid.length ? this.ray.intersectObjects(solid, false).find((h) => this.clipKeeps(h.point)) : undefined
+        for (const n of ['elec', 'plumb']) {
+          const g = c.getObjectByName(n)
+          if (!g?.visible) continue
+          for (const h of this.ray.intersectObjects(g.children.filter((o) => o.visible), true)) {
+            if (!this.clipKeeps(h.point) || (wall && wall.distance < h.distance - 0.02)) continue
+            let o: THREE.Object3D | null = h.object
+            while (o && !(o.userData.eqId ?? o.userData.netId)) o = o.parent
+            const id = o && (o.userData.eqId ?? o.userData.netId)
+            // un équipement passe devant le tube qui le dessert
+            if (id) out.set(id, Math.min(out.get(id) ?? Infinity, h.distance - (o!.userData.eqId ? 0.06 : 0)))
+          }
+        }
+      }
     }
-    return null
+    return [...out].map(([id, d]) => ({ id, d, tech: true as const }))
+  }
+
+  /** Place des sommets d'un tracé dans la maquette. */
+  routeNodes(id: string): THREE.Vector3[] {
+    return (this.content?.getObjectByName('elec')?.userData.nodes as Map<string, THREE.Vector3[]> | undefined)?.get(id) ?? []
   }
 
   /** Meubles sous le pointeur, du plus proche au plus lointain. Un mur plein les cache. */
@@ -1449,6 +1466,7 @@ export class Viewer3D {
     c.add(...buildNetworks(p))
     this.hiId = sel
     this.applyLayers()
+    if (sel && p.networks?.some((n) => n.id === sel)) this.highlight(sel)
   }
 
   /** Endroit du dernier mur touché. */
