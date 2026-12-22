@@ -34,8 +34,11 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
     init?(rooms: [RoomData], niches: [NicheData]) {
         super.init()
         let frames = rooms.enumerated().flatMap { i, r in r.walls.compactMap { WallFrame($0, room: r, index: i) } }
-        let openings = rooms.enumerated().flatMap { i, r in
-            r.doors.map { PlanOpening($0, .door, i) } + r.windows.map { PlanOpening($0, .window, i) } + r.openings.map { PlanOpening($0, .passage, i) }
+        var openings: [PlanOpening] = []
+        for (i, r) in rooms.enumerated() {
+            openings += r.doors.map { PlanOpening($0, .door, i) }
+            openings += r.windows.map { PlanOpening($0, .window, i) }
+            openings += r.openings.map { PlanOpening($0, .passage, i) }
         }
         guard !frames.isEmpty else { return nil }
 
@@ -367,7 +370,10 @@ private struct WallFrame {
 
         // Côté extérieur : celui qui n'est pas dans le sol de la pièce, sinon à l'opposé du centre des murs.
         let n = SIMD3<Float>(-u.z, 0, u.x)
-        let floor = r.floors.compactMap(\.polygon).map { $0.filter { $0.count == 3 }.map { SIMD2($0[0], $0[2]) } }.filter { $0.count >= 3 }
+        let floor: [[SIMD2<Float>]] = r.floors.compactMap { f in
+            let p = (f.polygon ?? []).filter { $0.count == 3 }.map { SIMD2<Float>($0[0], $0[2]) }
+            return p.count >= 3 ? p : nil
+        }
         func inside(_ d: Float) -> Bool {
             let p = SIMD2(c.x + n.x * d, c.z + n.z * d)
             return floor.contains { PlanGeometry.contains($0, p) }
@@ -380,7 +386,9 @@ private struct WallFrame {
         }
 
         let origin = start
-        let poly = (w.polygon ?? []).filter { $0.count == 3 }.map { SIMD2(simd_dot(SIMD3($0[0], 0, $0[2]) - origin, u), $0[1]) }
+        let poly: [SIMD2<Float>] = (w.polygon ?? []).filter { $0.count == 3 }.map { c in
+            SIMD2<Float>(simd_dot(SIMD3<Float>(c[0], 0, c[2]) - origin, u), c[1])
+        }
         let wide = (poly.map(\.x).max() ?? 0) - (poly.map(\.x).min() ?? 0)
         outline = poly.count >= 3 && abs(wide - w.width) < 0.1 ? poly : []
     }
@@ -498,9 +506,14 @@ private enum PlanGeometry {
     /// Découpe le mur en tranches verticales entre les ouvertures et les cassures du rampant.
     static func wall(_ f: WallFrame, from start: Float, to end: Float, holes: [Hole], body: inout PlanMesh, trace: inout PlanMesh) {
         let t = WallFrame.thickness, up = SIMD3<Float>(0, 1, 0)
-        var stops = [start, end] + holes.flatMap { [$0.s0, $0.s1] } + f.outline.map(\.x)
+        var stops: [Float] = [start, end]
+        stops += holes.flatMap { [$0.s0, $0.s1] }
+        stops += f.outline.map(\.x)
         stops = stops.filter { $0 >= start && $0 <= end }.sorted()
-        stops = stops.reduce(into: []) { if $0.last.map({ $1 - $0 < 0.002 }) != true { $0.append($1) } }
+        stops = stops.reduce(into: []) { kept, s in
+            if let last = kept.last, s - last < 0.002 { return }
+            kept.append(s)
+        }
         var previous: [Solid] = []
         for i in 0..<max(0, stops.count - 1) {
             let s0 = stops[i], s1 = stops[i + 1], mid = (s0 + s1) / 2
