@@ -15,6 +15,10 @@ enum Theme {
     static let coral = Color(red: 0.725, green: 0.227, blue: 0.196)
     static let line = Color(red: 0.89, green: 0.902, blue: 0.89)
 
+    // Réticule de visée : teintes claires, lisibles sur l'image de la caméra
+    static let reticleAligned = Color(red: 0.36, green: 0.89, blue: 0.62)
+    static let reticleWarning = Color(red: 1, green: 0.72, blue: 0.3)
+
     static let background = LinearGradient(colors: [Color(red: 0.886, green: 0.941, blue: 0.949), sand, sand], startPoint: .top, endPoint: .bottom)
 }
 
