@@ -43,3 +43,8 @@ jobs:
           cd ios && xcodegen generate
           set -o pipefail
           xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+  syntaxe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc --version; swiftc -frontend -parse ios/App/*.swift && echo SYNTAX passed; for f in ios/QA/*.swift; do swiftc -frontend -parse $f; done
