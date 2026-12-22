@@ -2,42 +2,38 @@ name: QA temporaire
 on: {push: {branches: [claude/project-thread-nluood]}}
 permissions: {contents: read}
 jobs:
-  shots:
+  tout:
     runs-on: macos-15
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {n: tel, device: "iPhone 16 Pro"}
-          - {n: pad, device: "iPad Pro 11-inch (M4)"}
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen || brew install xcodegen
-      - run: |
+      - name: App
+        run: |
+          cd ios && xcodegen generate
+          set -o pipefail
+          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+      - name: Captures
+        if: always()
+        run: |
           cd ios/QA && xcodegen generate
-          U=$(xcrun simctl create d "${{ matrix.device }}"); xcrun simctl bootstatus $U -b >/dev/null
+          R=0
+          for D in "tel|iPhone 16 Pro" "pad|iPad Pro 11-inch (M4)"; do
+          export K=${D%%|*}; rm -rf r.xcresult shots
+          U=$(xcrun simctl create d "${D#*|}"); xcrun simctl bootstatus $U -b >/dev/null
           set +e
           xcodebuild test -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build -resultBundlePath r.xcresult 2>&1 | grep -E "error: |BUILD|TEST|passed|failed|LOG "
-          R=${PIPESTATUS[0]}
+          [ ${PIPESTATUS[0]} = 0 ] || R=1
           xcrun xcresulttool export attachments --path r.xcresult --output-path shots
           python3 - <<'P'
-          import json,subprocess,base64
+          import json,subprocess,base64,os
           for t in json.load(open('shots/manifest.json')):
               for a in t['attachments']:
                   n=a['suggestedHumanReadableName']
                   if not n.startswith('SHOT_'): continue
                   subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65','shots/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
-                  print('SHOT ${{ matrix.n }}-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode())
+                  print('SHOT',os.environ['K']+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode())
           P
+          xcrun simctl shutdown $U
+          done
           exit $R
-  app:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen || brew install xcodegen
-      - run: |
-          cd ios && xcodegen generate
-          set -o pipefail
-          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
