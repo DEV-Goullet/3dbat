@@ -10,7 +10,7 @@ import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
-import { FURNITURE, furnDef, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
+import { FURNITURE, furnDef, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
@@ -28,6 +28,8 @@ import type { RoomWorks } from './quote'
 import { Edit3D } from './edit3d'
 import { Wall3D, type PartAct, type WallPart } from './wall3d'
 import { Eq3D } from './eq3d'
+import { Furn3D } from './furn3d'
+import { canBeColumn, columnNote, setFurnType } from './furnedit'
 import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
 import { connect, nextReach, setWallDim, straighten, wallDims, wallTarget, type WallEdit } from './walls'
 import { addAcross, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
@@ -83,7 +85,7 @@ function restore(s: string) {
   if (cloud.user) cloud.pushProject(p).catch(() => {})
   editor.select(null)
   // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
-  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || movable(p.equipments?.find((e) => e.id === keep)))) editor.select(keep)
+  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || movable(p.equipments?.find((e) => e.id === keep)) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
   updateUndoButtons()
   refreshTab()
 }
@@ -594,11 +596,13 @@ function refresh3d() {
     edit3d = makeEdit3D(viewer)
     wall3d = makeWall3D(viewer)
     eq3d = makeEq3D(viewer)
-    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place() }
-    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d })
+    furn3d = makeFurn3D(viewer)
+    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); furn3d!.place() }
+    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __furn3d: furn3d })
     viewer.onEqPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
+    viewer.onFurnPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onOpPick = (id) => {
-      if (!id && !edit3d?.active && !eq3d?.active) return // un mur en cours de correction : onWallPick décide
+      if (!id && !edit3d?.active && !eq3d?.active && !furn3d?.active) return // un mur en cours de correction : onWallPick décide
       if (id) renderWallSheet($('#wallSheet'), null)
       editor.select(id)
       syncEdit(true)
@@ -638,6 +642,7 @@ function refresh3d() {
 let edit3d: Edit3D | null = null
 let wall3d: Wall3D | null = null
 let eq3d: Eq3D | null = null
+let furn3d: Furn3D | null = null
 /** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
 let wallTouch: { id: string; at: { x: number; z: number } } | null = null
 
@@ -678,6 +683,19 @@ function makeEq3D(v: Viewer3D) {
     live: () => { if (tab === 'split') editor.render() },
     close: () => { editor.select(null); syncEdit() },
     remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
+    undo, redo,
+    history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
+  })
+}
+
+function makeFurn3D(v: Viewer3D) {
+  const redraw = () => { if (tab === 'split') { renderInspector(); editor.render() } refresh3d() }
+  return new Furn3D(v, $('#view3dHost'), {
+    commit: () => { persist(); redraw() },
+    live: () => { if (tab === 'split') editor.render() },
+    close: () => { editor.select(null); syncEdit() },
+    remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Meuble supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
+    duplicate: (id) => { editor.select(id); editor.duplicateSelected(); redraw() },
     undo, redo,
     history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
   })
@@ -763,14 +781,15 @@ function cleanUI() {
 
 /** Montre les poignées de l'élément choisi, ou les retire. */
 function syncEdit(focus = false) {
-  if (!viewer || !edit3d || !wall3d || !eq3d) return
+  if (!viewer || !edit3d || !wall3d || !eq3d || !furn3d) return
   const on = (tab === 'view3d' || tab === 'split') && viewer.mode === 'orbit' && !viewer.after && viewer.split == null
   const p = current(), id = on ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
   edit3d.target(p, wall ? null : id, focus)
   wall3d.target(p, wall ? id : null, focus)
   if (!editor.part) wall3d.setPart(null)
   eq3d.target(p, id, focus)
-  const editing = edit3d.active || wall3d.active || eq3d.active
+  furn3d.target(p, id, focus)
+  const editing = edit3d.active || wall3d.active || eq3d.active || furn3d.active
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
   viewer.setDimsHidden(editing)
 }
@@ -1107,10 +1126,12 @@ function renderInspector() {
   } else if (fu) {
     const def = furnDef(fu.type)
     const scanned = p.rooms.some((r) => r.objects.some((o) => o.id === fu.id))
-    const fixed = ['counter', 'cooktop_unit', 'kitchen_sink', 'wall_cabinet', 'fridge', 'island', 'bathtub', 'shower', 'wc', 'washbasin'].includes(fu.type)
+    const fixed = ['counter', 'cooktop_unit', 'kitchen_sink', 'wall_cabinet', 'oven_column', 'fridge', 'island', 'bathtub', 'shower', 'wc', 'washbasin'].includes(fu.type)
     host.innerHTML = `<h4>${ic('box')}${esc(fu.label || def.label)}</h4>
       <p class="note tag">${fu.type.startsWith('scan:') ? 'Objet scanné en 3D' : fixed ? 'Équipement fixe' : 'Meuble'}${scanned ? ' repéré par le scan' : ''}</p>
       ${fu.type.startsWith('scan:') && (Math.abs(fu.w - def.w) > 0.005 || Math.abs(fu.d - def.d) > 0.005 || Math.abs(fu.h - def.h) > 0.005) ? `<button id="fReal" class="btn">Revenir à la taille réelle (${cmR(def.w)} × ${cmR(def.d)} × ${cmR(def.h)} cm)</button>` : ''}
+      ${fu.type.startsWith('scan:') ? '' : `<label>Type<select id="fT">${furnOptions(fu.type)}</select></label>`}
+      ${canBeColumn(fu) ? `<button id="fCol" class="btn secondary wide">${ic('oven', 16)}En faire une colonne de fours</button>` : ''}
       <p class="note">Il ne compte ni dans les surfaces ni dans les murs. Touchez l'œil en haut du plan pour masquer tout le mobilier.</p>
       <div class="grid2">
         <label>Largeur (cm)<input id="fW" type="number" value="${cm(fu.w)}"></label>
@@ -1128,6 +1149,10 @@ function renderInspector() {
     num('#fR', (v) => { fu.rot = ((v % 360) + 360) % 360 })
     num('#fY', (v) => { fu.y = v > 0 ? v / 100 : undefined })
     $<HTMLInputElement>('#fL').onchange = (e) => { fu.label = (e.target as HTMLInputElement).value || undefined; persist(); renderInspector() }
+    const retype = (t: string) => { const n = columnNote(setFurnType(p, fu, t)); persist(); editor.render(); renderInspector(); if (n) toast(n, null, 'oven', 5000) }
+    const ft = host.querySelector<HTMLSelectElement>('#fT'), fc = host.querySelector<HTMLButtonElement>('#fCol')
+    if (ft) ft.onchange = () => retype(ft.value)
+    if (fc) fc.onclick = () => retype('oven_column')
     $('#fRot').onclick = () => { editor.rotateSelected(90); renderInspector() }
     $('#fDup').onclick = () => editor.duplicateSelected()
     const real = document.querySelector<HTMLButtonElement>('#fReal')

@@ -571,6 +571,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 .toast.up { bottom: 78px; }
 @media (max-width: 1180px) { .toast.up { bottom: 132px; } }
+/* la barre de correction de la 3D reste accessible ; largeur utile sur téléphone */
+body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
+@media (max-width: 760px) { .toast { width: max-content; } }
 .login-sheet { width: min(420px, 100%); }
 .login-body { padding: 16px 22px 22px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
 .login-lead { margin: 0 0 4px; color: var(--ink-2, #4a5b5e); font-size: 14px; line-height: 1.45; }
@@ -832,6 +835,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .q3d-n { flex: 1.4; text-align: center; font-weight: 650; }
 .e3d-door { margin-top: 6px; gap: 6px; }
 .e3d-door button { flex: 1; border-color: var(--line); font-size: 13px; white-space: nowrap; }
+.f3d .e3d-kind { max-width: 190px; }
+.f3d .e3d-door { gap: 6px !important; }
+.f3d .e3d-door button { flex: 1 1 auto; padding: 0 7px; gap: 5px; }
+.f3d .e3d-door button[data-a="dup"] { flex: 0 0 42px; }
+.e3d-msg.info { color: var(--p-700); font-weight: 600; }
 .ws-move { width: 100%; margin-bottom: 12px; }
 .ws-kill { margin: -4px 0 12px; }
 .ins-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
@@ -861,6 +869,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .e3d.tight .e3d-row [data-a="zoom"], .e3d.tight .e3d-row [data-a="ok"] { padding: 0 10px; }
   .e3d.tight .e3d-kind { max-width: 88px; }
   .e3d-kind { max-width: 104px; padding: 0 4px; }
+  .f3d .e3d-name { flex: 1 1 0; margin-right: 4px; }
+  .f3d .e3d-kind, .f3d.tight .e3d-kind { max-width: none; width: 100%; min-width: 0; }
+  .f3d .e3d-door button { font-size: 12.5px; padding: 0 4px; }
   .e3d-pad { left: 50%; right: auto; transform: translateX(-50%); bottom: 8px; width: min(320px, calc(100% - 16px)); padding: 10px; }
   .e3d-pad .keys button, .e3d-pad > button { min-height: 42px; }
 }

@@ -842,6 +842,8 @@ export class Viewer3D {
   onOpPick: (id: string | null) => void = () => {}
   /** Maquette seule : sortie d'évacuation ou nourrice touchée. */
   onEqPick: (id: string) => void = () => {}
+  /** Meuble touché dans la 3D seule. */
+  onFurnPick: (id: string) => void = () => {}
   /** Appelé à chaque image, pour placer les poignées de modification. */
   onFrame: () => void = () => {}
   onPhotoPick: (id: string) => void = () => {}
@@ -1364,11 +1366,13 @@ export class Viewer3D {
         const again = this.hiId && this.lastPick && this.lastPick.view === this.viewKey() && Math.hypot(e.clientX - this.lastPick.x, e.clientY - this.lastPick.y) < 6
         const eq = again ? null : this.pickMovable(e.clientX, e.clientY)
         if (eq) { this.lastPick = null; this.onEqPick(eq); return }
-        const ops = this.pickOpenings(e.clientX, e.clientY)
+        // le plus proche d'abord, meuble, ouverture ou niche
+        const list = [...this.pickFurniture(e.clientX, e.clientY), ...this.pickOpenings(e.clientX, e.clientY).map((o) => ({ ...o, furn: false }))].sort((a, b) => a.d - b.d)
         this.lastPick = { x: e.clientX, y: e.clientY, view: this.viewKey() }
-        const op = again ? ops[ops.indexOf(this.hiId!) + 1] : ops[0]
-        this.onOpPick(op ?? null)
-        if (op) return
+        const el = again ? list[list.findIndex((o) => o.id === this.hiId) + 1] : list[0]
+        if (el?.furn) { this.onFurnPick(el.id); return }
+        this.onOpPick(el?.id ?? null)
+        if (el) return
       }
       const hit = this.pickAt(e.clientX, e.clientY)
       // après travaux : toucher une pièce ouvre ses finitions
@@ -1404,6 +1408,38 @@ export class Viewer3D {
     return null
   }
 
+  /** Meubles sous le pointeur, du plus proche au plus lointain. Un mur plein les cache. */
+  private pickFurniture(cx: number, cy: number): { id: string; d: number; furn: true }[] {
+    const g = this.content?.getObjectByName('furn')
+    if (!g?.visible) return []
+    const r = this.renderer.domElement.getBoundingClientRect()
+    this.ray.far = Infinity
+    this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
+    const wall = this.xray ? undefined : this.ray.intersectObjects(this.content!.userData.wallMeshes as THREE.Mesh[], false).find((h) => this.clipKeeps(h.point))
+    const out = new Map<string, number>()
+    for (const h of this.ray.intersectObject(g, true)) {
+      if (!this.clipKeeps(h.point) || (wall && wall.distance < h.distance - 0.02)) continue
+      let o: THREE.Object3D | null = h.object
+      while (o && !o.userData.furnId) o = o.parent
+      if (o && !out.has(o.userData.furnId)) out.set(o.userData.furnId, h.distance)
+    }
+    return [...out].map(([id, d]) => ({ id, d, furn: true as const }))
+  }
+
+  /** Redessine seulement ce meuble, pour suivre un geste. */
+  rebuildFurniture(id: string) {
+    const f = this.project?.furniture?.find((x) => x.id === id)
+    for (const c of [this.content, this.before]) {
+      const g = c?.getObjectByName('furn')
+      if (!g || !f) continue
+      if (c === this.content) this.highlight(null)
+      const old = g.children.find((o) => o.userData.furnId === id)
+      if (old) { g.remove(old); disposeTree(old) }
+      g.add(furnitureObject(f))
+    }
+    this.highlight(id)
+  }
+
   /** Redessine seulement les réseaux, pour suivre un geste. */
   rebuildNetworks(sel: string | null) {
     const p = this.project, c = this.content
@@ -1424,7 +1460,7 @@ export class Viewer3D {
    * Ouvertures et niches sous le pointeur, de la plus proche à la plus lointaine. Une baie libre est un vide :
    * on teste donc l'emplacement dans le mur, et non les objets dessinés.
    */
-  private pickOpenings(cx: number, cy: number): string[] {
+  private pickOpenings(cx: number, cy: number): { id: string; d: number }[] {
     const p = this.project
     if (!p || !this.content) return []
     const r = this.renderer.domElement.getBoundingClientRect()
@@ -1447,7 +1483,8 @@ export class Viewer3D {
     // murs pleins : un mur devant cache l'ouverture
     let wall = Infinity
     if (!this.xray) for (const h of this.ray.intersectObjects(this.content.userData.wallMeshes as THREE.Mesh[], false)) if (!h.object.userData.nicheId && this.clipKeeps(h.point)) { wall = h.distance; break }
-    return [...new Set(found.filter((f) => f.d < wall + 0.02).sort((a, b) => a.d - b.d).map((f) => f.id))]
+    const seen = new Set<string>()
+    return found.filter((f) => f.d < wall + 0.02).sort((a, b) => a.d - b.d).filter((f) => !seen.has(f.id) && !!seen.add(f.id))
   }
 
   private pickAt(cx: number, cy: number): { kind: 'room' | 'wall' | 'op'; id: string; at?: { x: number; z: number } } | null {
@@ -1512,7 +1549,7 @@ export class Viewer3D {
       const g = this.content.getObjectByName(n)
       if (g) for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
     }
-    const list = [...new Set([...solid, ...this.pickOpenings(cx, cy), ...ghost])]
+    const list = [...new Set([...solid, ...this.pickOpenings(cx, cy).map((o) => o.id), ...ghost])]
     const view = this.viewKey()
     const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < 6
     this.lastPick = { x: cx, y: cy, view }
