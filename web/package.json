@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "esbuild test/edit.test.ts --bundle --platform=node --format=esm --outfile=node_modules/.tmp/edit.test.mjs --log-level=warning && node node_modules/.tmp/edit.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

@@ -4,6 +4,7 @@ import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { adoptObject } from './objects'
+import { addNiche, addOpening, removeElement } from './edit'
 import { nearestWall, wallFrames, floorLevel, SEL_COLOR, selColorOf } from './arch'
 
 export type Tool =
@@ -247,37 +248,24 @@ export class PlanEditor {
     if (t.kind === 'opening') {
       const nw = nearestWall(p, w, 0.8)
       if (!nw) return
-      const spec = t.cat === 'door' ? { w: 0.83, h: 2.04, b: 0 } : t.cat === 'window' ? { w: 1.2, h: 1.25, b: 0.95 } : t.posts ? { w: 1.5, h: 9, b: 0 } : { w: 0.9, h: 2.1, b: 0 }
-      const f = nw.f
-      const sw = Math.min(spec.w, f.L - 0.1)
-      const s0 = Math.max(0.05, Math.min(f.L - sw - 0.05, nw.s - sw / 2))
-      const a = { x: f.a.x + f.u.x * s0, z: f.a.z + f.u.z * s0 }, b = { x: a.x + f.u.x * sw, z: a.z + f.u.z * sw }
-      const surf = makeSurface(t.cat, a, b, Math.min(spec.h, f.h - 0.05), floorLevel(p) + spec.b)
-      surf.parentId = f.w.id
-      const room = p.rooms[f.i]
-      if (t.cat === 'door') room.doors.push(surf)
-      else if (t.cat === 'window') room.windows.push(surf)
-      else room.openings.push(surf)
-      if (t.posts) (p.openingProps ??= {})[surf.id] = { posts: t.posts }
+      const id = addOpening(p, nw.f.w.id, nw.s, t.cat, t.posts)
+      if (!id) { this.onNotice('Pas assez de place sur ce mur.'); return }
       this.setTool({ kind: 'select' })
       this.onToolDone()
-      this.select(surf.id)
+      this.select(id)
       this.changed()
       return
     }
     if (t.kind === 'niche') {
       const nw = nearestWall(p, w, 0.8)
       if (!nw) return
-      const f = nw.f
-      const nwid = Math.min(0.6, f.L - 0.1)
-      const s = Math.max(0.05 + nwid / 2, Math.min(f.L - nwid / 2 - 0.05, nw.s))
-      const n = { id: crypto.randomUUID(), wallId: f.w.id, s, w: nwid, h: Math.min(0.4, f.h - 0.2), b: Math.min(1.2, Math.max(0, f.h - 0.6)), d: 0.15, label: 'Étagère encastrée' }
-      p.niches = [...(p.niches ?? []), n]
+      const id = addNiche(p, nw.f.w.id, nw.s)
+      if (!id) { this.onNotice('Pas assez de place sur ce mur.'); return }
       this.setTool({ kind: 'select' })
       this.onToolDone()
-      this.select(n.id)
+      this.select(id)
       this.changed()
-      this.onNichePlaced(n.id)
+      this.onNichePlaced(id)
       return
     }
     // sélection / déplacement
@@ -472,12 +460,7 @@ export class PlanEditor {
     p.furniture = (p.furniture ?? []).filter((f) => f.id !== id)
     p.sections = (p.sections ?? []).filter((s) => s.id !== id)
     if (p.photos) p.photos = p.photos.filter((x) => x.id !== id)
-    p.niches = (p.niches ?? []).filter((n) => n.id !== id)
-    for (const r of p.rooms) {
-      r.doors = r.doors.filter((s) => s.id !== id)
-      r.windows = r.windows.filter((s) => s.id !== id)
-      r.openings = r.openings.filter((s) => s.id !== id)
-    }
+    removeElement(p, id)
     for (const n of p.networks) for (const pt of n.points) if (pt.eq === id) delete pt.eq
     this.select(null)
     this.changed()

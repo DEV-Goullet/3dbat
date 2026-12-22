@@ -419,7 +419,8 @@ function inFurniture(o: THREE.Object3D | null, id: string) {
   return false
 }
 
-export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } = { tech: true }) {
+/** walls : ne construire que ces murs et leurs ouvertures (mise à jour rapide pendant un geste). */
+export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> } = { tech: true }) {
   const group = new THREE.Group()
   const after = !!opts.after
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f4, roughness: 0.92, side: THREE.DoubleSide })
@@ -518,6 +519,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
   let curOp: string | null = null
 
   for (const pc of wallPieces(p)) {
+    if (opts.walls && !opts.walls.has(pc.wallId)) continue
     const H = pc.h
     for (const sg of pc.segs) {
       curOp = null
@@ -573,6 +575,9 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
     }
   }
 
+  group.userData.wallMeshes = wallMeshes
+  if (opts.walls) return group
+
   for (const r of p.rooms) {
     const poly = roomPoly(r)
     if (!poly) continue
@@ -613,7 +618,6 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean } 
       group.add(m)
     }
   }
-  group.userData.wallMeshes = wallMeshes
   return group
 }
 
@@ -690,7 +694,11 @@ export class Viewer3D {
   private dimSel: { kind: 'room' | 'wall' | 'op'; id: string } | null = null
   private dimTick = 0
   onDimSelect: (label: string | null) => void = () => {}
-  onWallPick: (wallId: string | null) => void = () => {}
+  onWallPick: (wallId: string | null, at?: { x: number; z: number }) => void = () => {}
+  /** Maquette seule : ouverture ou niche touchée (null : autre chose). */
+  onOpPick: (id: string | null) => void = () => {}
+  /** Appelé à chaque image, pour placer les poignées de modification. */
+  onFrame: () => void = () => {}
   onPhotoPick: (id: string) => void = () => {}
   onRoomPick: (roomId: string | null) => void = () => {}
   private pickPhoto(cx: number, cy: number): string | null {
@@ -870,17 +878,19 @@ export class Viewer3D {
     this.scene.add(this.avatar.g)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.maxPolarAngle = Math.PI * 0.495
+    this.controls.addEventListener('start', () => { this.fly = null })
     new ResizeObserver(() => this.resize()).observe(host)
     this.setupWalkInput()
     this.renderer.setAnimationLoop(() => {
       const dt = Math.min(0.05, this.clock.getDelta())
       if (!this.host.offsetParent) return
       if (this.mode === 'walk') this.stepWalk(dt)
-      else this.controls.update()
+      else { this.stepFly(dt); this.controls.update() }
       if (this.dims && ++this.dimTick % 3 === 0) this.layoutDims()
       if (++this.tagTick % 4 === 0) this.layoutTags()
       this.draw()
       this.labels.render(this.scene, this.camera)
+      this.onFrame()
     })
     this.setupDimPick()
   }
@@ -1006,6 +1016,46 @@ export class Viewer3D {
     if (obj) this.scene.add(obj)
   }
 
+  private fly: { t: number; a: THREE.Vector3; b: THREE.Vector3; c: THREE.Vector3; d: THREE.Vector3 } | null = null
+  /** Rapproche la vue en douceur ; un geste de la personne l'interrompt. */
+  flyTo(target: THREE.Vector3, position: THREE.Vector3) {
+    this.fly = { t: 0, a: this.controls.target.clone(), b: target.clone(), c: this.camera.position.clone(), d: position.clone() }
+  }
+  get flying() { return !!this.fly }
+  private stepFly(dt: number) {
+    const f = this.fly
+    if (!f) return
+    f.t = Math.min(1, f.t + dt / 0.45)
+    const k = 1 - (1 - f.t) ** 3
+    this.controls.target.lerpVectors(f.a, f.b, k)
+    this.camera.position.lerpVectors(f.c, f.d, k)
+    if (f.t >= 1) this.fly = null
+  }
+
+  /** Redessine seulement ces murs et leurs ouvertures, pour suivre un geste sans à-coups. */
+  rebuildWalls(ids: Set<string>, sel: string | null) {
+    const p = this.project, c = this.content
+    if (!p || !c) return
+    this.highlight(null)
+    const part = buildScene(p, { tech: false, after: this.after || this.split != null, walls: ids })
+    const ops = new Set<string>()
+    for (const pc of wallPieces(p)) if (ids.has(pc.wallId)) for (const g of pc.segs) if (g.op) ops.add(g.op.id)
+    const old = c.children.filter((o) => (o.userData.piece && ids.has(o.userData.wallId)) || ops.has(o.userData.opId))
+    for (const o of old) { c.remove(o); (o as THREE.Mesh).geometry?.dispose() }
+    this.applyXray(part)
+    const gone = new Set(old)
+    c.userData.wallMeshes = [...(c.userData.wallMeshes as THREE.Mesh[]).filter((m) => !gone.has(m)), ...(part.userData.wallMeshes as THREE.Mesh[])]
+    c.add(...[...part.children])
+    this.highlight(sel)
+  }
+
+  private dimsHidden = false
+  /** Les cotes générales s'effacent pendant qu'on modifie un élément (il montre les siennes). */
+  setDimsHidden(on: boolean) {
+    this.dimsHidden = on
+    if (this.dims) this.dims.visible = !on
+  }
+
   /** Place la caméra en orbite sur un point précis. */
   focusOn(at: [number, number, number], from: [number, number, number]) {
     this.setMode('orbit')
@@ -1038,21 +1088,25 @@ export class Viewer3D {
       for (const n in vis) { const g = c.getObjectByName(n); if (g) g.visible = vis[n] }
       // les étiquettes des départs s'effacent devant les cotes
       c.traverse((o) => { if (o.userData.srcTag) o.visible = !this.showDims })
-      c.traverse((o) => {
-        const mesh = o as THREE.Mesh
-        if (!mesh.isMesh || !(mesh.userData.wallId || mesh.userData.floor)) return
-        const fl = !!mesh.userData.floor
-        if (!fl) mesh.castShadow = !this.xray
-        for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
-          const o0 = (m.userData.xo ??= { t: m.transparent, o: m.opacity, d: m.depthWrite }) as { t: boolean; o: number; d: boolean }
-          m.transparent = this.xray || o0.t
-          m.opacity = this.xray ? Math.min(o0.o, fl ? XRAY_FLOOR : m.userData.xrayOp ?? XRAY_WALL) : o0.o
-          m.depthWrite = this.xray ? false : o0.d
-          m.needsUpdate = true
-        }
-      })
+      this.applyXray(c)
     }
     if (this.hiId) this.highlight(this.hiId)
+  }
+
+  private applyXray(root: THREE.Object3D) {
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh || !(mesh.userData.wallId || mesh.userData.floor)) return
+      const fl = !!mesh.userData.floor
+      if (!fl) mesh.castShadow = !this.xray
+      for (const m of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
+        const o0 = (m.userData.xo ??= { t: m.transparent, o: m.opacity, d: m.depthWrite }) as { t: boolean; o: number; d: boolean }
+        m.transparent = this.xray || o0.t
+        m.opacity = this.xray ? Math.min(o0.o, fl ? XRAY_FLOOR : m.userData.xrayOp ?? XRAY_WALL) : o0.o
+        m.depthWrite = this.xray ? false : o0.d
+        m.needsUpdate = true
+      }
+    })
   }
 
   setLayer(name: 'elec' | 'plumb', on: boolean) {
@@ -1151,6 +1205,15 @@ export class Viewer3D {
       const ph = this.pickPhoto(e.clientX, e.clientY)
       if (ph) { this.onPhotoPick(ph); return }
       if (this.linked && !(this.after && this.split == null)) { this.onPick(this.pickAny(e.clientX, e.clientY)); return }
+      if (!this.after && this.split == null) {
+        // ouverture ou niche : on la corrige sur place ; retoucher au même endroit choisit le mur
+        const again = this.hiId && this.lastPick && this.lastPick.view === this.viewKey() && Math.hypot(e.clientX - this.lastPick.x, e.clientY - this.lastPick.y) < 6
+        const ops = this.pickOpenings(e.clientX, e.clientY)
+        this.lastPick = { x: e.clientX, y: e.clientY, view: this.viewKey() }
+        const op = again ? ops[ops.indexOf(this.hiId!) + 1] : ops[0]
+        this.onOpPick(op ?? null)
+        if (op) return
+      }
       const hit = this.pickAt(e.clientX, e.clientY)
       // après travaux : toucher une pièce ouvre ses finitions
       if (this.after && this.split == null) {
@@ -1164,11 +1227,43 @@ export class Viewer3D {
       // toucher un mur ouvre sa fiche (composition, état)
       const wall = hit?.kind === 'wall' ? hit.id : null
       this.highlight(wall)
-      this.onWallPick(wall)
+      this.onWallPick(wall, hit?.at)
     })
   }
 
-  private pickAt(cx: number, cy: number): { kind: 'room' | 'wall' | 'op'; id: string } | null {
+  private viewKey() { return this.camera.position.toArray().map((v) => v.toFixed(2)).join() }
+
+  /**
+   * Ouvertures et niches sous le pointeur, de la plus proche à la plus lointaine. Une baie libre est un vide :
+   * on teste donc l'emplacement dans le mur, et non les objets dessinés.
+   */
+  private pickOpenings(cx: number, cy: number): string[] {
+    const p = this.project
+    if (!p || !this.content) return []
+    const r = this.renderer.domElement.getBoundingClientRect()
+    this.ray.far = Infinity
+    this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
+    const found: { id: string; d: number }[] = []
+    const inv = new THREE.Matrix4(), ray = new THREE.Ray(), hit = new THREE.Vector3(), b = new THREE.Box3()
+    for (const pc of wallPieces(p)) {
+      const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(pc.u.x, 0, pc.u.z), new THREE.Vector3(0, 1, 0), new THREE.Vector3(pc.n.x, 0, pc.n.z)).setPosition(pc.a.x, 0, pc.a.z)
+      ray.copy(this.ray.ray).applyMatrix4(inv.copy(m).invert())
+      const test = (id: string, s0: number, s1: number, y0: number, y1: number, o0: number, o1: number) => {
+        b.min.set(s0, y0, o0); b.max.set(s1, y1, o1)
+        if (!ray.intersectBox(b, hit)) return
+        const w = hit.clone().applyMatrix4(m)
+        if (this.clipKeeps(w)) found.push({ id, d: w.distanceTo(this.camera.position) })
+      }
+      for (const g of pc.segs) if (g.op) test(g.op.id, g.s0, g.s1, Math.max(0, g.op.y0), Math.min(pc.h, g.op.y1), pc.off0, pc.off1)
+      for (const c of nichesOnPiece(p, pc)) test(c.id, c.s0, c.s1, c.y0, c.y1, c.side === 0 ? pc.off0 : pc.off1 - c.d, c.side === 0 ? pc.off0 + c.d : pc.off1)
+    }
+    // murs pleins : un mur devant cache l'ouverture
+    let wall = Infinity
+    if (!this.xray) for (const h of this.ray.intersectObjects(this.content.userData.wallMeshes as THREE.Mesh[], false)) if (!h.object.userData.nicheId && this.clipKeeps(h.point)) { wall = h.distance; break }
+    return [...new Set(found.filter((f) => f.d < wall + 0.02).sort((a, b) => a.d - b.d).map((f) => f.id))]
+  }
+
+  private pickAt(cx: number, cy: number): { kind: 'room' | 'wall' | 'op'; id: string; at?: { x: number; z: number } } | null {
     const p = this.project
     if (!p || !this.content) return null
     const r = this.renderer.domElement.getBoundingClientRect()
@@ -1180,7 +1275,7 @@ export class Viewer3D {
       while (o && !o.userData.wallId && !o.userData.opId && o !== this.content) o = o.parent
       if (o?.userData.opId) return { kind: 'op', id: o.userData.opId }
       if (o?.userData.wallId) {
-        return { kind: 'wall', id: this.wallSide(o.userData.wallId, h.point) }
+        return { kind: 'wall', id: this.wallSide(o.userData.wallId, h.point), at: { x: h.point.x, z: h.point.z } }
       }
       const room = p.rooms.find((rm) => { const q = roomPoly(rm); return q && pointInPoly({ x: h.point.x, z: h.point.z }, q) })
       if (room) return { kind: 'room', id: room.id }
@@ -1230,8 +1325,8 @@ export class Viewer3D {
       const g = this.content.getObjectByName(n)
       if (g) for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
     }
-    const list = [...new Set([...solid, ...ghost])]
-    const view = this.camera.position.toArray().map((v) => v.toFixed(2)).join()
+    const list = [...new Set([...solid, ...this.pickOpenings(cx, cy), ...ghost])]
+    const view = this.viewKey()
     const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < 6
     this.lastPick = { x: cx, y: cy, view }
     if (again && this.hiId) return list[(list.indexOf(this.hiId) + 1) % list.length] ?? null
@@ -1358,6 +1453,7 @@ export class Viewer3D {
       this.addItem({ kind: 'room', cls: 'room', text: `${r.name}${m.floorArea != null ? ' · ' + fm(m.floorArea) + ' m²' : ''}`, pri: 0, rooms: [r.id], walls: [], sel: { kind: 'room', id: r.id }, a: new THREE.Vector3(c.x, 0.15, c.z), b: new THREE.Vector3(c.x, 0.15, c.z) }, c.x, 0.15, c.z)
     }
     this.scene.add(this.dims)
+    this.dims.visible = !this.dimsHidden
     this.layoutDims()
   }
 

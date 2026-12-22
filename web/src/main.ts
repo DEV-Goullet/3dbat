@@ -25,6 +25,8 @@ import { WALL_MATERIALS, WALL_PRESETS, WALL_ISSUES, BEARING_LABEL, STATE_LABEL, 
 import type { WallInfo } from './types'
 import { renderQuote, settingsSync, mergeSettings, worksOf, wallColorOf, PRESETS, FLOORS, PALETTE, totals, eur } from './quote'
 import type { RoomWorks } from './quote'
+import { Edit3D } from './edit3d'
+import { addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, doorOutById, wallPieces, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -68,14 +70,17 @@ function restore(s: string) {
   const p = JSON.parse(s) as Project
   const i = projects.findIndex((x) => x.id === p.id)
   if (i < 0) return
+  const keep = editor.selected
   projects[i] = p
   lastSnap = s
   p.updatedAt = new Date().toISOString()
   saveProjects(projects)
   if (cloud.user) cloud.pushProject(p).catch(() => {})
   editor.select(null)
-  refreshTab()
+  // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
+  if (keep && editTarget(p, keep)) editor.select(keep)
   updateUndoButtons()
+  refreshTab()
 }
 
 function undo() { const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
@@ -123,7 +128,10 @@ async function syncAll() {
       ensureFurniture(r)
       if (upgradeDemo(r)) r.updatedAt = new Date().toISOString()
       if (i < 0) projects.push(r)
-      else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) projects[i] = r
+      else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) {
+        projects[i] = r
+        if (snapOf === r.id) snapOf = '' // version venue d'ailleurs : elle devient le point de départ de l'historique
+      }
     }
     const remoteIds = new Set(remote.map((r) => r.id))
     for (const p of projects) {
@@ -137,6 +145,7 @@ async function syncAll() {
     uploadMissingObjects(projects).catch(() => {})
     uploadMissingPhotos(projects.flatMap((x) => (x.photos ?? []).map((ph) => ph.id))).catch(() => {})
     if (!current() && projects.length) currentId = projects[0].id
+    if (snapOf !== (current()?.id ?? '')) trackHistory(current())
     renderProjectSelect()
     refreshTab()
     editor.fit()
@@ -573,13 +582,26 @@ function refresh3d() {
   const first = !viewer
   viewer ??= new Viewer3D($('#view3dHost'))
   if (first) {
-    viewer.onWallPick = (id) => { if (tab !== 'split') renderWallSheet($('#wallSheet'), id) } // vue double : la fiche est à gauche
+    edit3d = makeEdit3D(viewer)
+    ;(window as unknown as { __edit3d: Edit3D }).__edit3d = edit3d
+    viewer.onOpPick = (id) => {
+      if (!id && !edit3d?.active) return
+      if (id) renderWallSheet($('#wallSheet'), null)
+      editor.select(id)
+      syncEdit(true)
+    }
+    viewer.onWallPick = (id, at) => { // vue double : la fiche est à gauche
+      if (tab === 'split') return
+      wallTouch = id && at ? { id, at } : null
+      renderWallSheet($('#wallSheet'), id)
+    }
     viewer.onPhotoPick = (id) => { openPhotoViewer(id) }
     viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id)
     viewer.onPick = (id) => {
       editor.select(id)
       const c = viewer!.selectionCenter()
       if (c) editor.reveal(c)
+      syncEdit(true)
     }
   }
   ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
@@ -588,12 +610,56 @@ function refresh3d() {
   viewerProject = p?.id ?? null
   // l'élément choisi sur le plan reste mis en valeur en 3D
   if (tab === 'split' || !$('#wallSheet').classList.contains('show')) viewer.highlight(editor.selected)
+  syncEdit()
   const lb = $<HTMLButtonElement>('#v3dLidar')
   lb.hidden = !p?.meshInfo
   if (changedProj) { lidarOn = false; lb.classList.remove('active'); viewer.setLidar(null) }
   $('#v3dFlat').hidden = !p?.meshInfo && p?.id !== DEMO_ID
   if (changedProj) setFlat(false)
   updateCutRanges()
+}
+
+// ---------- Correction des ouvertures et des niches dans la 3D ----------
+
+let edit3d: Edit3D | null = null
+/** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
+let wallTouch: { id: string; at: { x: number; z: number } } | null = null
+
+function makeEdit3D(v: Viewer3D) {
+  const redraw = () => { if (tab === 'split') editor.render(); refresh3d() }
+  const done = (id: string | null) => { persist(); editor.select(id); redraw() }
+  return new Edit3D(v, $('#view3dHost'), {
+    commit: () => { persist(); if (tab === 'split') renderInspector(); redraw() },
+    live: () => { if (tab === 'split') editor.render() },
+    close: () => { editor.select(null); syncEdit() },
+    remove: (id) => { const p = current(); if (p) { removeElement(p, id); done(null); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) } },
+    duplicate: (id) => { const p = current(); if (!p) return; const n = duplicate(p, id); if (n) { done(n); edit3d!.focus() } else edit3d!.say('Pas assez de place sur ce mur pour une copie.') },
+    setKind: (id, k) => { const p = current(); if (p) { setKind(p, id, k); done(id) } },
+    undo, redo,
+    history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
+  })
+}
+
+/** Montre les poignées de l'élément choisi, ou les retire. */
+function syncEdit(focus = false) {
+  if (!viewer || !edit3d) return
+  const on = (tab === 'view3d' || tab === 'split') && viewer.mode === 'orbit' && !viewer.after && viewer.split == null
+  edit3d.target(current(), on ? editor.selected : null, focus)
+}
+
+/** Boutons « ajouter ici » de la fiche du mur, dans la 3D. */
+function addOnWall3d(kind: 'window' | 'door' | 'opening' | 'niche', wallId: string) {
+  const p = current(), f = p && wallFrames(p).find((x) => x.w.id === wallId)
+  if (!p || !f) return
+  const at = wallTouch?.id === wallId ? wallTouch.at : null
+  const s = at ? (at.x - f.a.x) * f.u.x + (at.z - f.a.z) * f.u.z : f.L / 2
+  const id = kind === 'niche' ? addNiche(p, wallId, s) : addOpening(p, wallId, s, kind)
+  if (!id) { toast('Pas assez de place sur ce mur.', null, 'wall', 5000); return }
+  renderWallSheet($('#wallSheet'), null)
+  persist()
+  editor.select(id)
+  refresh3d()
+  edit3d?.focus()
 }
 
 // ---------- Vue double (plan à gauche, 3D à droite) ----------
@@ -643,9 +709,11 @@ function leaveSplit() {
 /** Élément choisi sur le plan ou en 3D : sa fiche s'ouvre et il change de couleur des deux côtés. */
 function onSelection() {
   renderInspector()
+  if (tab === 'view3d' && viewer) viewer.highlight(editor.selected)
   if (tab !== 'split' || !viewer) return
   viewer.select(editor.selected)
   viewer.revealSelection()
+  syncEdit()
   // après travaux : une pièce ouvre ses finitions
   const room = viewer.after && viewer.split == null ? current()?.rooms.find((r) => r.id === editor.selected) : undefined
   if (room || $('#wallSheet').classList.contains('show')) renderFinishSheet($('#wallSheet'), room?.id ?? null)
@@ -834,11 +902,10 @@ function addNicheOn(wallId: string) {
   const p = current()
   const f = p && wallFrames(p).find((x) => x.w.id === wallId)
   if (!p || !f) return
-  const w = Math.min(0.6, f.L - 0.1)
-  const n = { id: crypto.randomUUID(), wallId, s: f.L / 2, w, h: Math.min(0.4, f.h - 0.2), b: Math.min(1.2, Math.max(0, f.h - 0.6)), d: 0.15, label: 'Étagère encastrée' }
-  p.niches = [...(p.niches ?? []), n]
-  persist(); editor.select(n.id); editor.render()
-  editNiche(n.id, true)
+  const nid = addNiche(p, wallId, f.L / 2)
+  if (!nid) { toast('Pas assez de place sur ce mur.', null, 'wall', 5000); return }
+  persist(); editor.select(nid); editor.render()
+  editNiche(nid, true)
 }
 
 const CORNICES = [null, { label: 'Fine', h: 0.05, d: 0.05 }, { label: 'Moyenne', h: 0.1, d: 0.08 }, { label: 'Large', h: 0.15, d: 0.12 }] as const
@@ -997,10 +1064,11 @@ function renderInspector() {
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
       ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>` : ''}
       <button id="insDel" class="danger">Supprimer</button>`
-    const setY = (b: number, h: number) => { o.height = h; o.transform[13] = fy + b + h / 2 }
-    num('#oW', (v) => { o.width = Math.max(0.3, v / 100) })
-    num('#oH', (v) => setY(bottom, Math.max(0.2, v / 100)))
-    num('#oB', (v) => setY(Math.max(0, v / 100), o.height))
+    // mêmes limites qu'en 3D, et la copie de la pièce voisine suit
+    const dim = (k: DimKey, v: number) => { const t = editTarget(p, id); if (t) applyRect(p, t, setDim(t, k, v / 100).rect) }
+    num('#oW', (v) => dim('w', v))
+    num('#oH', (v) => dim('h', v))
+    num('#oB', (v) => dim('b', v))
     num('#oN', (v) => { p.openingProps![id] = { ...props, posts: Math.max(1, Math.min(30, Math.round(v))) } })
     num('#oM', (v) => { p.openingProps![id] = { ...props, base: Math.max(0, Math.min(o.height - 0.2, v / 100)) } })
     const clb = host.querySelector<HTMLButtonElement>('#oCl')
@@ -1397,6 +1465,7 @@ function renderExports() {
 // ---------- Démarrage ----------
 
 if (!current() && projects.length) currentId = projects[0].id
+trackHistory(current()) // sans ce point de départ, la première modification ne pourrait pas être annulée
 hydrateIcons()
 renderProjectSelect()
 renderTools()
@@ -1436,6 +1505,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const opt = (v: string, l: string, sel: boolean) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(l)}</option>`
   host.innerHTML = `<div class="ws-head"><div><h4>${ic('wall', 18)}${esc(title)}</h4><p>${esc(sub)} · ${fm(w.width)} × ${fm(w.height)} m · ${fm(w.width * w.height)} m²</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
     <div class="ws-body">
+      ${host.id === 'wallSheet' && tab === 'view3d' ? `<div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche']] as const).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
       <div class="ws-sec"><h5>Composition</h5>
         ${info.layers.length ? wallSectionSvg(info.layers) : '<p class="ws-empty">Composition non renseignée. Choisissez un modèle courant ou ajoutez les couches une à une, de la pièce vers l\u2019autre face.</p>'}
         <label class="ws-row"><span>Modèle</span><select class="ws-preset"><option value="">${info.layers.length ? 'Remplacer par un modèle…' : 'Choisir un modèle…'}</option>${presets.map((x) => opt(x.id, x.label, false)).join('')}</select></label>
@@ -1457,6 +1527,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   host.classList.add('show')
   const q = <T extends Element>(sel: string) => host.querySelector(sel) as T
   q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlight(null); onClose?.() }
+  host.querySelectorAll<HTMLButtonElement>('[data-add3d]').forEach((b) => (b.onclick = () => addOnWall3d(b.dataset.add3d as 'window', wallId)))
   q<HTMLSelectElement>('.ws-preset').onchange = (e) => {
     const pr = WALL_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value)
     if (!pr) return
