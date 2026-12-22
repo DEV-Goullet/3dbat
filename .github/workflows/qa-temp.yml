@@ -2,39 +2,29 @@ name: QA temporaire
 on: {push: {branches: [claude/project-thread-h07vhj]}}
 permissions: {contents: read}
 jobs:
-  app:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - name: Compiler l'app
-        run: |
-          cd ios && xcodegen generate
-          set -o pipefail
-          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee b.log | grep -E "(error|warning): |BUILD"
   shots:
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {n: tel, device: "iPhone 14 Pro"}
+          - {n: pad, device: "iPad Pro 11-inch (M4)"}
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - run: |
+          U=$(xcrun simctl create d "${{ matrix.device }}"); echo "U=$U" >> $GITHUB_ENV
+          (xcrun simctl boot $U &) ; HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - run: |
           cd ios/QA && xcodegen generate
           set -o pipefail
           xcodebuild -project QA.xcodeproj -scheme QA -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build build 2>&1 | grep -E "error: |BUILD"
-          mkdir shots
-          P=$(xcrun simctl create p "iPhone 14 Pro"); T=$(xcrun simctl create t "iPad Pro 11-inch (M4)")
-          for D in $P:tel $T:pad; do
-            U=${D%%:*}; N=${D##*:}
-            xcrun simctl bootstatus $U -b
-            xcrun simctl install $U build/Build/Products/Debug-iphonesimulator/QA.app
-            for i in 0 1 2 3 4 5; do
-              SIMCTL_CHILD_SCENE=$i xcrun simctl launch --terminate-running-process $U qa.reticle
-              sleep 12; xcrun simctl io $U screenshot shots/$N-$i.png
-            done
-            xcrun simctl shutdown $U
+          xcrun simctl bootstatus $U -b
+          xcrun simctl install $U build/Build/Products/Debug-iphonesimulator/QA.app
+          for i in 0 1 2 3 4 5; do
+            SIMCTL_CHILD_SCENE=$i xcrun simctl launch --terminate-running-process $U qa.reticle
+            sleep 8; xcrun simctl io $U screenshot s.png
+            sips -Z 1500 -s format jpeg -s formatOptions 70 s.png --out s.jpg >/dev/null
+            echo "SHOT ${{ matrix.n }}-$i $(base64 -i s.jpg | tr -d '\n')"
           done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: shots, path: ios/QA/shots}
