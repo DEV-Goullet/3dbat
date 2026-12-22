@@ -58,10 +58,16 @@ Ouvrir SideStore (autoriser réseau local et notifications), puis Settings > Use
 
 ### A5. Se connecter (iPhone)
 
-À partir d'ici et jusqu'à la fin de A7, ne pas fermer SideStore : sinon il oublie le compte et il faut recommencer A5.
+Une fois connecté et jusqu'à la fin de A7, ne pas fermer SideStore : tant que le groupe d'apps manque, chaque réouverture efface le compte.
 
 1. Settings > se connecter avec l'Apple ID, code SMS si demandé. Le compte s'affiche dans Settings.
-2. Si SideStore propose de révoquer l'ancien certificat : « Revoke ». Si l'écran « Resign SideStore » apparaît : « Revoke and Resign Now » (jamais « Resign Later »).
+2. Si SideStore ne propose rien : passer directement à A6.
+3. Si SideStore propose de révoquer l'ancien certificat (celui de Sideloadly) :
+   - « Revoke », puis sur l'écran « Resign SideStore » : « Revoke and Resign Now » (jamais « Resign Later »).
+   - SideStore se ferme et se re-signe : attendre 2 minutes, puis le rouvrir. Le compte a disparu : c'est normal.
+   - Settings > Health Check : tout vert (sinon voir C, tunnel perdu).
+   - Attendre au moins 30 minutes, puis se reconnecter une fois. Cette fois, plus de « Revoke » : le certificat est maintenant rangé dans SideStore.
+   - Enchaîner A6 et A7 sans fermer SideStore.
 
 ### A6. Créer le groupe d'apps (iPhone, dans SideStore)
 
@@ -122,7 +128,8 @@ Tunnel perdu (« Refresh All » échoue avec « DeviceEndpointNotInitialized »,
 Compte perdu (erreur 28 « You are not signed in ») :
 1. Vérifier A4.3 (`Mac OS X`) et Health Check vert.
 2. Se reconnecter une seule fois dans Settings.
-3. Si SideStore oublie de nouveau le compte à chaque réouverture : refaire A5 à A9 (en A6, seulement vérifier l'association).
+3. Si la connexion affiche -29004 : Anisette Client Configuration > « Fetch » > « Save as Overrides », puis « Reset adi.pb », fermer et rouvrir SideStore, se reconnecter une fois. Ça a suffi les deux fois où c'est arrivé.
+4. Si SideStore oublie de nouveau le compte à chaque réouverture : refaire A5 à A9 (en A6, seulement vérifier l'association).
 
 ## Messages d'erreur rencontrés
 
