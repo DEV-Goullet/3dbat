@@ -68,11 +68,11 @@ export const layersThickness = (ls: WallLayer[]) => ls.reduce((s, l) => s + l.t,
 export function wallTwins(p: Project, wallId: string): string[] {
   const frames = wallFrames(p)
   const f = frames.find((x) => x.w.id === wallId)
-  if (!f) return []
+  if (!f || f.w.free) return []
   const dot = (a: { x: number; z: number }, b: { x: number; z: number }) => a.x * b.x + a.z * b.z
   const sub = (a: { x: number; z: number }, b: { x: number; z: number }) => ({ x: a.x - b.x, z: a.z - b.z })
   return frames.filter((g: WallFrame) => {
-    if (g.i === f.i || Math.abs(dot(g.u, f.u)) < 0.995 || dot(g.n, f.n) > -0.9) return false
+    if (g.i === f.i || g.w.free || Math.abs(dot(g.u, f.u)) < 0.995 || dot(g.n, f.n) > -0.9) return false
     const da = dot(sub(g.a, f.a), f.n), db = dot(sub(g.b, f.a), f.n)
     if (Math.abs(da - db) > 0.06 || (da + db) / 2 < -0.06 || (da + db) / 2 > 0.6) return false
     const sa = dot(sub(g.a, f.a), f.u), sb = dot(sub(g.b, f.a), f.u)
@@ -97,7 +97,11 @@ export function piecesOfWall(p: Project, wallId: string): WallPiece[] {
   })
 }
 
-export const isExterior = (p: Project, wallId: string) => wallPieces(p).some((pc) => pc.wallId === wallId && pc.ext)
+/** Extérieur sur l'essentiel de sa longueur : le bout d'une cloison qui arrive derrière ne compte pas. */
+export const isExterior = (p: Project, wallId: string) => {
+  const f = wallFrames(p).find((x) => x.w.id === wallId)
+  return !!f && wallPieces(p).reduce((s, pc) => s + (pc.wallId === wallId && pc.ext ? Math.min(f.L, pc.s1) - Math.max(0, pc.s0) : 0), 0) > f.L / 2
+}
 
 /** Fiche du mur ; pour une cloison commune, celle de l'autre côté (couches inversées) si celle-ci est vide. */
 export function wallInfoOf(p: Project, wallId: string): WallInfo | null {

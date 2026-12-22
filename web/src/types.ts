@@ -11,6 +11,8 @@ export interface Surface {
   transform: number[] // 16 valeurs, colonnes
   polygon?: number[][] | null
   parentId?: string | null
+  /** cloison dessinée dans une pièce sans la fermer : tracée par son axe, avec ses deux faces dans la même pièce */
+  free?: boolean
 }
 
 export interface ObjectItem {

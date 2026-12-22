@@ -26,14 +26,15 @@ import type { WallInfo } from './types'
 import { renderQuote, settingsSync, mergeSettings, worksOf, wallColorOf, PRESETS, FLOORS, PALETTE, totals, eur } from './quote'
 import type { RoomWorks } from './quote'
 import { Edit3D } from './edit3d'
-import { Wall3D } from './wall3d'
+import { Wall3D, type PartAct, type WallPart } from './wall3d'
 import { Eq3D } from './eq3d'
 import { Furn3D } from './furn3d'
 import { canBeColumn, columnNote, setFurnType } from './furnedit'
 import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
-import { setWallDim, straighten, wallDims, wallTarget, type WallEdit } from './walls'
+import { connect, nextReach, setWallDim, straighten, wallDims, wallTarget, type WallEdit } from './walls'
+import { addAcross, cleanWalls, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
-import { doorBlockers, wallPieces, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
+import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -234,14 +235,17 @@ function receivedSig(p: Project): string {
   return `${str.length}:${(h >>> 0).toString(36)}`
 }
 
-function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 12000) {
+function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 12000, action = 'Ouvrir') {
   document.querySelector('.toast')?.remove()
   const t = document.createElement('div')
   // au-dessus de la consigne de tracé quand elle est affichée
   t.className = document.querySelector('.hint.show') ? 'toast up' : 'toast'
-  t.innerHTML = `${ic(icon, 18)}<span>${esc(text)}</span>${onOpen ? '<button class="btn primary">Ouvrir</button>' : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
+  t.innerHTML = `${ic(icon, 18)}<span>${esc(text)}</span>${onOpen ? `<button class="btn primary">${action}</button>` : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
   t.querySelector('.btn')?.addEventListener('click', () => { onOpen?.(); t.remove() })
   t.querySelector('.ne-x')!.addEventListener('click', () => t.remove())
+  // au-dessus des boutons de l'élément choisi dans la 3D
+  const bar = [...document.querySelectorAll('.e3d:not([hidden]) .e3d-bar')].find((x) => x.getClientRects().length)
+  if (bar) t.style.bottom = `${Math.round(innerHeight - bar.getBoundingClientRect().top + 10)}px`
   document.body.append(t)
   setTimeout(() => t.remove(), ms)
 }
@@ -443,7 +447,7 @@ $('#deleteBtn').addEventListener('click', () => {
   saveProjects(projects)
 })
 
-const editor = new PlanEditor($('#planHost'), current, () => { persist(); editor.render(); renderInspector() })
+const editor = new PlanEditor($('#planHost'), current, () => { shutRooms(); persist(); editor.render(); renderInspector() })
 editor.onNotice = (msg) => { if (msg) toast(msg, null, 'network', 5000) }
 let viewer: Viewer3D | null = null
 let viewerProject: string | null = null
@@ -500,8 +504,8 @@ $('#addFab').addEventListener('click', () => {
         <button data-add="opening" data-cat="opening" data-posts="4">${ic('claustra', 22)}Claustra (poteaux)</button>
         <button data-add="niche">${ic('niche', 22)}Niche</button>
       </div>
-      <div class="ne-step">Une pièce</div>
-      <div class="add-grid"><button data-add="room">${ic('square', 22)}Dessiner une pièce</button><button data-add="photo">${ic('camera', 22)}Photo</button></div>
+      <div class="ne-step">Un mur, une pièce</div>
+      <div class="add-grid"><button data-add="wall">${ic('wall', 22)}Ajouter un mur</button>${strayCount() ? `<button data-add="clean">${ic('sparkles', 22)}Nettoyer les petits murs (${strayCount()})</button>` : ''}<button data-add="room">${ic('square', 22)}Dessiner une pièce</button><button data-add="photo">${ic('camera', 22)}Photo</button></div>
       <div class="ne-step">Objets scannés</div>
       <div class="add-grid">${library().map((o) => `<button data-add="furniture" data-type="scan:${o.id}">${furnThumb(`scan:${o.id}`)}${esc(o.name)}</button>`).join('')}<button data-add="glb">${ic('upload', 22)}Importer un GLB</button></div>
       ${groups.map((g) => `<div class="ne-step">${esc(g)}</div><div class="add-grid">${FURNITURE.filter((f) => f.group === g).map((f) => `<button data-add="furniture" data-type="${f.type}">${furnThumb(f.type)}${esc(f.label)}</button>`).join('')}</div>`).join('')}
@@ -515,8 +519,9 @@ $('#addFab').addEventListener('click', () => {
     if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening', posts: b.dataset.posts ? +b.dataset.posts : undefined })
     else if (k === 'furniture') editor.setTool({ kind: 'furniture', type: b.dataset.type! })
     else if (k === 'photo') { close(); pickPhoto(); return }
+    else if (k === 'clean') { close(); cleanUI(); return }
     else if (k === 'glb') { close(); pickGLB(); return }
-    else editor.setTool({ kind: k as 'room' | 'niche' })
+    else editor.setTool({ kind: k as 'room' | 'niche' | 'wall' })
     renderTools()
     updateHint()
     close()
@@ -660,9 +665,12 @@ function makeEdit3D(v: Viewer3D) {
 
 function makeWall3D(v: Viewer3D) {
   return new Wall3D(v, $('#view3dHost'), {
-    commit: () => { persist(); if (tab === 'split') { renderInspector(); editor.render() } refresh3d() },
+    commit: () => { shutRooms(); persist(); if (tab === 'split') { renderInspector(); editor.render() } refresh3d() },
     live: () => { if (tab === 'split') editor.render() },
     close: () => { editor.select(null); syncEdit() },
+    remove: (id) => wallDo(id, 'del'),
+    part: (v, live) => { if (v === 'start') startPart(wall3d!.id!); else setPart(v, !!live, false) },
+    partAct: (a) => partDo(a),
     sheet: (id) => { if (tab === 'split') { openWallSheetModal(id); return } editor.select(null); syncEdit(); viewer?.highlight(id); renderWallSheet($('#wallSheet'), id) },
     undo, redo,
     history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
@@ -704,8 +712,71 @@ function changeWall(id: string, f: (p: Project, t: NonNullable<ReturnType<typeof
   const p = current(), t = p && wallTarget(p, id)
   if (!p || !t) return
   const r = f(p, t)
+  shutRooms()
   persist()
   if (r.limit) toast(`${r.limit}.`, null, 'wall', 5000)
+}
+
+// ---------- Supprimer, couper, ouvrir un mur ----------
+
+/** Une cloison ajoutée qui ferme une pièce la partage en deux. */
+function shutRooms() {
+  const p = current()
+  if (!p) return
+  const made = closeRooms(p)
+  if (made.length) setTimeout(() => toast(`Pièce partagée en deux : « ${made[0]} » est créée, vous pouvez la renommer.`, undo, 'wall', 9000, 'Annuler'))
+}
+/** Choix d'une partie du mur, montré à la fois sur le plan et dans la 3D. */
+function setPart(v: WallPart | null, live = false, to3d = true) {
+  editor.part = v
+  if (to3d || !v) wall3d?.setPart(v)
+  if (tab !== 'view3d') editor.render()
+  const w = document.querySelector<HTMLInputElement>('#pW')
+  if (v && w) w.value = String(Math.round((v.s1 - v.s0) * 100))
+  else if (!live) renderInspector()
+}
+function startPart(id: string) {
+  const p = current(), f = p && wallFrames(p).find((x) => x.w.id === id)
+  if (!p || !f) return
+  // autour de l'endroit touché, sinon au milieu
+  const at = [viewer?.lastAt, editor.lastAt].map((q) => q && ({ s: (q.x - f.a.x) * f.u.x + (q.z - f.a.z) * f.u.z, d: Math.abs((q.x - f.a.x) * f.n.x + (q.z - f.a.z) * f.n.z) })).filter((x) => x && x.d < 0.45 && x.s > -0.1 && x.s < f.L + 0.1)
+  const hit = tab === 'plan' ? at[at.length - 1] : at[0]
+  setPart(suggestPart(p, id, hit ? hit.s : f.L / 2))
+}
+function partDo(a: PartAct) { if (editor.selected && editor.part) wallDo(editor.selected, a, editor.part) }
+function wallDo(id: string, a: PartAct | 'del', v: WallPart = { s0: 0, s1: 0 }) {
+  const p = current()
+  if (!p) return
+  const r: Done = a === 'del' ? removeWall(p, id) : a === 'cut' ? removePart(p, id, v.s0, v.s1) : a === 'detach' ? detach(p, id, v.s0, v.s1) : openPart(p, id, v.s0, v.s1, a === 'posts')
+  if (!r.ok) { if (wall3d?.active) wall3d.say(`${r.why}. Déplacez la limite.`); else toast(`${r.why}. Déplacez la limite.`, null, 'wall', 6000); return }
+  editor.part = null
+  wall3d?.setPart(null)
+  const gone = [r.gone.ops ? `${r.gone.ops} ouverture${r.gone.ops > 1 ? 's' : ''}` : '', r.gone.eqs ? `${r.gone.eqs} appareillage${r.gone.eqs > 1 ? 's' : ''}` : ''].filter(Boolean).join(' et ')
+  persist()
+  editor.select(a === 'del' || a === 'cut' ? null : r.id)
+  renderTools()
+  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit() }
+  if (a === 'del' || a === 'cut') toast(`${a === 'del' ? 'Mur supprimé' : 'Partie supprimée'}${gone ? `, avec ${gone}` : ''}.`, undo, 'trash', 8000, 'Annuler')
+  else if (gone) toast(`Retiré à cet endroit : ${gone}.`, undo, 'wall', 8000, 'Annuler')
+}
+/** Nombre de petits murs parasites que le nettoyage peut retirer. */
+let strayKey = '', strayN = 0
+function strayCount() {
+  const p = current()
+  if (!p) return 0
+  const q = { format: p.format, rooms: p.rooms, niches: p.niches, openingProps: p.openingProps }, k = JSON.stringify(q)
+  if (k !== strayKey) { strayKey = k; strayN = cleanWalls(JSON.parse(k) as Project) }
+  return strayN
+}
+function cleanUI() {
+  const p = current()
+  if (!p) return
+  const n = cleanWalls(p)
+  persist()
+  editor.select(null)
+  renderTools()
+  if (tab === 'split') refresh3d()
+  toast(n > 1 ? `${n} petits murs retirés, leurs coins sont refermés.` : 'Petit mur retiré, son coin est refermé.', undo, 'sparkles', 9000, 'Annuler')
 }
 
 /** Montre les poignées de l'élément choisi, ou les retire. */
@@ -715,6 +786,7 @@ function syncEdit(focus = false) {
   const p = current(), id = on ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
   edit3d.target(p, wall ? null : id, focus)
   wall3d.target(p, wall ? id : null, focus)
+  if (!editor.part) wall3d.setPart(null)
   eq3d.target(p, id, focus)
   furn3d.target(p, id, focus)
   const editing = edit3d.active || wall3d.active || eq3d.active || furn3d.active
@@ -723,18 +795,18 @@ function syncEdit(focus = false) {
 }
 
 /** Boutons « ajouter ici » de la fiche du mur, dans la 3D. */
-function addOnWall3d(kind: 'window' | 'door' | 'opening' | 'niche', wallId: string) {
+function addOnWall3d(kind: 'window' | 'door' | 'opening' | 'niche' | 'wall', wallId: string) {
   const p = current(), f = p && wallFrames(p).find((x) => x.w.id === wallId)
   if (!p || !f) return
   const at = wallTouch?.id === wallId ? wallTouch.at : null
   const s = at ? (at.x - f.a.x) * f.u.x + (at.z - f.a.z) * f.u.z : f.L / 2
-  const id = kind === 'niche' ? addNiche(p, wallId, s) : addOpening(p, wallId, s, kind)
+  const id = kind === 'wall' ? addAcross(p, wallId, s) : kind === 'niche' ? addNiche(p, wallId, s) : addOpening(p, wallId, s, kind)
   if (!id) { toast('Pas assez de place sur ce mur.', null, 'wall', 5000); return }
   renderWallSheet($('#wallSheet'), null)
   persist()
   editor.select(id)
   refresh3d()
-  edit3d?.focus()
+  if (kind === 'wall') wall3d?.focus(); else edit3d?.focus()
 }
 
 // ---------- Vue double (plan à gauche, 3D à droite) ----------
@@ -852,6 +924,8 @@ function renderTools() {
     const st = current() ? settingsOf(current()!) : null
     html += `<div class="group-title">Construire</div>
       <button class="tool ${active('room')}" data-kind="room"><span class="sym">${ic('square')}</span>Dessiner une pièce</button>
+      <button class="tool ${active('wall')}" data-kind="wall"><span class="sym">${ic('wall')}</span>Ajouter un mur</button>
+      ${strayCount() ? `<button class="tool" id="cleanWalls" title="Retire les petits murs que le scan a ajoutés dans les coins, et referme ces coins"><span class="sym accent">${ic('sparkles')}</span>Nettoyer les petits murs (${strayCount()})</button>` : ''}
       <div class="tool-row">
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'door' ? 'active' : ''}" data-kind="opening" data-cat="door">${ic('door', 16)}Porte</button>
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'window' ? 'active' : ''}" data-kind="opening" data-cat="window">${ic('window', 16)}Fenêtre</button>
@@ -890,7 +964,7 @@ function renderTools() {
       if (kind === 'select') editor.setTool({ kind: 'select' })
       else if (kind === 'photo') { pickPhoto(); return }
       else if (kind === 'glb') { pickGLB(); return }
-      else if (kind === 'room' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
+      else if (kind === 'room' || kind === 'wall' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
       else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening', posts: b.dataset.posts ? +b.dataset.posts : undefined })
       else if (kind === 'furniture') editor.setTool({ kind, type: b.dataset.type! })
       else editor.setTool({ kind: kind as 'equipment' | 'network', type: b.dataset.type!, layer: layer as LayerKind })
@@ -898,6 +972,8 @@ function renderTools() {
       updateHint()
     }),
   )
+  const cw = host.querySelector<HTMLButtonElement>('#cleanWalls')
+  if (cw) cw.onclick = cleanUI
   const ld = host.querySelector<HTMLButtonElement>('#lidarDetect')
   if (ld) ld.onclick = async () => {
     const p = current()
@@ -936,6 +1012,8 @@ function updateHint() {
       ? `Cliquez pour tracer « ${netDef(t.type)?.label} ». Passez par les équipements pour les raccorder. Double-clic ou Entrée pour terminer, Échap pour annuler.`
       : t.kind === 'room'
         ? 'Cliquez chaque coin de la pièce (angles droits et coins aimantés). Recliquez le premier coin, double-cliquez ou Entrée pour fermer.'
+        : t.kind === 'wall'
+          ? matchMedia('(pointer: coarse)').matches ? 'Touchez le début du mur, puis sa fin. Retouchez la fin pour arrêter.' : 'Cliquez le début du mur, puis sa fin. Échap pour arrêter.'
         : t.kind === 'section'
           ? 'Cliquez le début puis la fin de la ligne de coupe. Les flèches montrent le sens du regard.'
           : t.kind === 'opening'
@@ -965,6 +1043,8 @@ $('#fitBtn').addEventListener('click', () => editor.fit())
 // ---------- Inspecteur ----------
 
 editor.onSelect = onSelection
+editor.onPart = (v, live) => { editor.part = v; setPart(v, live) }
+editor.onWallDelete = (id) => { if (editor.part) partDo('cut'); else wallDo(id, 'del') }
 editor.onDrag = () => { if (tab === 'split') sync3d() }
 editor.onToolDone = () => { renderTools() }
 editor.onNichePlaced = (id) => editNiche(id, true)
@@ -1125,16 +1205,32 @@ function renderInspector() {
       const H = Math.max(1.5, v / 100)
       for (const w of room.walls) { const b0 = w.transform[13] - w.height / 2; w.height = H; w.transform[13] = b0 + H / 2 }
     })
+  } else if (wallRoom && editor.part) {
+    const v = editor.part
+    host.innerHTML = `<h4>${ic('scissors')}Partie du mur</h4>
+      <div class="ins-acts"><button data-pa="cut" class="danger">${ic('trash', 16)}Supprimer</button><button data-pa="pass">${ic('bay', 16)}Passage</button><button data-pa="posts">${ic('claustra', 16)}Claustra</button><button data-pa="detach" title="Couper aux deux limites pour déplacer cette partie seule">${ic('split', 16)}Détacher</button></div>
+      <p>Tirez les deux limites sur le mur, puis choisissez.</p>
+      <label>Longueur de la partie (cm)<input id="pW" type="number" min="5" value="${cm(v.s1 - v.s0)}"></label>
+      <button id="pBack" class="btn secondary wide">Revenir au mur entier</button>`
+    del = false
+    host.querySelectorAll<HTMLButtonElement>('[data-pa]').forEach((b) => (b.onclick = () => partDo(b.dataset.pa as PartAct)))
+    $('#pBack').onclick = () => setPart(null)
+    $<HTMLInputElement>('#pW').onchange = (e) => {
+      const L = wallFrames(p).find((f) => f.w.id === id)!.L, x = Math.max(0.05, +(e.target as HTMLInputElement).value / 100), q = editor.part!
+      // une limite posée au bout du mur y reste
+      setPart(q.s1 > L - 0.01 && q.s0 > 0.01 ? { s0: Math.max(0, L - x), s1: L } : { s0: q.s0, s1: Math.min(L, q.s0 + x) })
+    }
   } else if (wallRoom) {
     const w = wallRoom.walls.find((x) => x.id === id)!
-    const pcs = wallPieces(p).filter((pc) => pc.wallId === id || (!pc.ext && false))
     const st = settingsOf(p)
-    const ext = pcs.some((pc) => pc.ext)
+    const ext = isExterior(p, id)
     const own = p.wallThickness?.[id]
     const def = ext ? st.wallExt ?? 0.2 : st.wallInt ?? 0.1
-    const wt = wallTarget(p, id), skew = wt && wallDims(wt).a
+    const wt = wallTarget(p, id), far = wt && ([0, 1] as const).flatMap((e) => { const r = nextReach(p, wt, e); return r ? [{ e, d: r.d }] : [] }).sort((a, b) => a.d - b.d)[0]
+    const skew = wt && wallDims(wt).a
     host.innerHTML = `<h4>${ic('wall')}Mur · ${esc(wallRoom.name)}</h4>
-      <p>${ext ? 'Mur extérieur' : 'Cloison entre deux pièces'} · hauteur ${fm(w.height)} m</p>
+      <div class="ins-acts"><button id="wDel" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button id="wPart" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button id="wJoin" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder (+${cm(far.d)} cm)</button>` : ''}</div>
+      <p>${ext ? 'Mur extérieur' : w.free ? 'Cloison dans la pièce' : 'Cloison entre deux pièces'} · hauteur ${fm(w.height)} m</p>
       ${skew ? `<button id="wSq" class="btn primary wide">${ic('compass', 16)}Redresser (${(Math.round(skew * 10) / 10).toLocaleString('fr-FR')}° de travers)</button>` : ''}
       <label>Longueur intérieure (cm)<input id="wL" type="number" min="10" value="${cm(w.width)}"></label>
       <label>Épaisseur (cm)<input id="wT" type="number" min="3" max="100" value="${cm(own ?? def)}"></label>
@@ -1143,6 +1239,10 @@ function renderInspector() {
       <button id="wNiche" class="btn secondary wide">${ic('niche', 16)}Ajouter une niche</button>
       <button id="wElev" class="btn secondary wide">${ic('eye', 16)}Voir l'élévation</button>`
     del = false
+    $('#wDel').onclick = () => wallDo(id, 'del')
+    $('#wPart').onclick = () => startPart(id)
+    const wj = host.querySelector<HTMLButtonElement>('#wJoin')
+    if (wj) wj.onclick = () => { changeWall(id, (q, t) => connect(q, t, far!.e)); editor.render(); renderInspector() }
     const wsq = host.querySelector<HTMLButtonElement>('#wSq')
     if (wsq) wsq.onclick = () => { changeWall(id, straighten); editor.render(); renderInspector() }
     num('#wL', (v) => changeWall(id, (q, t) => setWallDim(q, t, 'w', v / 100)))
@@ -1610,7 +1710,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const opt = (v: string, l: string, sel: boolean) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(l)}</option>`
   host.innerHTML = `<div class="ws-head"><div><h4>${ic('wall', 18)}${esc(title)}</h4><p>${esc(sub)} · ${fm(w.width)} × ${fm(w.height)} m · ${fm(w.width * w.height)} m²</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
     <div class="ws-body">
-      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, pivoter ou allonger</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche']] as const).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
+      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
       <div class="ws-sec"><h5>Composition</h5>
         ${info.layers.length ? wallSectionSvg(info.layers) : '<p class="ws-empty">Composition non renseignée. Choisissez un modèle courant ou ajoutez les couches une à une, de la pièce vers l\u2019autre face.</p>'}
         <label class="ws-row"><span>Modèle</span><select class="ws-preset"><option value="">${info.layers.length ? 'Remplacer par un modèle…' : 'Choisir un modèle…'}</option>${presets.map((x) => opt(x.id, x.label, false)).join('')}</select></label>
@@ -1634,6 +1734,8 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlight(null); onClose?.() }
   const mv = host.querySelector<HTMLButtonElement>('.ws-move')
   if (mv) mv.onclick = () => editWall3d(wallId)
+  const kill = host.querySelector<HTMLButtonElement>('.ws-kill')
+  if (kill) kill.onclick = () => { renderWallSheet(host, null); wallDo(wallId, 'del') }
   host.querySelectorAll<HTMLButtonElement>('[data-add3d]').forEach((b) => (b.onclick = () => addOnWall3d(b.dataset.add3d as 'window', wallId)))
   q<HTMLSelectElement>('.ws-preset').onchange = (e) => {
     const pr = WALL_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value)

@@ -147,6 +147,30 @@ for (const s of sizes) {
     if ((await etat()) !== m0) problems.push(`${s} : annuler ne remet pas la cloison en place`)
     await click('.w3d [data-a="ok"]'); await wait(200)
   }
+  // murs : partie supprimée puis annulée, cloison ajoutée et raccordée (la pièce se partage), mur supprimé puis annulé
+  {
+    const lire = () => pg.evaluate(() => JSON.stringify(window.__v3d.project.rooms))
+    const calme = async () => { await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200) }
+    const fermer = async () => { const x = await pg.$('.toast .ne-x'); if (x) { await x.evaluate((b) => b.click()); await wait(100) } }
+    const annuler = async () => { await click('.toast .btn'); await wait(400) }
+    const r0 = await lire()
+    // le mur le plus long sans ouverture
+    const mur = await pg.evaluate(() => { const p = window.__v3d.project, l = p.rooms.flatMap((r) => r.walls.filter((w) => ![...r.doors, ...r.windows, ...r.openings].some((o) => { const m = w.transform, dx = o.transform[12] - m[12], dz = o.transform[14] - m[14]; return Math.abs(dx * m[0] + dz * m[2]) < w.width / 2 + 0.2 && Math.abs(-dx * m[2] + dz * m[0]) < 0.4 }))); return l.sort((a, b) => b.width - a.width)[0].id })
+    const ouvrir = async () => { await pg.evaluate((id) => { window.__v3d.lastAt = null; window.__v3d.onWallPick(id) }, mur); await wait(300) }
+    await ouvrir(); await click('.ws-move'); await calme()
+    await click('.w3d [data-a="part"]'); await wait(300); await shot('10m-3d-mur-partie')
+    await click('.w3d [data-a="cut"]'); await wait(500); await shot('10n-3d-mur-coupe')
+    if ((await lire()) === r0) problems.push(`${s} : « Supprimer » ne retire pas la partie du mur`)
+    await annuler()
+    if ((await lire()) !== r0) problems.push(`${s} : annuler ne remet pas la partie du mur`)
+    await fermer(); await ouvrir(); await click('[data-add3d="wall"]'); await calme(); await shot('10o-3d-cloison-ajoutee')
+    if (!(await pg.$('.w3d [data-a="join"]'))) problems.push(`${s} : pas de bouton « Raccorder » sur une cloison libre`)
+    else { await click('.w3d [data-a="join"]'); await wait(600); await shot('10p-3d-cloison-raccordee'); if (await pg.evaluate(() => window.__v3d.project.rooms.some((r) => r.walls.some((w) => w.free)))) console.log(`${s} : la cloison raccordée ne ferme pas la pièce (information)`) }
+    await fermer(); await click('.w3d [data-a="del"]'); await wait(500); await fermer()
+    for (let i = 0; i < 4 && (await lire()) !== r0; i++) { await pg.keyboard.down('Control'); await pg.keyboard.press('z'); await pg.keyboard.up('Control'); await wait(300) }
+    if ((await lire()) !== r0) problems.push(`${s} : annuler ne remet pas les murs d'origine`)
+    await pg.evaluate(() => window.__wall3d.active && document.querySelector('.w3d [data-a="ok"]').click()); await wait(200)
+  }
   // sortie d'évacuation : du sol au mur, tirée le long du mur, puis annulée ; nourrice : ajouter un départ
   {
     const sortie = () => pg.evaluate(() => { const e = window.__v3d.project.equipments.find((x) => x.type === 'drain_out'); return { mount: e.mount, x: +e.x.toFixed(3), z: +e.z.toFixed(3), h: e.h } })
