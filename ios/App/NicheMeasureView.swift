@@ -193,6 +193,7 @@ struct NicheElevationPreview: View {
 
 final class NicheARModel: ObservableObject {
     let arView = ARView(frame: .zero)
+    let tracker = AimTracker()
     @Published var points: [SIMD3<Float>] = []
     @Published var live: String = ""
     @Published var error: String?
@@ -204,20 +205,14 @@ final class NicheARModel: ObservableObject {
         config.planeDetection = [.horizontal, .vertical]
         if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) { config.sceneReconstruction = .mesh }
         arView.session.run(config)
+        tracker.start(arView)
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateLive() }
     }
 
-    func stop() { timer?.invalidate(); timer = nil; arView.session.pause() }
-
-    private func aim() -> SIMD3<Float>? {
-        let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
-        guard let hit = arView.raycast(from: center, allowing: .estimatedPlane, alignment: .any).first else { return nil }
-        let c = hit.worldTransform.columns.3
-        return SIMD3(c.x, c.y, c.z)
-    }
+    func stop() { timer?.invalidate(); timer = nil; tracker.stop(); arView.session.pause() }
 
     private func updateLive() {
-        guard let p = aim() else { live = "Bougez doucement l'iPhone…"; return }
+        guard let p = tracker.aim()?.point else { live = ""; return }
         let n = points.count
         let horiz: (SIMD3<Float>, SIMD3<Float>) -> Float = { a, b in hypot(b.x - a.x, b.z - a.z) }
         switch n {
@@ -228,7 +223,7 @@ final class NicheARModel: ObservableObject {
     }
 
     func add() -> Bool {
-        guard let p = aim() else { error = "Aucune surface trouvée ici. Reculez un peu et visez à nouveau."; return false }
+        guard let p = tracker.aim()?.point else { error = "Aucune surface trouvée ici. Reculez un peu et visez à nouveau."; return false }
         error = nil
         let anchor = AnchorEntity(world: p)
         let colors: [UIColor] = [.systemGreen, .systemYellow, .systemOrange, .systemPurple]
@@ -347,11 +342,7 @@ struct NicheMeasureView: View {
     private var measureScreen: some View {
         ZStack {
             NicheARContainer(model: ar).ignoresSafeArea()
-            ZStack {
-                Circle().stroke(.white, lineWidth: 3).frame(width: 34, height: 34)
-                Circle().fill(Theme.sun).frame(width: 8, height: 8)
-                Image(systemName: "plus").font(.system(size: 50, weight: .ultraLight)).foregroundStyle(.white.opacity(0.9))
-            }
+            ReticleOverlay(tracker: ar.tracker)
             VStack(spacing: 10) {
                 HStack {
                     Button { ar.reset(); phase = 0; ar.stop() } label: { Image(systemName: "chevron.left").font(.headline.bold()).frame(width: 40, height: 40) }
