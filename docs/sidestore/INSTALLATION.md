@@ -22,6 +22,10 @@ Apple bloque temporairement le compte après plusieurs connexions dans la journ�
 3. Settings > User Customizations > Anisette Client Configuration : « Client Info » contient `Mac OS X` et non `macOS`. Sinon « Fetch » puis « Save as Overrides ».
 4. Une seule tentative.
 
+## Erreur -29004 à la connexion (« possible environment mismatch »)
+
+Constatée le 22/12/2026 dans SideStore, 1 h 30 après la connexion précédente. Ce n'est pas un délai d'attente : Apple refuse les données Anisette (identité de la « machine » simulée). Correctif essayé : Anisette Client Configuration > « Fetch » > « Save as Overrides », puis « Reset adi.pb », fermer et rouvrir SideStore, une seule tentative. La connexion suivante a semblé passer (compte visible juste après), mais ce n'est pas confirmé.
+
 ## Prérequis réseau : être connecté au Wi-Fi
 
 SideStore 0.7.0 refuse de travailler en 4G/5G seule : Health Check affiche « NoConnection: No wifi interface satisfied » et Connection Config reste en N/A, même avec WireGuard connecté. L'iPhone doit être connecté à un réseau Wi-Fi (celui de la maison suffit) pour toute installation, re-signature ou renouvellement. Diagnostic : Settings > Health Check.
@@ -86,19 +90,17 @@ Constaté le 21/12/2026 avec SideStore 0.7.0-alpha (build 20260911) installé pa
 
 Cause, lue dans le journal (Settings > View Error Log > Console Log) et dans le code de SideStore : « reconcileSelfReinstallation: Failed to get App Group container », puis « Running maintenance pass 1 » et « Clearing all Keychain items » à chaque lancement. Le binaire installé par Sideloadly n'a pas de groupe d'apps (App Group). SideStore ne trouve pas son dossier partagé, croit à une première installation et vide le trousseau : compte, jetons, adi.pb. Le renouvellement automatique est impossible tant que ce n'est pas corrigé.
 
-Correctif, en deux connexions Apple (voir « Avant chaque connexion Apple » ; au moins 30 minutes entre les deux si possible) :
+Ce qui ne marche pas tant que le groupe manque (lu dans le code de SideStore 0.6.4, 0.7.0-alpha et de la version en développement de décembre 2026) :
+- L'appui long sur une app dans My Apps fait planter SideStore : le menu cherche le dossier des sauvegardes, qui est dans le groupe, et l'app s'arrête quand il n'existe pas (`backupDirectoryURL(for:)!`). SideStore se rouvre, le trousseau est vidé, le compte disparaît. « Resign » par l'appui long est donc impossible dans cet état.
+- L'association du groupe à la main dans Developer Portal ne suffit pas seule : la liste des groupes (`ALTAppGroups`) n'est écrite dans l'app qu'au moment d'une re-signature.
 
-Première connexion, sans quitter SideStore jusqu'au bout :
-1. Settings > se connecter. Le trousseau étant vidé, SideStore a perdu la clé de son certificat : il propose « Revoke ». Toucher « Revoke » (« Cancel » bloque la connexion : « Maximum number of certificates reached »).
-2. Écran « Resign SideStore » : exceptionnellement, choisir « Resign Later ». « Revoke and Resign Now » fermerait SideStore avant la création du groupe d'apps, et la session serait perdue. SideStore passera en « REVOKED » : c'est attendu, il continue de fonctionner tant qu'il reste ouvert.
-3. Settings > Developer Portal > App Groups : créer `group.com.SideStore.SideStore.<Team ID>` s'il n'existe pas (Team ID affiché en haut du Developer Portal, c'est aussi le suffixe de l'identifiant de SideStore, par exemple `XZ292F9ZUA`).
-4. Developer Portal > App IDs > l'App ID de SideStore > « Associated App Groups » : cocher ce groupe, « Save Group Associations ».
-5. My Apps > appui long sur SideStore > « Resign » (Wi-Fi, WireGuard allumé, « Reachable » vert). SideStore se ferme à la fin.
+Correctif recommandé : réinstaller SideStore depuis le PC avec iloader, qui écrit lui-même `ALTAppGroups` (lu dans le code d'isideload, la bibliothèque d'iloader). Une seule connexion Apple, dans iloader :
+1. iPhone branché, déverrouillé, Wi-Fi. Dans iloader : se connecter avec l'Apple ID (une seule tentative), puis « SideStore (Stable) ».
+2. « Gérer le fichier de jumelage » > « Placer » sur SideStore.
+3. Sur l'iPhone : ouvrir SideStore, refaire l'étape 4 (EMProxy, Anisette), puis se connecter une fois dans SideStore (« Revoke and Resign Now » si proposé).
+4. Fermer et rouvrir SideStore : le compte doit rester. Dans le journal, « Failed to get App Group container » ne doit plus apparaître.
 
-Deuxième connexion :
-6. Rouvrir SideStore. Le trousseau est vidé une dernière fois (première ouverture avec le dossier partagé) : le compte et la clé du certificat disparaissent encore.
-7. Se connecter, « Revoke », puis cette fois « Revoke and Resign Now ». Rouvrir SideStore.
-8. Fermer SideStore complètement et le rouvrir : le compte doit rester. Installer 3DBat.
+Repli si iloader refuse la connexion : garder 3DBat installé par Sideloadly (IPA des Releases), renouvelé à la main tous les 7 jours.
 
 ## Après toute réinstallation ou re-signature de SideStore
 
@@ -106,7 +108,7 @@ Une réinstallation peut effacer le fichier de jumelage, la connexion au compte 
 
 1. Replacer le fichier de jumelage avec iloader (étape 3), puis couper et rallumer WireGuard.
 2. Vérifier « Reachable » = « Yes » dans « Connection Configuration ». Ne rien révoquer tant que ce n'est pas vert.
-3. Se connecter une seule fois au compte Apple, « Revoke », puis « Revoke and Resign Now ». Ne jamais choisir « Resign Later » (seule exception : la première connexion du correctif « SideStore oublie le compte Apple »), et ne pas toucher « Cancel » sur la révocation : SideStore ne peut plus signer sans elle.
+3. Se connecter une seule fois au compte Apple, « Revoke », puis « Revoke and Resign Now ». Ne jamais choisir « Resign Later », et ne pas toucher « Cancel » sur la révocation : SideStore ne peut plus signer sans elle.
 
 ## Ensuite, au quotidien
 
