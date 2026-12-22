@@ -63,6 +63,12 @@ export interface Equipment {
   /** hauteur d'installation (m) */
   h: number
   label?: string
+  /** sortie d'évacuation : dans le sol, ou à travers un mur */
+  mount?: 'floor' | 'wall'
+  /** sortie murale en façade : false si elle ne rejoint pas une colonne de descente extérieure */
+  column?: boolean
+  /** nourrice : nombre de départs */
+  outs?: number
 }
 
 export interface Network {
@@ -72,6 +78,8 @@ export interface Network {
   name: string
   /** sommets du tracé ; eq = équipement accroché à ce sommet */
   points: { x: number; z: number; eq?: string }[]
+  /** évacuation : pente en cm par mètre (2 par défaut) */
+  slope?: number
 }
 
 export interface Settings {
@@ -184,7 +192,7 @@ export const ELEC_EQUIPMENT: EquipmentDef[] = [
 export const PLUMB_EQUIPMENT: EquipmentDef[] = [
   { type: 'water_in', label: "Arrivée d'eau froide (compteur)", symbol: 'AE', h: 0.3, color: '#1565c0' },
   { type: 'water_heater', label: "Ballon d'eau chaude (départ ECS)", symbol: 'ECS', h: 1.0, color: '#c62828' },
-  { type: 'drain_out', label: 'Sortie évacuation (vers égout)', symbol: 'SE', h: -0.3, color: '#8e24aa' },
+  { type: 'drain_out', label: "Sortie d'évacuation (sol ou mur)", symbol: 'SE', h: -0.3, color: '#8e24aa' },
   { type: 'stack', label: 'Chute / descente', symbol: 'Ch', h: 0, color: '#8e24aa' },
   { type: 'sink', label: 'Évier', symbol: 'Év', h: 0.6, color: '#0288d1' },
   { type: 'basin', label: 'Lavabo', symbol: 'Lv', h: 0.6, color: '#0288d1' },
@@ -193,8 +201,8 @@ export const PLUMB_EQUIPMENT: EquipmentDef[] = [
   { type: 'wc', label: 'WC', symbol: 'WC', h: 0.2, color: '#5d4037' },
   { type: 'washer', label: 'Lave-linge', symbol: 'LL', h: 0.6, color: '#0288d1' },
   { type: 'dishwasher', label: 'Lave-vaisselle', symbol: 'LV', h: 0.6, color: '#0288d1' },
-  { type: 'manifold_cold', label: 'Nourrice eau froide', symbol: 'NF', h: 0.3, color: '#1565c0' },
-  { type: 'manifold_hot', label: 'Nourrice eau chaude', symbol: 'NC', h: 0.3, color: '#c62828' },
+  { type: 'manifold_cold', label: 'Nourrice eau froide', symbol: 'NF', h: 1.1, color: '#1565c0' },
+  { type: 'manifold_hot', label: 'Nourrice eau chaude', symbol: 'NC', h: 1.1, color: '#c62828' },
   { type: 'valve', label: 'Vanne', symbol: 'V', h: 0.3, color: '#2e7d32' },
 ]
 
@@ -237,7 +245,7 @@ export const NET_SOURCES: Record<string, { types: string[]; end: boolean; missin
 export function connectNetwork(p: Project, n: Network): 'ok' | 'linked' | 'missing' {
   const src = NET_SOURCES[n.type]
   if (!src || n.points.length < 1) return 'ok'
-  const eqs = (p.equipments ?? []).filter((e) => src.types.includes(e.type))
+  let eqs = (p.equipments ?? []).filter((e) => src.types.includes(e.type))
   const isSrc = (q: { x: number; z: number; eq?: string }) => eqs.some((e) => e.id === q.eq || Math.hypot(e.x - q.x, e.z - q.z) < 0.15)
   const onOther = (q: { x: number; z: number }) => (p.networks ?? []).some((o) => o !== n && o.type === n.type && o.points.some((a, i) => {
     const b = o.points[i + 1]
@@ -249,6 +257,9 @@ export function connectNetwork(p: Project, n: Network): 'ok' | 'linked' | 'missi
   const first = n.points[0], last = n.points[n.points.length - 1]
   if (isSrc(first) || isSrc(last) || onOther(first) || onOther(last)) return 'ok'
   if (!eqs.length) return 'missing'
+  // quand il y a une nourrice, chaque appareil part d'elle et non du compteur ou du ballon
+  const hubs = eqs.filter((e) => e.type.startsWith('manifold'))
+  if (hubs.length) eqs = hubs
   // source la plus proche de l'extrémité la plus proche
   let best = eqs[0], atStart = true, bd = Infinity
   for (const e of eqs) for (const [q, s] of [[first, true], [last, false]] as const) {

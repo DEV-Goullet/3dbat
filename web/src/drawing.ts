@@ -1,5 +1,6 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
 import type { Project, Section, LayerKind } from './types'
+import { isFloorOut, plumbGlyph } from './plumbing'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
 import { SEL_COLOR, claustraOf, claustraPosts, doorIntoInside, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
@@ -502,6 +503,8 @@ export function techSvg(p: Project, layer: LayerKind, fs: number, pr = false) {
     if (e.layer !== layer) continue
     const def = eqDef(e.type)
     const r = fs * 0.75
+    const glyph = plumbGlyph(p, e, r, { sw: fs * 0.12 })
+    if (glyph) { out.push(`<g transform="translate(${n3(e.x)} ${n3(e.z)})">${glyph}</g>`); continue }
     const shape = e.layer === 'elec'
       ? `<circle r="${n3(r)}" fill="#fff" stroke="${def?.color ?? '#000'}" stroke-width="${n3(fs * 0.12)}"/>`
       : `<rect x="${n3(-r)}" y="${n3(-r)}" width="${n3(2 * r)}" height="${n3(2 * r)}" rx="${n3(r * 0.3)}" fill="#fff" stroke="${def?.color ?? '#000'}" stroke-width="${n3(fs * 0.12)}"/>`
@@ -908,7 +911,7 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
   // équipements électriques et plomberie posés sur ce mur
   const eqs: { s: number; h: number; x: number; y: number; r: number; col: string }[] = []
   for (const e of p.equipments ?? []) {
-    if (e.type === 'light_ceiling') continue
+    if (e.type === 'light_ceiling' || isFloorOut(e)) continue
     const d = (e.x - f.a.x) * f.n.x + (e.z - f.a.z) * f.n.z
     const s0 = (e.x - f.a.x) * f.u.x + (e.z - f.a.z) * f.u.z
     if (Math.abs(d) > 0.3 || s0 < -0.05 || s0 > L + 0.05) continue
