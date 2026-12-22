@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import type { Furniture, Project, Room } from '../src/types'
 import { makeSurface } from '../src/geometry'
 import { ensureFurniture, furnCorners } from '../src/furniture'
-import { applyBox, boxOf, depthSide, dragFace, isHung, liftFurn, moveFurn, setFurnDim, setFurnType, slideFurn, turnFurn } from '../src/furnedit'
+import { applyBox, boxOf, depthSide, dragFace, isHung, liftFurn, moveFurn, setFurnDim, setFurnType, slideFurn, spinFurn, turnFurn } from '../src/furnedit'
 
 const near = (a: number, b: number, tol = 1e-3, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
 function room(c: [number, number][]): Room {
@@ -70,13 +70,43 @@ test('déplacer : contre le mur puis collé au voisin ; suspendu, il glisse sur 
 })
 test('monter ou descendre : mêmes dimensions, haut aligné sur la colonne voisine, arrêt au plafond', () => {
   // meuble haut décollé du mur, comme sur un vrai scan
-  const f = F('h', 'wall_cabinet', 1.6, 0.8, 2.34, 0.62, 0.4, 1.904), p = kitchen(f, F('c', 'oven_column', 3.1, 0.8, 0.6, 0.6, 2.42)), b = boxOf(f)
+  const f = F('h', 'wall_cabinet', 1.6, 1.5, 2.34, 0.62, 0.4, 1.904), p = kitchen(f, F('c', 'oven_column', 3.1, 1.5, 0.6, 0.6, 2.42)), b = boxOf(f)
   assert.ok(!isHung(p, f))
   const a = liftFurn(p, f, b, 0.09, 0.04); near(a.box.y! + a.box.h, 2.42); assert.equal(a.note, 'haut aligné sur colonne de fours')
   near(a.box.x, f.x); near(a.box.z, f.z); near(a.box.h, 0.4)
   near(liftFurn(p, f, b, 0.09, 0).box.y!, 1.994)
   const t = liftFurn(p, f, b, 2, 0.04); near(t.box.y!, 2.1); assert.equal(t.limit, 'au plafond')
   near(liftFurn(p, f, b, -3, 0.04).box.y!, 0)
+})
+/** Deux pièces séparées par une cloison de 10 cm (de x = 4 à 4,1). */
+const two = (...furniture: Furniture[]): Project => ({ ...kitchen(...furniture), rooms: [room([[0, 0], [4, 0], [4, 3], [0, 3]]), room([[4.1, 0], [8, 0], [8, 3], [4.1, 3]])] })
+test('la croix ne fait pas traverser un mur, sauf vue de haut et tirée nettement dans la pièce voisine', () => {
+  const f = F('t', 'dining_table', 3, 1.5, 0.8, 0.8, 0.75), p = two(f), b = boxOf(f)
+  const a = moveFurn(p, f, b, 1.2, 0, 0, true); near(a.box.x, 3.6); assert.equal(a.note, 'contre le mur')
+  near(moveFurn(p, f, b, -9, 0, 0, true).box.x, 0.4)
+  near(moveFurn(p, f, b, 3, 0, 0, true, 'pass').box.x, 6); near(moveFurn(p, f, b, 3, 0, 0, true).box.x, 3.6)
+  near(moveFurn(p, f, b, 1.5, 0, 0, true, 'pass').box.x, 4.5)
+})
+test('meuble haut à cheval sur une cloison ou décollé : il reste sur son mur', () => {
+  for (const x of [3.95, 4.05, 3.4]) {
+    const f = F('h', 'wall_cabinet', x, 1.2, 1.4, 0.6, 0.5, 1.6, 90), p = two(f)
+    assert.ok(isHung(p, f), `x = ${x}`)
+    const r = slideFurn(p, f, boxOf(f), 0.3, 0.2, 0).box
+    near(r.x, x); near(r.z, 1.5); near(r.y!, 1.8); assert.equal(r.rot, 90)
+    near(slideFurn(p, f, boxOf(f), 5, 0, 0).box.z, 2.3)
+  }
+})
+test('déplacer un meuble adossé ne le retourne pas ; l\'angle exact du mur est gardé', () => {
+  const f = F('e', 'kitchen_sink', 2, 0.24, 0.8, 0.48, 0.2, 0, 180), p = kitchen(f)
+  const r = moveFurn(p, f, boxOf(f), 0.1, 0.02, 0).box; assert.equal(r.rot, 180); near(r.z, 0.245)
+  const k = 0.4, q: Project = { ...kitchen(), rooms: [room(([[0, 0], [4, 0], [4, 3], [0, 3]] as [number, number][]).map(([x, z]) => [x * Math.cos(k) - z * Math.sin(k), x * Math.sin(k) + z * Math.cos(k)]))] }
+  const g = F('g', 'counter', 2 * Math.cos(k) - 0.35 * Math.sin(k), 2 * Math.sin(k) + 0.35 * Math.cos(k), 1, 0.6, 0.9, undefined, 20)
+  near(moveFurn(q, g, boxOf(g), 0, 0, 0).box.rot, (k * 180) / Math.PI, 0.006)
+})
+test('angle libre, aimanté aux murs', () => {
+  const f = F('a', 'counter', 2, 1.5, 1, 0.6, 0.9), p = kitchen(f), b = boxOf(f)
+  assert.equal(spinFurn(p, b, 37.4, 3).box.rot, 37.4); assert.equal(spinFurn(p, b, 88, 3).box.rot, 90); assert.equal(spinFurn(p, b, -2, 0).box.rot, 358)
+  assert.equal(setFurnDim(p, b, 'a', 405).box.rot, 45)
 })
 test('un quart de tour garde le meuble contre son mur', () => {
   const f = F('a', 'counter', 2, 0.305, 1.6, 0.6, 0.9), p = kitchen(f)

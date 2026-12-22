@@ -851,6 +851,10 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .e3d.f3d input.e3d-in { width: 132px; }
 .e3d-h.lift { cursor: ns-resize; }
 .e3d-h.lift::before { width: 30px; height: 30px; background: var(--cu-600); border: 2px solid #fff; }
+.e3d-h.turn { cursor: ew-resize; }
+.e3d-h.turn::before { width: 28px; height: 28px; }
+.e3d-h.turn .ic { position: relative; color: var(--cu-600); }
+.f3d .e3d-door button[data-a="angle"] { flex: 0 0 auto; min-width: 46px; }
 .e3d-h.lift:hover::before, .e3d-h.lift.on::before { background: var(--cu-600); }
 .e3d-h.lift .ic { color: #fff; }
 .f3d .e3d-c.b { touch-action: none; cursor: ns-resize; background: var(--cu-600); border-color: #fff; color: #fff; }
@@ -877,6 +881,8 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .w3d .e3d-door button { padding: 0 8px; }
 .wh { cursor: grab; }
 .wh-r { cursor: alias; }
+.fh { cursor: move; }
+.fh[data-fh="r"] { cursor: alias; }
 .ws-add3d { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .ws-add3d button { flex-direction: column; gap: 4px; min-height: 58px; padding: 6px 2px; font-size: 12px; }
 .editing .v3d-badge, .editing .dim-chip.show { display: none; }
@@ -896,6 +902,10 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
   .f3d .e3d-name { flex: 1 1 0; margin-right: 4px; }
   .f3d .e3d-kind, .f3d.tight .e3d-kind { max-width: none; width: 100%; min-width: 0; }
   .f3d .e3d-door button { font-size: 12.5px; padding: 0 4px; }
+  /* la place manque : la flèche ronde suffit quand quatre autres boutons l'entourent */
+  .f3d .e3d-door button[data-a="column"] ~ button[data-a="turn"] { flex: 0 0 42px; }
+  .f3d .e3d-door button[data-a="column"] ~ button[data-a="turn"] span,
+  .f3d .e3d-door button[data-a="column"] .ic, .f3d .e3d-door button[data-a="column"] ~ button[data-a="floor"] .ic { display: none; }
   .e3d-pad { left: 50%; right: auto; transform: translateX(-50%); bottom: 8px; width: min(320px, calc(100% - 16px)); padding: 10px; }
   .e3d-pad .keys button, .e3d-pad > button { min-height: 42px; }
 }

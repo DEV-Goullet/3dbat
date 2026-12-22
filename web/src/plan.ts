@@ -4,6 +4,7 @@ import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEqui
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
+import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, removeElement } from './edit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
@@ -23,6 +24,9 @@ export type Tool =
   | { kind: 'measure' }
   | { kind: 'niche' }
   | { kind: 'photo'; id: string }
+
+/** Poignées du meuble sur le plan : côtés gauche et droit, dos, devant, rotation. */
+type FurnKnob = 's0' | 's1' | 't0' | 't1' | 'r'
 
 const NS = 'http://www.w3.org/2000/svg'
 const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: Element) => {
@@ -60,8 +64,10 @@ export class PlanEditor {
   onWallDelete: (id: string) => void = () => {}
   private measure: { a: P2; b: P2 | null } | null = null
   private cursor: P2 | null = null
-  private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo' } | null = null
+  private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo'; box?: FurnBox } | null = null
   private dragMoved = false
+  /** côté du meuble qu'on tire, ou sa rotation */
+  private size: { h: FurnKnob; from: P2; box: FurnBox; text: string; stop: boolean; moved: boolean } | null = null
   /** mur en cours de déplacement, d'allongement ou de rotation */
   private wall: { t: WallTarget; h: WallHandle; from: P2; text: string; stop: boolean; moved: boolean } | null = null
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
@@ -89,6 +95,7 @@ export class PlanEditor {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
       if (e.key === 'Escape' && this.wall) { this.dropWall(); return }
+      if (e.key === 'Escape' && this.size) { this.dropSize(); return }
       if (e.key === 'Escape' && this.route) { this.dropRoute(); return }
       if (e.key === 'Escape' && this.vertex !== null) { this.vertex = null; this.onSelect(this.selected); this.render(); return }
       if (e.key === 'Escape' && this.part) { this.onPart(null, false); return }
@@ -190,6 +197,7 @@ export class PlanEditor {
         // Deux doigts : zoom et déplacement, on annule ce que le premier doigt venait de commencer
         if (this.poly && Date.now() - this.lastPolyAt < 400) { this.poly.pop(); if (!this.poly.length) this.poly = null }
         if (this.drag && !this.dragMoved) this.drag = null
+        if (this.size) this.dropSize()
         if (this.wallA && Date.now() - this.lastPolyAt < 400) this.wallA = null
         this.dropWall()
         this.dropRoute()
@@ -330,6 +338,13 @@ export class PlanEditor {
       this.svg.setPointerCapture(e.pointerId)
       return
     }
+    // poignées du meuble choisi
+    const fh = (e.target as Element).closest('[data-fh]')?.getAttribute('data-fh') as FurnKnob | undefined, fs = fh && this.selectedFurniture()
+    if (fh && fs) {
+      this.size = { h: fh, from: w, box: boxOf(fs), text: '', stop: false, moved: false }
+      this.svg.setPointerCapture(e.pointerId)
+      return
+    }
     // sélection / déplacement
     const target = (e.target as Element).closest('[data-id]')
     if (target) {
@@ -340,7 +355,7 @@ export class PlanEditor {
       this.select(id)
       if (eq || fu || ph) {
         const o = (eq ?? fu ?? ph)!
-        this.drag = { id, dx: o.x - w.x, dz: o.z - w.z, kind: eq ? 'eq' : fu ? 'furn' : 'photo' }
+        this.drag = { id, dx: o.x - w.x, dz: o.z - w.z, kind: eq ? 'eq' : fu ? 'furn' : 'photo', box: fu && boxOf(fu) }
         this.dragMoved = false
         this.svg.setPointerCapture(e.pointerId)
         return
@@ -398,6 +413,7 @@ export class PlanEditor {
     }
     if (this.tool.kind === 'wall') { this.wallCur = snapWallPoint(p, w, this.wallA, this.snapTol()); this.render(); return }
     if (this.wall) { this.moveWall(p, w); return }
+    if (this.size) { this.sizeFurn(p, w, e.shiftKey); return }
     if (this.route) { this.moveRoute(p, w, e); return }
     if (this.drag) {
       this.dragMoved = true
@@ -410,8 +426,8 @@ export class PlanEditor {
         ph.x = raw.x; ph.z = raw.z
       } else {
         const f = p.furniture!.find((x) => x.id === this.drag!.id)!
-        f.x = raw.x; f.z = raw.z
-        if (!e.shiftKey) snapFurniture(p, f, 0.2)
+        const b = this.drag.box!
+        applyBox(f, moveFurn(p, f, b, raw.x - b.x, raw.z - b.z, Math.min(0.06, 9 * this.px()), e.shiftKey, 'open').box)
       }
       this.render()
       this.onDrag()
@@ -435,6 +451,12 @@ export class PlanEditor {
     if (this.wall) {
       const { moved } = this.wall
       this.wall = null
+      if (moved) { this.changed(); this.onSelect(this.selected) }
+      return
+    }
+    if (this.size) {
+      const { moved } = this.size
+      this.size = null
       if (moved) { this.changed(); this.onSelect(this.selected) }
       return
     }
@@ -615,6 +637,82 @@ export class PlanEditor {
       const x = Math.max(this.vb.x + wdt / 2 + s, Math.min(this.vb.x + this.vb.w - wdt / 2 - s, q.x)), y = q.z - (touch ? 58 : 38) * px
       el('rect', { x: x - wdt / 2, y: y - s, width: wdt, height: s * 2, rx: s * 0.6, fill: wd.stop ? '#B3372B' : '#0B2A30' }, g)
       el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g).textContent = wd.text
+    }
+  }
+
+  /** Mètres par pixel à l'écran. */
+  private px() { return this.vb.w / Math.max(1, this.svg.clientWidth) }
+
+  /** Tire un côté du meuble, ou le fait tourner. Maj : sans aimant. */
+  private sizeFurn(p: Project, w: P2, free: boolean) {
+    const g = this.size!, f = this.selectedFurniture(), k = this.px()
+    if (!f) return
+    const m = { x: w.x - g.from.x, z: w.z - g.from.z }
+    if (!g.moved && Math.hypot(m.x, m.z) < 3 * k) return
+    g.moved = true
+    applyBox(f, g.box)
+    const { u, v } = furnAxes(g.box.rot), cm = (x: number) => (Math.round(x * 1000) / 10).toLocaleString('fr-FR')
+    if (g.h === 'r') {
+      const o = { x: g.from.x - f.x, z: g.from.z - f.z }, q = { x: w.x - f.x, z: w.z - f.z }
+      const r = spinFurn(p, g.box, g.box.rot + (Math.atan2(o.x * q.z - o.z * q.x, o.x * q.x + o.z * q.z) * 180) / Math.PI, free ? 0 : 3)
+      applyBox(f, r.box)
+      g.text = [`${cm(f.rot / 100)}°`, r.note].filter(Boolean).join(' · ')
+    } else {
+      const wide = g.h[0] === 's', a = wide ? u : v
+      const r = dragFace(p, f, g.box, wide ? (g.h as 's0' | 's1') : 'd', m.x * a.x + m.z * a.z, free ? 0 : Math.min(0.06, 9 * k), g.h === 't0' ? -1 : 1)
+      applyBox(f, r.box)
+      g.text = [`${cm(wide ? f.w : f.d)} cm`, r.limit ?? r.note].filter(Boolean).join(' · ')
+      g.stop = !!r.limit
+    }
+    this.render()
+    this.onDrag()
+  }
+  private dropSize() {
+    const g = this.size, f = this.selectedFurniture()
+    this.size = null
+    if (!g?.moved || !f) return
+    applyBox(f, g.box)
+    this.render()
+    this.onDrag()
+  }
+
+  /** Poignées du meuble choisi : les carrés changent la largeur et la profondeur, la flèche ronde le fait tourner. */
+  private drawFurnHandles() {
+    const f = this.selectedFurniture()
+    if (!f || this.tool.kind !== 'select' || this.activeLayer !== 'archi' || (this.drag && this.dragMoved)) return
+    const px = this.px(), touch = matchMedia('(pointer: coarse)').matches, R = 9 * px, hit = (touch ? 20 : 14) * px, gap = (touch ? 24 : 18) * px
+    const { u, v } = furnAxes(f.rot), at = (s: number, t: number) => ({ x: f.x + u.x * s + v.x * t, z: f.z + u.z * s + v.z * t })
+    const g = el('g', { class: 'furn-handles' }, this.svg)
+    // meuble minuscule à l'écran : les poignées gardent leurs distances
+    const hs = Math.max(f.w / 2, 14 * px) + gap, ht = Math.max(f.d / 2, 14 * px) + gap
+    const line = { fill: 'none', 'stroke-width': 1.8 * px, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
+    const knob = (h: FurnKnob, q: P2, label: string, draw: (k: Element) => void) => {
+      const k = el('g', { 'data-fh': h, transform: `translate(${q.x} ${q.z}) rotate(${f.rot + (h[0] === 't' ? 90 : 0)})`, class: 'wh fh' }, g)
+      el('title', {}, k).textContent = label
+      el('circle', { r: hit, fill: 'transparent' }, k)
+      draw(k)
+    }
+    const pull = (k: Element) => {
+      el('rect', { x: -R * 0.85, y: -R * 0.85, width: R * 1.7, height: R * 1.7, rx: R * 0.4, fill: '#fff', stroke: '#1D8494', 'stroke-width': 2 * px }, k)
+      const c = (n: number) => n * px
+      el('path', { ...line, stroke: '#1D8494', d: `M ${c(-4)} 0 L ${c(4)} 0 M ${c(-1.8)} ${c(-2.3)} L ${c(-4.1)} 0 L ${c(-1.8)} ${c(2.3)} M ${c(1.8)} ${c(-2.3)} L ${c(4.1)} 0 L ${c(1.8)} ${c(2.3)}` }, k)
+    }
+    knob('s0', at(-hs, 0), 'Changer la largeur', pull)
+    knob('s1', at(hs, 0), 'Changer la largeur', pull)
+    knob('t0', at(0, -ht), 'Changer la profondeur', pull)
+    knob('t1', at(0, ht), 'Changer la profondeur', pull)
+    const rq = at(hs, ht)
+    knob('r', rq, 'Tourner', (k) => {
+      el('circle', { r: R * 1.1, fill: '#fff', stroke: SEL_COLOR, 'stroke-width': 2 * px }, k)
+      const s = 4.4 * px, c = (n: number) => n * px
+      el('path', { ...line, stroke: '#7A3B14', d: `M ${s * 0.87} ${-s * 0.5} A ${s} ${s} 0 1 0 ${s} ${s * 0.25} M ${c(4.8)} ${c(-5.8)} L ${c(4.2)} ${c(-1.9)} L ${c(0.5)} ${c(-2.7)}` }, k)
+    })
+    const d = this.size
+    if (d?.text) {
+      const q = d.h === 'r' ? rq : at(d.h === 's0' ? -hs : d.h === 's1' ? hs : 0, d.h === 't0' ? -ht : d.h === 't1' ? ht : 0), s = 13 * px, wd = d.text.length * s * 0.56 + s * 1.4
+      const x = Math.max(this.vb.x + wd / 2 + s, Math.min(this.vb.x + this.vb.w - wd / 2 - s, q.x)), y = q.z - (touch ? 58 : 34) * px
+      el('rect', { x: x - wd / 2, y: y - s, width: wd, height: s * 2, rx: s * 0.6, fill: d.stop ? '#B3372B' : '#0B2A30', 'pointer-events': 'none' }, g)
+      el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central', 'pointer-events': 'none' }, g).textContent = d.text
     }
   }
 
@@ -880,6 +978,7 @@ export class PlanEditor {
       el('rect', { x: -r * 0.22, y: cy - r * 0.5, width: r * 0.44, height: r * 0.18, rx: r * 0.05, fill: '#fff' }, g2)
     }
     this.drawWallHandles(p)
+    this.drawFurnHandles()
     this.drawRouteHandles()
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
