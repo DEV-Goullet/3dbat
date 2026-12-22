@@ -119,15 +119,19 @@ struct MeasureView: View {
             ReticleOverlay(tracker: model.tracker, origin: model.points.last)
             VStack {
                 HStack {
-                    Button("Fermer") { model.stop(); dismiss() }
-                        .buttonStyle(.bordered)
+                    Button { model.stop(); dismiss() } label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }
+                        .buttonStyle(.candySky)
+                        .accessibilityLabel("Fermer")
                     Spacer()
                 }
                 .padding()
                 Text(model.message)
                     .font(.headline)
-                    .padding(10)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(Theme.skyInk)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal)
                 Spacer()
                 HStack(spacing: 16) {
                     Button("Effacer") { model.reset() }
