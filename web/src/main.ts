@@ -155,6 +155,24 @@ cloud.onUser((u) => {
   else { cloud.stopInbox(); setSyncState('Local (non connecté)') }
 })
 
+// ---------- Installation comme application (Chrome, Edge) ----------
+
+type InstallPrompt = Event & { prompt(): Promise<void> }
+let installPrompt: InstallPrompt | null = null
+function setInstallPrompt(e: InstallPrompt | null) {
+  installPrompt = e
+  $<HTMLButtonElement>('#installBtn').hidden = !e
+}
+// Le navigateur n'envoie cet événement que si l'application est installable et pas encore installée
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); setInstallPrompt(e as InstallPrompt) })
+window.addEventListener('appinstalled', () => setInstallPrompt(null))
+$('#installBtn').addEventListener('click', () => {
+  const p = installPrompt
+  // Une proposition ne sert qu'une fois : le navigateur en renvoie une si la personne annule
+  setInstallPrompt(null)
+  p?.prompt().catch(() => {})
+})
+
 // ---------- Scans reçus de l'iPhone ----------
 
 async function receiveScan(raw: unknown, name: string) {
