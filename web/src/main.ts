@@ -27,6 +27,8 @@ import { renderQuote, settingsSync, mergeSettings, worksOf, wallColorOf, PRESETS
 import type { RoomWorks } from './quote'
 import { Edit3D } from './edit3d'
 import { Wall3D } from './wall3d'
+import { Eq3D } from './eq3d'
+import { isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, movable, outside, outsOf, placeEquipment, setMount, SLOPE, usedOuts } from './plumbing'
 import { setWallDim, straighten, wallDims, wallTarget, type WallEdit } from './walls'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, wallPieces, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
@@ -80,7 +82,7 @@ function restore(s: string) {
   if (cloud.user) cloud.pushProject(p).catch(() => {})
   editor.select(null)
   // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
-  if (keep && (editTarget(p, keep) || wallTarget(p, keep))) editor.select(keep)
+  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || movable(p.equipments?.find((e) => e.id === keep)))) editor.select(keep)
   updateUndoButtons()
   refreshTab()
 }
@@ -586,10 +588,12 @@ function refresh3d() {
   if (first) {
     edit3d = makeEdit3D(viewer)
     wall3d = makeWall3D(viewer)
-    viewer.onFrame = () => { edit3d!.place(); wall3d!.place() }
-    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d })
+    eq3d = makeEq3D(viewer)
+    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place() }
+    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d })
+    viewer.onEqPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onOpPick = (id) => {
-      if (!id && !edit3d?.active) return // un mur en cours de correction : onWallPick décide
+      if (!id && !edit3d?.active && !eq3d?.active) return // un mur en cours de correction : onWallPick décide
       if (id) renderWallSheet($('#wallSheet'), null)
       editor.select(id)
       syncEdit(true)
@@ -628,6 +632,7 @@ function refresh3d() {
 
 let edit3d: Edit3D | null = null
 let wall3d: Wall3D | null = null
+let eq3d: Eq3D | null = null
 /** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
 let wallTouch: { id: string; at: { x: number; z: number } } | null = null
 
@@ -659,6 +664,17 @@ function makeWall3D(v: Viewer3D) {
   })
 }
 
+function makeEq3D(v: Viewer3D) {
+  return new Eq3D(v, $('#view3dHost'), {
+    commit: () => { persist(); if (tab === 'split') { renderInspector(); editor.render() } refresh3d() },
+    live: () => { if (tab === 'split') editor.render() },
+    close: () => { editor.select(null); syncEdit() },
+    remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
+    undo, redo,
+    history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
+  })
+}
+
 /** Passe de la fiche du mur à ses poignées, dans la 3D. */
 function editWall3d(id: string) {
   renderWallSheet($('#wallSheet'), null)
@@ -676,12 +692,13 @@ function changeWall(id: string, f: (p: Project, t: NonNullable<ReturnType<typeof
 
 /** Montre les poignées de l'élément choisi, ou les retire. */
 function syncEdit(focus = false) {
-  if (!viewer || !edit3d || !wall3d) return
+  if (!viewer || !edit3d || !wall3d || !eq3d) return
   const on = (tab === 'view3d' || tab === 'split') && viewer.mode === 'orbit' && !viewer.after && viewer.split == null
   const p = current(), id = on ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
   edit3d.target(p, wall ? null : id, focus)
   wall3d.target(p, wall ? id : null, focus)
-  const editing = edit3d.active || wall3d.active
+  eq3d.target(p, id, focus)
+  const editing = edit3d.active || wall3d.active || eq3d.active
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
   viewer.setDimsHidden(editing)
 }
@@ -895,7 +912,7 @@ function updateHint() {
   const h = $('#hint')
   const t = editor.tool
   const msg = t.kind === 'equipment'
-    ? `Cliquez sur le plan pour placer : ${eqDef(t.type)?.label}. Les équipements s'aimantent aux murs.`
+    ? `Cliquez sur le plan pour placer : ${eqDef(t.type)?.label}. ${t.type === 'drain_out' ? "Près d'un mur, elle le traverse ; ailleurs, elle part dans le sol." : "Les équipements s'aimantent aux murs."}`
     : t.kind === 'network'
       ? `Cliquez pour tracer « ${netDef(t.type)?.label} ». Passez par les équipements pour les raccorder. Double-clic ou Entrée pour terminer, Échap pour annuler.`
       : t.kind === 'room'
@@ -972,11 +989,27 @@ function renderInspector() {
   let del = true
   if (eq) {
     const def = eqDef(eq.type)
-    host.innerHTML = `<h4>${def?.label ?? eq.type}</h4>
-      <label>Hauteur (m) <input id="insH" type="number" step="0.05" value="${eq.h}"></label>
+    const wall = isWallOut(eq), hub = isManifold(eq), mv: boolean = movable(eq)
+    const issues = hub ? manifoldIssues(p, eq) : (p.networks ?? []).filter((n) => n.type === 'drain' && n.points.some((q) => q.eq === eq.id)).flatMap((n) => networkChecks(p, n).filter((c) => c.level === 'error'))
+    host.innerHTML = `<h4>${eq.type === 'drain_out' ? "Sortie d'évacuation" : def?.label ?? eq.type}</h4>
+      ${eq.type === 'drain_out' ? `<div class="seg2" role="group" aria-label="Emplacement"><button id="eFloor" class="${wall ? '' : 'active'}">Au sol</button><button id="eWall" class="${wall ? 'active' : ''}">Sur un mur</button></div>
+      <p class="note">${wall ? 'Elle traverse le mur. Glissez-la le long des murs, ici ou dans la 3D.' : "Elle part dans le sol. Glissez-la où vous voulez, ici ou dans la 3D."}</p>` : ''}
+      ${outside(p, eq) ? `<label class="check-row"><input id="eCol" type="checkbox"${eq.column === false ? '' : ' checked'}> Rejoint une colonne de descente extérieure</label>` : ''}
+      ${hub ? `<label>Nombre de départs</label><div class="stepper"><button id="eLess" aria-label="Un départ de moins"${outsOf(eq) <= Math.max(MIN_OUTS, usedOuts(p, eq)) ? ' disabled' : ''}>−</button><b>${outsOf(eq)}</b><button id="eMore" aria-label="Un départ de plus"${outsOf(eq) >= MAX_OUTS ? ' disabled' : ''}>+</button></div>
+      <p class="note">${usedOuts(p, eq)} utilisé(s) sur ${outsOf(eq)}. Tracez une alimentation depuis la nourrice vers chaque appareil.</p>
+      ${(() => { const m = manifoldPlan(p, eq); return m.slots.size ? `<ul class="outs">${(p.networks ?? []).filter((n) => m.slots.has(n.id)).map((n) => `<li>${esc(n.name)}</li>`).join('')}</ul>` : '' })()}` : ''}
+      ${issues.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
+      ${mv ? (wall || hub ? `<label>Hauteur depuis le sol (cm) <input id="eH" type="number" min="5" value="${cm(eq.h)}"></label>` : '') : `<label>Hauteur (m) <input id="insH" type="number" step="0.05" value="${eq.h}"></label>`}
       <label>Repère <input id="insL" value="${esc(eq.label ?? '')}" placeholder="ex. cuisine plan de travail"></label>
       <button id="insDel" class="danger">Supprimer</button>`
-    $<HTMLInputElement>('#insH').onchange = (e) => { eq.h = +(e.target as HTMLInputElement).value; persist() }
+    if (!mv) $<HTMLInputElement>('#insH').onchange = (e) => { eq.h = +(e.target as HTMLInputElement).value; persist() }
+    const tap = (sel: string, fn: () => void) => { const b = host.querySelector<HTMLElement>(sel); if (b) b.onclick = () => { fn(); persist(); editor.render(); renderInspector() } }
+    tap('#eFloor', () => setMount(p, eq, 'floor'))
+    tap('#eWall', () => { if (!setMount(p, eq, 'wall')) toast("Dessinez d'abord une pièce : il n'y a pas encore de mur.", null, 'wall', 5000) })
+    tap('#eCol', () => { eq.column = eq.column === false ? undefined : false })
+    tap('#eLess', () => { eq.outs = outsOf(eq) - 1 })
+    tap('#eMore', () => { eq.outs = outsOf(eq) + 1; placeEquipment(p, eq, eq) })
+    num('#eH', (v) => { eq.h = Math.max(0.05, Math.min(2.4, v / 100)); placeEquipment(p, eq, eq) })
     $<HTMLInputElement>('#insL').onchange = (e) => { eq.label = (e.target as HTMLInputElement).value; persist() }
   } else if (net) {
     const L = networkLength(p, net)
@@ -986,8 +1019,10 @@ function renderInspector() {
       <label>Nom <input id="insN" value="${esc(net.name)}"></label>
       <div class="note">${def?.detail ?? ''}</div>
       <p>Tracé : ${nf(L.horiz)} m · Descentes : ${nf(L.vertical)} m<br><strong>Total avec marge : ${nf(L.total)} m</strong><br>${L.equipments.length} équipement(s) raccordé(s)</p>
+      ${net.type === 'drain' ? `<label>Pente (cm par mètre) <input id="nS" type="number" min="1" max="5" step="0.5" value="${net.slope ?? SLOPE}"></label>` : ''}
       ${checks.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
       <button id="insDel" class="danger">Supprimer</button>`
+    num('#nS', (v) => { net.slope = Math.max(1, Math.min(5, v || SLOPE)) })
     $<HTMLInputElement>('#insN').onchange = (e) => { net.name = (e.target as HTMLInputElement).value; persist() }
   } else if (fu) {
     const def = furnDef(fu.type)

@@ -1,3 +1,5 @@
+import { eqDef } from './types'
+import { drainIssues, drainRuns, hasColumn, isManifold, isWallOut, manifoldIssues, outsOf } from './plumbing'
 import type { Project, Room, Network, Equipment } from './types'
 import { defaultSettings, netDef } from './types'
 import { polygonArea, polylineLength, ceilingHeight } from './geometry'
@@ -104,8 +106,11 @@ export function networkChecks(p: Project, n: Network): Check[] {
     out.push({ level: 'ok', text: `Dénivelé nécessaire : ${(minDrop * 100).toFixed(1)} à ${(maxDrop * 100).toFixed(1)} cm sur ${horiz.toFixed(2)} m` })
     const wc = equipments.some((e) => e.type === 'wc')
     if (wc && horiz > 1.0) out.push({ level: 'warn', text: 'WC à plus de 1 m de la chute : vérifier faisabilité (Ø 100 mm)' })
-    if (!equipments.some((e) => e.type === 'stack')) out.push({ level: 'warn', text: 'Évacuation non raccordée à une chute' })
+    const run = drainRuns(p).get(n.id)
+    if (!run?.out) out.push({ level: 'warn', text: "Évacuation non raccordée à une chute ou à une sortie" })
+    out.push(...drainIssues(p, n, run))
   } else {
+    for (const e of equipments) if (isManifold(e)) out.push(...manifoldIssues(p, e).filter((i) => i.level === 'error'))
     if (!equipments.some((e) => e.type.startsWith('manifold') || e.type === 'water_heater' || e.type === 'valve'))
       out.push({ level: 'warn', text: 'Alimentation non reliée à une nourrice ou au ballon' })
   }
@@ -152,9 +157,13 @@ export function technicalBom(p: Project): { elec: BomLine[]; plumb: BomLine[] } 
   if (count('light_ceiling') + count('light_wall')) add(elec, 'Points lumineux (DCL)', count('light_ceiling') + count('light_wall'), 'u')
   const elecNets = (p.networks ?? []).filter((n) => n.layer === 'elec' && n.type !== 'network').length
   if (elecNets) add(elec, 'Interrupteur différentiel 30 mA (1 pour 8 circuits)', Math.ceil(elecNets / 8), 'u')
-  const points = eqs.filter((e) => e.layer === 'plumb' && !['manifold_cold', 'manifold_hot', 'valve', 'water_heater', 'stack'].includes(e.type)).length
+  const points = eqs.filter((e) => e.layer === 'plumb' && !['manifold_cold', 'manifold_hot', 'valve', 'water_heater', 'stack', 'drain_out'].includes(e.type)).length
   if (points) add(plumb, "Robinets d'arrêt", points, 'u')
-  if (count('manifold_cold') + count('manifold_hot')) add(plumb, 'Nourrices', count('manifold_cold') + count('manifold_hot'), 'u')
+  for (const e of eqs) {
+    if (isManifold(e)) add(plumb, `${eqDef(e.type)!.label}, ${outsOf(e)} départs avec vanne`, 1, 'u')
+    if (isWallOut(e)) add(plumb, "Percement de mur et fourreau pour l'évacuation", 1, 'u')
+    if (hasColumn(p, e)) add(plumb, 'Raccordement sur colonne de descente extérieure', 1, 'u')
+  }
   return { elec: [...elec.values()], plumb: [...plumb.values()] }
 }
 

@@ -4,7 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
-import type { Project, LayerKind } from './types'
+import type { Equipment, Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
 import { ceilingHeight } from './geometry'
 import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
@@ -12,6 +12,7 @@ import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
+import { drainRuns, hasColumn, isManifold, isFloorOut, isWallOut, manifoldPlan, movable, OUT_STEP, TUBE_STEP, wallSpot, type ManifoldPlan } from './plumbing'
 import { wallTwins, pieceKey, piecesOfWall } from './wallinfo'
 
 /** Opacité en mode « murs transparents » : mur courant, sol, peinture ou faïence choisie, mur sélectionné. */
@@ -81,7 +82,9 @@ function buildNetworks(p: Project): THREE.Group[] {
     cuts.sort((a, b) => a.t0 - b.t0)
     const pts = [A]
     const P = (t: number, y: number) => V(A.x + (B.x - A.x) * t, y, A.z + (B.z - A.z) * t)
-    for (const c of cuts) pts.push(P(c.t0, A.y), P(c.t0, c.y), P(c.t1, c.y), P(c.t1, A.y))
+    // une évacuation est en pente : on la quitte et on la reprend à sa hauteur du moment
+    const lvl = (t: number) => A.y + (B.y - A.y) * t
+    for (const c of cuts) pts.push(P(c.t0, lvl(c.t0)), P(c.t0, c.y), P(c.t1, c.y), P(c.t1, lvl(c.t1)))
     pts.push(B)
     return pts
   }
@@ -152,12 +155,18 @@ function buildNetworks(p: Project): THREE.Group[] {
   const line = (g: THREE.Group, pts: THREE.Vector3[], r: number, m: THREE.Material) => {
     pts.forEach((q, i) => { if (i) { tube(g, pts[i - 1], q, r, m); joint(g, q, r, m) } })
   }
+  const runs = drainRuns(p)
+  const hubs = new Map<string, ManifoldPlan>()
+  for (const e of p.equipments ?? []) if (isManifold(e)) hubs.set(e.id, manifoldPlan(p, e))
   for (const e of p.equipments ?? []) {
     const def = eqDef(e.type)
     const grp = groups[e.layer === 'plumb' ? 'plumb' : 'elec']
     const src = SOURCE_SHAPES[e.type]
     const first = grp.children.length
-    if (src) {
+    if (hubs.has(e.id)) manifoldObject(grp, hubs.get(e.id)!, wallSpot(p, e))
+    else if (isFloorOut(e)) floorOutObject(grp, e)
+    else if (isWallOut(e)) wallOutObject(grp, p, e, ceilAt(e.x, e.z))
+    else if (src) {
       // départ ou sortie de réseau : objet reconnaissable, posé contre son mur
       let ang = 0, bd = Infinity, push = { x: 0, z: 0 }
       for (const pc of pieces) {
@@ -211,10 +220,28 @@ function buildNetworks(p: Project): THREE.Group[] {
       lane = LANES.stack
       tag = { type: 'drain', net: 'stack' }
       const q = snap(e.x, e.z)
-      tube(groups.plumb, new THREE.Vector3(q.x, 0, q.z), new THREE.Vector3(q.x, ceilAt(e.x, e.z), q.z), 0.05, mat(netDef('drain')?.color ?? '#8e24aa'))
+      // la chute descend au moins jusqu'au tuyau le plus bas qui s'y raccorde
+      let low = 0
+      for (const n of p.networks ?? []) n.points.forEach((pt, i) => { if (pt.eq === e.id && runs.has(n.id)) low = Math.min(low, runs.get(n.id)!.y[i]) })
+      tube(groups.plumb, new THREE.Vector3(q.x, low, q.z), new THREE.Vector3(q.x, ceilAt(e.x, e.z), q.z), 0.05, mat(netDef('drain')?.color ?? '#8e24aa'))
     }
-    for (const o of grp.children.slice(first)) o.userData.eqId = e.id
+    for (const o of grp.children.slice(first)) if (!o.userData.deco) o.userData.eqId = e.id
   }
+  // hauteur de chaque tube d'alimentation : l'arrivée d'une nourrice file à sa hauteur, ses départs se superposent
+  const tubeY = new Map<string, { y?: number; level: number }>()
+  for (const h of hubs.values()) {
+    for (const id of h.feeds.keys()) tubeY.set(id, { y: h.e.h, level: 0 })
+    for (const [id, s] of h.slots) tubeY.set(id, { level: s.level })
+  }
+  const supply = (p.networks ?? []).filter((n) => n.type === 'cold' || n.type === 'hot')
+  for (let go = tubeY.size > 0; go;) {
+    go = false
+    for (const n of supply) if (!tubeY.has(n.id)) {
+      const main = supply.find((o) => o.type === n.type && tubeY.has(o.id) && [n.points[0], n.points[n.points.length - 1]].some((q) => q && o.points.slice(1).some((b, j) => distToSeg(q, o.points[j], b) < 0.12)))
+      if (main) { tubeY.set(n.id, tubeY.get(main.id)!); go = true }
+    }
+  }
+  const coldTop = Math.max(0, ...supply.filter((n) => n.type === 'cold').map((n) => tubeY.get(n.id)?.level ?? 0)) * TUBE_STEP
   let k = 0
   for (const n of p.networks ?? []) {
     const def = netDef(n.type)
@@ -224,16 +251,34 @@ function buildNetworks(p: Project): THREE.Group[] {
     const m = mat(def?.color ?? '#000')
     const r = n.type === 'drain' ? 0.04 : n.layer === 'plumb' ? 0.02 : 0.016
     const lift = n.layer === 'elec' ? (k++ % 6) * 0.035 : 0
-    const base = n.type === 'drain' ? 0.06 : n.type === 'hot' ? 0.32 : n.type === 'cold' ? 0.22 : 0
-    const pts = n.points.map((q) => {
+    const ty = tubeY.get(n.id), lv = (ty?.level ?? 0) * TUBE_STEP
+    const base = ty?.y ?? (n.type === 'hot' ? Math.max(0.32, coldTop ? 0.28 + coldTop : 0) + lv : n.type === 'cold' ? 0.22 + lv : 0)
+    const run = runs.get(n.id)
+    // bouts accrochés à une nourrice : chaque tube part de son propre départ
+    const hubAt = (q: { x: number; z: number; eq?: string }) => [...hubs.values()].find((h) => (h.feeds.has(n.id) || h.slots.has(n.id)) && (q.eq ? q.eq === h.e.id : Math.hypot(h.e.x - q.x, h.e.z - q.z) < 0.12))
+    const offOf = (h: ManifoldPlan) => (h.feeds.has(n.id) ? h.feeds.get(n.id)! * (h.width / 2 + 0.05) : h.slots.get(n.id)!.off)
+    let path = n.points
+    if (hubs.size) {
+      const shift = (list: typeof path) => {
+        const h = list[0] && hubAt(list[0])
+        if (!h) return list
+        const o = offOf(h), mv = (q: { x: number; z: number }) => ({ x: q.x + h.u.x * o, z: q.z + h.u.z * o }), nx = list[1]
+        const out = [{ ...mv(list[0]), eq: h.e.id }, ...list.slice(1)]
+        // départ perpendiculaire au mur : le tube file droit, puis rejoint l'axe du tracé
+        if (nx && Math.abs((nx.x - list[0].x) * h.u.x + (nx.z - list[0].z) * h.u.z) < 0.5 * Math.hypot(nx.x - list[0].x, nx.z - list[0].z)) out.splice(1, 0, { ...mv(nx), eq: undefined as unknown as string })
+        return out
+      }
+      path = shift([...shift([...path])].reverse()).reverse()
+    }
+    const pts = path.map((q, qi) => {
       const s = snap(q.x, q.z)
       const ceil = ceilAt(q.x, q.z)
-      const y = n.layer === 'plumb' ? base : s.wall ? Math.min(2.3, ceil - 0.2) - lift : ceil - 0.04 - lift / 2
+      const y = run ? run.y[qi] : n.layer === 'plumb' ? base : s.wall ? Math.min(2.3, ceil - 0.2) - lift : ceil - 0.04 - lift / 2
       const eq = (p.equipments ?? []).find((e) => (q.eq ? e.id === q.eq : e.layer === n.layer && Math.hypot(e.x - q.x, e.z - q.z) < 0.12))
       return { q, s, y, wall: s.wall, eq }
     })
     const layer: LayerKind = n.layer === 'plumb' ? 'plumb' : 'elec'
-    const under = n.type === 'drain' ? -0.1 : n.type === 'hot' ? -0.26 : -0.19
+    const under = n.type === 'drain' ? -0.1 : n.type === 'hot' ? -0.26 - coldTop : -0.19 - lv
     // chaque tronçon qui longe un mur est ramené sur l'axe de ce mur (aux angles, un raccord relie les deux murs)
     const segs = pts.slice(1).map((pb, i) => {
       const pa = pts[i]
@@ -259,12 +304,19 @@ function buildNetworks(p: Project): THREE.Group[] {
     pts.forEach((pt, i) => {
       const at0 = segs[i]?.a ?? segs[i - 1]?.b ?? V(pt.s.x, pt.y, pt.s.z)
       joint(g, at0, r, m)
-      if (pt.eq && pt.eq.type !== 'stack') line(g, routeV(at0, pt.eq.h), r, m)
+      const hub = pt.eq && (i === 0 || i === pts.length - 1) ? hubAt({ ...pt.q, eq: pt.eq.id }) : undefined
+      if (hub) {
+        // du mur à la barre : par le bout pour l'arrivée, par-dessous pour un départ
+        const feed = hub.feeds.has(n.id), o = offOf(hub), end = hubAxis(hub, wallSpot(p, hub.e)), y = feed ? hub.e.h : hub.e.h - 0.12
+        const X = V(end.x + hub.u.x * o, y, end.z + hub.u.z * o)
+        const up = Math.abs(at0.y - y) > 1e-3 ? routeV(at0, y) : [at0]
+        line(g, [...up, X, feed ? V(end.x + hub.u.x * Math.sign(o) * hub.width / 2, y, end.z + hub.u.z * Math.sign(o) * hub.width / 2) : V(X.x, hub.e.h - 0.05, X.z)], r * 0.7, m)
+      } else if (pt.eq && pt.eq.type !== 'stack' && !isWallOut(pt.eq)) line(g, routeV(at0, pt.eq.h), r, m)
       const prev = segs[i - 1]?.b
       if (prev && segs[i] && prev.distanceTo(segs[i].a) > 1e-3) line(g, routeH(prev, segs[i].a, layer, r, under), r, m)
     })
     for (const { a: A, b: B, wa, wb } of segs) {
-      if (Math.abs(A.y - B.y) < 1e-3) { line(g, routeH(A, B, layer, r, under), r, m); continue }
+      if (run || Math.abs(A.y - B.y) < 1e-3) { line(g, routeH(A, B, layer, r, under), r, m); continue }
       // changement de hauteur : on monte ou descend dans le mur, puis on file à l'horizontale
       if (wa || !wb) {
         const up = routeV(A, B.y)
@@ -287,7 +339,93 @@ const SOURCE_SHAPES: Record<string, { w: number; h: number; d: number; dy: numbe
   panel: { w: 0.45, h: 0.6, d: 0.12, dy: 0, color: '#eceff1', label: 'Tableau électrique', front: '#455a64' },
   water_in: { w: 0.3, h: 0.25, d: 0.15, dy: 0, color: '#e3f2fd', label: "Arrivée d'eau" },
   water_heater: { w: 0.5, h: 1.2, d: 0.5, dy: 0, color: '#fafafa', label: 'Ballon ECS', round: true },
-  drain_out: { w: 0.4, h: 0.12, d: 0.4, dy: 0, color: '#9e9e9e', label: 'Sortie égout' },
+}
+
+/** Axe de la barre d'une nourrice : devant la face du mur, côté pièce. */
+function hubAxis(h: ManifoldPlan, w: ReturnType<typeof wallSpot>) {
+  const k = w ? (w.face - w.dn) * w.side + 0.055 : 0
+  return { x: h.e.x + h.n.x * k, z: h.e.z + h.n.z * k }
+}
+
+const std = (color: string, roughness = 0.5, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness })
+
+/** Nourrice : barre en laiton, un robinet par départ, bouchon sur les départs libres. */
+function manifoldObject(grp: THREE.Group, h: ManifoldPlan, w: ReturnType<typeof wallSpot>) {
+  const c = hubAxis(h, w), y = h.e.h, col = eqDef(h.e.type)?.color ?? '#000', ang = -Math.atan2(h.u.z, h.u.x)
+  const brass = std('#c8a24a', 0.35, 0.4), handle = std(col), cap = std('#90a4ae')
+  const put = (geo: THREE.BufferGeometry, m: THREE.Material, s: number, up: number, out = 0, along = false) => {
+    const o = new THREE.Mesh(geo, m)
+    o.position.set(c.x + h.u.x * s + h.n.x * out, y + up, c.z + h.u.z * s + h.n.z * out)
+    o.rotation.y = ang
+    if (along) o.rotateZ(Math.PI / 2)
+    grp.add(o)
+    return o
+  }
+  put(new THREE.BoxGeometry(h.width + 0.05, 0.2, 0.012), std('#eceff1'), 0, -0.02, -0.049).castShadow = true
+  put(new THREE.CylinderGeometry(0.02, 0.02, h.width, 16), brass, 0, 0, 0, true).castShadow = true
+  if (![...h.feeds.values()].some((v) => v > 0)) put(new THREE.CylinderGeometry(0.024, 0.024, 0.015, 16), cap, h.width / 2, 0, 0, true)
+  if (![...h.feeds.values()].some((v) => v < 0)) put(new THREE.CylinderGeometry(0.024, 0.024, 0.015, 16), cap, -h.width / 2, 0, 0, true)
+  const used = new Set([...h.slots.values()].map((s) => Math.round(s.off * 1000)))
+  for (let i = 0; i < h.outs; i++) {
+    const s = (i - (h.outs - 1) / 2) * OUT_STEP
+    put(new THREE.CylinderGeometry(0.012, 0.012, 0.045, 12), brass, s, -0.035)
+    put(new THREE.BoxGeometry(0.03, 0.012, 0.014), handle, s, -0.036, 0.018)
+    if (!used.has(Math.round(s * 1000))) put(new THREE.CylinderGeometry(0.015, 0.015, 0.014, 12), cap, s, -0.062)
+  }
+  const t = sourceTag(`Nourrice ${h.e.type === 'manifold_hot' ? 'chaude' : 'froide'} · ${h.slots.size}/${h.outs}`, col)
+  t.position.set(c.x, y + 0.25, c.z)
+  grp.add(t)
+}
+
+/** Sortie au sol : platine au ras du sol et tuyau qui descend dans la dalle. */
+function floorOutObject(grp: THREE.Group, e: Equipment) {
+  const col = eqDef(e.type)?.color ?? '#000', put = (r: number, y0: number, y1: number, m: THREE.Material) => {
+    const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, y1 - y0, 24), m)
+    o.position.set(e.x, (y0 + y1) / 2, e.z)
+    grp.add(o)
+  }
+  put(0.1, 0.002, 0.016, std('#eceff1'))
+  put(0.055, Math.min(-0.1, e.h - 0.03), 0.05, std(col))
+  const t = sourceTag('Évacuation au sol', col)
+  t.position.set(e.x, 0.32, e.z)
+  grp.add(t)
+}
+
+/** Sortie murale : platine côté pièce, tuyau dans l'épaisseur du mur et, en façade, colonne de descente dehors. */
+function wallOutObject(grp: THREE.Group, p: Project, e: Equipment, top: number) {
+  const w = wallSpot(p, e), col = eqDef(e.type)?.color ?? '#000', R = 0.05
+  const d = w ? { x: -w.pc.n.x * w.side, z: -w.pc.n.z * w.side } : { x: 0, z: 1 }, dir = new THREE.Vector3(d.x, 0, d.z)
+  const face = w ? (w.face - w.dn) * -w.side : 0, back = w ? (w.back - w.dn) * -w.side : 0.1
+  const P = (k: number, y = e.h) => new THREE.Vector3(e.x + d.x * k, y, e.z + d.z * k)
+  const m = std(col), up = new THREE.Vector3(0, 1, 0)
+  const pipe = (a: THREE.Vector3, b: THREE.Vector3, r: number, mt: THREE.Material) => {
+    const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, a.distanceTo(b), 20), mt)
+    o.position.copy(a).add(b).multiplyScalar(0.5)
+    o.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize())
+    o.castShadow = true
+    grp.add(o)
+    return o
+  }
+  const column = hasColumn(p, e), reach = back + (column ? 0.11 : 0.06)
+  pipe(P(face - 0.012), P(face), 0.085, std('#eceff1'))
+  pipe(P(face - 0.03), P(reach), R, m)
+  if (!column) {
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.14, 20), m)
+    tip.position.copy(P(reach + 0.07))
+    tip.quaternion.setFromUnitVectors(up, dir)
+    grp.add(tip)
+  } else {
+    const grey = std('#b0a4b8', 0.6)
+    for (const o of [pipe(P(reach, -0.34), P(reach, top), R + 0.005, grey), pipe(P(reach, e.h - 0.09), P(reach, e.h + 0.09), R + 0.014, m)]) o.userData.deco = true
+    for (const y of [0.9, top - 0.3]) if (y > e.h + 0.2) {
+      const c = pipe(P(back), P(reach), 0.012, grey)
+      c.position.y = y
+      c.userData.deco = true
+    }
+  }
+  const t = sourceTag(column ? 'Évacuation en façade' : 'Évacuation murale', col)
+  t.position.copy(P(face, e.h + 0.3))
+  grp.add(t)
 }
 
 /** Pastilles d'alerte sur les murs dont la fiche signale un problème (fissure, humidité…). */
@@ -702,6 +840,8 @@ export class Viewer3D {
   onWallPick: (wallId: string | null, at?: { x: number; z: number }) => void = () => {}
   /** Maquette seule : ouverture ou niche touchée (null : autre chose). */
   onOpPick: (id: string | null) => void = () => {}
+  /** Maquette seule : sortie d'évacuation ou nourrice touchée. */
+  onEqPick: (id: string) => void = () => {}
   /** Appelé à chaque image, pour placer les poignées de modification. */
   onFrame: () => void = () => {}
   onPhotoPick: (id: string) => void = () => {}
@@ -1092,7 +1232,7 @@ export class Viewer3D {
       const vis: Record<string, boolean> = { furn: this.showFurn, elec: this.showElec, plumb: this.showPlumb }
       for (const n in vis) { const g = c.getObjectByName(n); if (g) g.visible = vis[n] }
       // les étiquettes des départs s'effacent devant les cotes
-      c.traverse((o) => { if (o.userData.srcTag) o.visible = !this.showDims })
+      c.traverse((o) => { if (o.userData.srcTag) o.visible = !this.showDims && !(this.tagOff && o.userData.eqId === this.tagOff) })
       this.applyXray(c)
     }
     if (this.hiId) this.highlight(this.hiId)
@@ -1112,6 +1252,14 @@ export class Viewer3D {
         m.needsUpdate = true
       }
     })
+  }
+
+  /** Étiquette masquée : l'élément en cours de correction a déjà son nom dans la barre. */
+  private tagOff: string | null = null
+  setTagOff(id: string | null) {
+    if (this.tagOff === id) return
+    this.tagOff = id
+    this.applyLayers()
   }
 
   setLayer(name: 'elec' | 'plumb', on: boolean) {
@@ -1213,6 +1361,8 @@ export class Viewer3D {
       if (!this.after && this.split == null) {
         // ouverture ou niche : on la corrige sur place ; retoucher au même endroit choisit le mur
         const again = this.hiId && this.lastPick && this.lastPick.view === this.viewKey() && Math.hypot(e.clientX - this.lastPick.x, e.clientY - this.lastPick.y) < 6
+        const eq = again ? null : this.pickMovable(e.clientX, e.clientY)
+        if (eq) { this.lastPick = null; this.onEqPick(eq); return }
         const ops = this.pickOpenings(e.clientX, e.clientY)
         this.lastPick = { x: e.clientX, y: e.clientY, view: this.viewKey() }
         const op = again ? ops[ops.indexOf(this.hiId!) + 1] : ops[0]
@@ -1234,6 +1384,34 @@ export class Viewer3D {
       this.highlight(wall)
       this.onWallPick(wall, hit?.at)
     })
+  }
+
+  /** Sortie d'évacuation ou nourrice sous le pointeur, avec quelques pixels de tolérance. */
+  private pickMovable(cx: number, cy: number): string | null {
+    const g = this.content?.getObjectByName('plumb'), p = this.project
+    if (!g?.visible || !p) return null
+    const r = this.renderer.domElement.getBoundingClientRect()
+    this.ray.far = Infinity
+    for (const [dx, dy] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]]) {
+      this.ray.setFromCamera(new THREE.Vector2(((cx + dx - r.left) / r.width) * 2 - 1, -((cy + dy - r.top) / r.height) * 2 + 1), this.camera)
+      const h = this.ray.intersectObjects(g.children.filter((o) => o.visible && movable(p.equipments?.find((e) => e.id === o.userData.eqId))), false).find((x) => this.clipKeeps(x.point))
+      if (!h) continue
+      // murs pleins : un mur devant cache l'élément
+      if (!this.xray && this.ray.intersectObjects(this.content!.userData.wallMeshes as THREE.Mesh[], false).some((x) => x.distance < h.distance - 0.02 && this.clipKeeps(x.point))) return null
+      return h.object.userData.eqId as string
+    }
+    return null
+  }
+
+  /** Redessine seulement les réseaux, pour suivre un geste. */
+  rebuildNetworks(sel: string | null) {
+    const p = this.project, c = this.content
+    if (!p || !c) return
+    this.highlight(null)
+    for (const n of ['elec', 'plumb']) { const g = c.getObjectByName(n); if (g) { c.remove(g); disposeTree(g) } }
+    c.add(...buildNetworks(p))
+    this.hiId = sel
+    this.applyLayers()
   }
 
   private viewKey() { return this.camera.position.toArray().map((v) => v.toFixed(2)).join() }

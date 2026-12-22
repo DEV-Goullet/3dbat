@@ -147,6 +147,32 @@ for (const s of sizes) {
     if ((await etat()) !== m0) problems.push(`${s} : annuler ne remet pas la cloison en place`)
     await click('.w3d [data-a="ok"]'); await wait(200)
   }
+  // sortie d'évacuation : du sol au mur, tirée le long du mur, puis annulée ; nourrice : ajouter un départ
+  {
+    const sortie = () => pg.evaluate(() => { const e = window.__v3d.project.equipments.find((x) => x.type === 'drain_out'); return { mount: e.mount, x: +e.x.toFixed(3), z: +e.z.toFixed(3), h: e.h } })
+    const voir = (type) => pg.evaluate((t) => { const v = window.__v3d; v.onEqPick(v.project.equipments.find((x) => x.type === t).id) }, type)
+    const calme = async () => { await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200) }
+    const e0 = await sortie()
+    await voir('drain_out'); await calme(); await shot('10j-3d-sortie-sol')
+    await click('.q3d [data-a="wall"]'); await wait(400)
+    const e1 = await sortie()
+    if (e1.mount !== 'wall' || !(e1.h > 0)) problems.push(`${s} : la sortie d'évacuation ne passe pas sur le mur`)
+    const q = await (await pg.$('.q3d .e3d-h')).boundingBox()
+    await pg.mouse.move(q.x + 22, q.y + 22); await pg.mouse.down(); await pg.mouse.move(q.x + 72, q.y - 18, { steps: 5 }); await wait(300)
+    await shot('10k-3d-sortie-mur'); await pg.mouse.up(); await wait(400)
+    const e2 = await sortie()
+    if (e2.x === e1.x && e2.z === e1.z && e2.h === e1.h) problems.push(`${s} : tirer la croix ne déplace pas la sortie d'évacuation`)
+    const cl = await pg.evaluate(() => window.__clashes(false).length)
+    for (let i = 0; i < 2; i++) { await click('.q3d [data-a="undo"]'); await wait(300) }
+    if (JSON.stringify(await sortie()) !== JSON.stringify(e0)) problems.push(`${s} : annuler ne remet pas la sortie d'évacuation en place`)
+    if (cl > 0) console.log(`${s} : ${cl} croisement(s) pendant le déplacement libre de la sortie (information)`)
+    await click('.q3d [data-a="ok"]'); await wait(200)
+    await pg.evaluate(() => { const p = window.__v3d.project; p.equipments.push({ id: 'qa-nourrice', layer: 'plumb', type: 'manifold_cold', x: 14.9, z: 7, h: 1.1, outs: 4 }); window.__v3d.show(p, true) })
+    await voir('manifold_cold'); await calme(); await click('.q3d [data-a="more"]'); await wait(400); await shot('10l-3d-nourrice')
+    if (await pg.evaluate(() => window.__v3d.project.equipments.find((x) => x.id === 'qa-nourrice').outs) !== 5) problems.push(`${s} : « + » n'ajoute pas de départ à la nourrice`)
+    await click('.q3d [data-a="del"]'); await wait(400)
+    if (await pg.evaluate(() => window.__eq3d.active)) problems.push(`${s} : la nourrice supprimée reste choisie`)
+  }
   await click('#v3dTop'); await shot('10c-3d-dessus'); await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true) })
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')
   // murs transparents par défaut : le bouton et la vue doivent être d'accord

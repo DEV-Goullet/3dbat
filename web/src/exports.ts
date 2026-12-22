@@ -1,3 +1,4 @@
+import { isManifold, outsOf } from './plumbing'
 import * as THREE from 'three'
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import type { Project } from './types'
@@ -94,7 +95,7 @@ export function exportDXF(p: Project) {
   for (const e of p.equipments ?? []) {
     const layer = e.layer === 'elec' ? 'ELECTRICITE' : 'PLOMBERIE'
     w('0', 'CIRCLE', '8', layer, '10', e.x.toFixed(4), '20', Y(e.z).toFixed(4), '30', 0, '40', 0.08)
-    text(layer, e.x + 0.1, e.z, 0.08, eqDef(e.type)?.symbol ?? e.type)
+    text(layer, e.x + 0.1, e.z, 0.08, `${eqDef(e.type)?.symbol ?? e.type}${isManifold(e) ? ' ' + outsOf(e) : ''}`)
   }
   for (const n of p.networks ?? []) {
     const layer = n.layer === 'elec' ? 'ELECTRICITE' : 'PLOMBERIE'

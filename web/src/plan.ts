@@ -1,5 +1,6 @@
 import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './types'
 import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
+import { DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
@@ -183,6 +184,10 @@ export class PlanEditor {
       const snap = t.type === 'light_ceiling' ? null : snapToWall(p, w)
       const q = snap ?? w
       const eq: Equipment = { id: crypto.randomUUID(), layer: t.layer, type: t.type, x: q.x, z: q.z, h: def.h }
+      // près d'un mur, l'évacuation le traverse ; ailleurs, elle part dans le sol
+      if (t.type === 'drain_out') { eq.mount = snap ? 'wall' : 'floor'; eq.h = snap ? WALL_OUT_H : FLOOR_OUT_H }
+      if (isManifold(eq)) eq.outs = DEF_OUTS
+      if (t.type === 'drain_out' || isManifold(eq)) placeEquipment(p, eq, q)
       p.equipments = [...(p.equipments ?? []), eq]
       this.select(eq.id)
       this.changed()
@@ -330,9 +335,7 @@ export class PlanEditor {
       const raw = { x: w.x + this.drag.dx, z: w.z + this.drag.dz }
       if (this.drag.kind === 'eq') {
         const eq = p.equipments!.find((x) => x.id === this.drag!.id)!
-        const q = eq.type === 'light_ceiling' ? raw : (snapToWall(p, raw) ?? raw)
-        eq.x = q.x; eq.z = q.z
-        for (const n of p.networks ?? []) for (const pt of n.points) if (pt.eq === eq.id) { pt.x = q.x; pt.z = q.z }
+        placeEquipment(p, eq, eq.type === 'light_ceiling' || eq.type === 'drain_out' ? raw : (snapToWall(p, raw) ?? raw))
       } else if (this.drag.kind === 'photo') {
         const ph = p.photos!.find((x) => x.id === this.drag!.id)!
         ph.x = raw.x; ph.z = raw.z
@@ -491,8 +494,10 @@ export class PlanEditor {
       // chaque circuit part de son tableau, chaque conduite de sa source ou vers sa sortie
       const r = connectNetwork(p, this.draft)
       if (r === 'missing') this.onNotice(NET_SOURCES[this.draft.type]?.missing ?? '')
-      else if (r === 'linked') this.onNotice(this.draft.layer === 'elec' ? 'Circuit raccordé au tableau électrique.' : this.draft.type === 'drain' ? 'Évacuation raccordée à la chute.' : 'Conduite raccordée à sa source.')
+      else if (r === 'linked') this.onNotice(this.draft.layer === 'elec' ? 'Circuit raccordé au tableau électrique.' : this.draft.type === 'drain' ? 'Évacuation raccordée à sa sortie.' : 'Conduite raccordée à sa source.')
       p.networks = [...(p.networks ?? []), this.draft]
+      const outs = growManifold(p, this.draft)
+      if (outs) this.onNotice(`Tous les départs étaient pris : la nourrice en a maintenant ${outs}.`)
       this.selected = this.draft.id
       this.draft = null
       this.changed()
@@ -633,6 +638,8 @@ export class PlanEditor {
       const r = isSrc ? sr * 1.35 : sr
       const g2 = el('g', { 'data-id': e.id, transform: `translate(${e.x} ${e.z})`, opacity: layerOpacity(e.layer), class: 'eq' }, this.svg)
       if (e.id === this.selected) el('circle', { r: r * 1.75, fill: selColorOf(e.layer), 'fill-opacity': 0.35, stroke: selColorOf(e.layer), 'stroke-width': r * 0.25 }, g2)
+      const glyph = plumbGlyph(p, e, r, { sw: r * (e.id === this.selected ? 0.4 : 0.2), fill: '#fff' })
+      if (glyph) { const gg = el('g', {}, g2); gg.innerHTML = glyph; continue }
       const shape = e.layer === 'elec'
         ? el('circle', { r, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
         : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)

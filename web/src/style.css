@@ -145,6 +145,13 @@ main { flex: 1; position: relative; min-height: 0; }
 .grid2 label { margin: 6px 0 !important; }
 .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
 .row button { font-size: 12.5px; min-height: 32px; padding: 0 10px; }
+.seg2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 11px; background: var(--surface-2); }
+.seg2 button { min-height: 36px; border-color: transparent; background: transparent; font-weight: 600; }
+.seg2 button.active { background: #fff; color: var(--p-800); border-color: var(--p-400); box-shadow: var(--sh-1); }
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper button { width: 40px; min-height: 40px; padding: 0; font-size: 20px; }
+.stepper b { min-width: 34px; text-align: center; font-size: 17px; font-variant-numeric: tabular-nums; }
+.inspector .outs { margin: 6px 0 10px; padding-left: 18px; color: var(--ink-2); line-height: 1.5; }
 .check { padding: 4px 9px; border-radius: 6px; margin: 3px 0; font-size: 12px; font-weight: 600; display: inline-block; }
 .check.ok { background: var(--ok-bg); color: var(--ok); } .check.warn { background: var(--warn-bg); color: var(--warn); } .check.error { background: var(--danger-bg); color: var(--danger); }
 .check-row { display: flex !important; align-items: center; gap: 8px; margin: 8px 0; font-weight: 550; }
@@ -820,6 +827,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .e3d-door button.go:hover { background: var(--cu-600); filter: brightness(1.08); }
 .e3d-h .ic { position: absolute !important; left: 50%; top: 50%; translate: -50% -50%; }
 .w3d.dragging .e3d-bar, .w3d.dragging .wa { display: none; }
+.plan-wrap .inspector.folded > .check-row { display: none !important; }
+.q3d .e3d-door { gap: 6px !important; }
+.q3d-n { flex: 1.4; text-align: center; font-weight: 650; }
 .e3d-door { margin-top: 6px; gap: 6px; }
 .e3d-door button { flex: 1; border-color: var(--line); font-size: 13px; white-space: nowrap; }
 .ws-move { width: 100%; margin-bottom: 12px; }
