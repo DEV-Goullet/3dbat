@@ -14,11 +14,14 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
     @Published var errorMessage: String?
     @Published var meshTriangles = 0
     @Published var tipIndex = 0
+    /// Largeur / hauteur de l'image de la caméra, en portrait
+    @Published var cameraAspect: CGFloat = 3 / 4
 
     let arSession = ARSession()
     private var meshAnchors: [UUID: ARMeshAnchor] = [:]
     private var meshTimer: Timer?
     private var tipTimer: Timer?
+    private var aspectTimer: Timer?
 
     lazy var captureView: RoomCaptureView = {
         let v = RoomCaptureView(frame: .zero, arSession: arSession)
@@ -47,6 +50,19 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
             guard let self else { return }
             self.tipIndex = (self.tipIndex + 1) % Self.tips.count
         }
+        readCameraAspect()
+    }
+
+    /// RoomPlan choisit lui-même le format vidéo : on lit ses proportions sur la première image.
+    private func readCameraAspect() {
+        aspectTimer?.invalidate()
+        aspectTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            guard let size = self.arSession.currentFrame?.camera.imageResolution, size.width > 0 else { return }
+            timer.invalidate()
+            let aspect = size.height / size.width // image livrée en paysage
+            if abs(aspect - self.cameraAspect) > 0.01 { self.cameraAspect = aspect }
+        }
     }
 
     func finishRoom() {
@@ -57,6 +73,7 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
 
     func cancel() {
         tipTimer?.invalidate()
+        aspectTimer?.invalidate()
         meshTimer?.invalidate()
         captureView.captureSession.stop()
         arSession.pause()
@@ -168,8 +185,10 @@ struct RoomScanView: View {
 
     var body: some View {
         ZStack {
-            RoomCaptureRepresentable(controller: controller)
-                .ignoresSafeArea()
+            FullCameraFrame(aspect: controller.cameraAspect) {
+                RoomCaptureRepresentable(controller: controller)
+            }
+            .ignoresSafeArea(.keyboard)
 
             VStack(spacing: 12) {
                 HStack {
@@ -194,13 +213,7 @@ struct RoomScanView: View {
                 }
                 .padding(.horizontal)
 
-                if controller.phase == .scanning {
-                    coach(icon: "lightbulb.fill", text: RoomScanController.tips[controller.tipIndex])
-                        .animation(.easeInOut, value: controller.tipIndex)
-                }
-                if controller.phase == .details {
-                    coach(icon: "sparkles", text: "Balayez lentement le haut des murs (corniches) et les renfoncements, à 1 m environ. \(controller.meshTriangles / 1000) k triangles.")
-                }
+                if !coachBelow { coaching }
                 if let msg = controller.errorMessage {
                     Text(msg).font(.footnote.bold()).padding(10)
                         .background(Theme.coral, in: RoundedRectangle(cornerRadius: 14))
@@ -209,6 +222,7 @@ struct RoomScanView: View {
 
                 Spacer()
 
+                if coachBelow { coaching }
                 Group {
                     switch controller.phase {
                     case .scanning:
@@ -240,6 +254,19 @@ struct RoomScanView: View {
         }
         .onAppear { controller.startRoom() }
         .sheet(isPresented: $showHelp) { ScanHelpSheet() }
+    }
+
+    /// Sur iPhone, les conseils vont dans la bande libre sous l'image, pour ne rien masquer.
+    private var coachBelow: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    @ViewBuilder private var coaching: some View {
+        if controller.phase == .scanning {
+            coach(icon: "lightbulb.fill", text: RoomScanController.tips[controller.tipIndex])
+                .animation(.easeInOut, value: controller.tipIndex)
+        }
+        if controller.phase == .details {
+            coach(icon: "sparkles", text: "Balayez lentement le haut des murs (corniches) et les renfoncements, à 1 m environ. \(controller.meshTriangles / 1000) k triangles.")
+        }
     }
 
     private var counterText: String {
