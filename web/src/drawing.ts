@@ -1,10 +1,11 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
 import type { Project, Section, LayerKind } from './types'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { claustraOf, claustraPosts, doorIntoInside, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
+import { SEL_COLOR, claustraOf, claustraPosts, doorIntoInside, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
+import { piecesOfWall } from './wallinfo'
 import { DimLayout, textBox, textWidth } from './dimlayout'
 
 const n3 = (v: number) => +v.toFixed(4)
@@ -71,7 +72,8 @@ export function planSvg(p: Project, o: PlanOpts): string {
     const poly = roomPoly(r)
     if (!poly) return
     const fill = pr ? (o.tech ? '#fff' : '#fafafa') : ROOM_TINTS[i % ROOM_TINTS.length]
-    out.push(`<polygon ${o.ids ? `data-id="${r.id}" class="room"` : ''} points="${poly.map((c) => `${n3(c[0])},${n3(c[2])}`).join(' ')}" fill="${fill}" stroke="${r.id === o.sel ? '#1D8494' : 'none'}" stroke-width="${n3(fs * 0.15)}"/>`)
+    out.push(`<polygon ${o.ids ? `data-id="${r.id}" class="room"` : ''} points="${poly.map((c) => `${n3(c[0])},${n3(c[2])}`).join(' ')}" fill="${fill}" stroke="none"/>`)
+    if (r.id === o.sel) out.push(`<polygon pointer-events="none" points="${poly.map((c) => `${n3(c[0])},${n3(c[2])}`).join(' ')}" fill="${SEL_COLOR}" fill-opacity="0.16" stroke="${SEL_COLOR}" stroke-width="${n3(fs * 0.3)}"/>`)
   })
 
   // Mobilier (sous les murs)
@@ -89,18 +91,18 @@ export function planSvg(p: Project, o: PlanOpts): string {
   for (const list of polysByWall.values()) for (const q of list) out.push(`<polygon points="${pts(q)}"/>`)
   out.push('</g>')
   for (const [id, list] of polysByWall) {
-    const sel = id === o.sel
-    out.push(`<g ${o.ids ? `data-id="${id}" class="wall"` : ''} fill="${sel ? '#f59e0b' : wallFill}">`)
+    out.push(`<g ${o.ids ? `data-id="${id}" class="wall"` : ''} fill="${wallFill}">`)
     for (const q of list) out.push(`<polygon points="${pts(q)}"/>`)
     out.push('</g>')
   }
+  if (o.sel) for (const pc of piecesOfWall(p, o.sel)) for (const q of pieceOutlinePolys(pc)) out.push(`<polygon pointer-events="none" points="${pts(q)}" fill="${SEL_COLOR}"/>`)
 
   // Niches (renfoncements) creusées dans les murs, et corniches en pointillé (au-dessus du plan de coupe)
   for (const pc of pieces) for (const c of nichesOnPiece(p, pc)) {
     const o0 = c.side === 0 ? pc.off0 : pc.off1 - c.d, o1 = c.side === 0 ? pc.off0 + c.d : pc.off1
     const q = segQuad(pc, c.s0, c.s1, o0, o1)
     const sel = c.id === o.sel
-    out.push(`<polygon ${o.ids ? `data-id="${c.id}" class="niche"` : ''} points="${pts(q)}" fill="${pr ? '#fff' : '#F6F2EA'}" stroke="${sel ? '#1D8494' : wallStroke}" stroke-width="${n3(fs * (sel ? 0.12 : 0.05))}" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.12)}"/>`)
+    out.push(`<polygon ${o.ids ? `data-id="${c.id}" class="niche"` : ''} points="${pts(q)}" fill="${pr ? '#fff' : '#F6F2EA'}" stroke="${sel ? SEL_COLOR : wallStroke}" stroke-width="${n3(fs * (sel ? 0.12 : 0.05))}" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.12)}"/>`)
   }
   for (const f of frames) {
     const c = p.rooms[f.i].cornice
@@ -116,7 +118,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
     if (sg.kind === 'wall' || !sg.op) continue
     const op = sg.op
     const sel = op.id === o.sel
-    const col = sel ? '#1D8494' : opColor
+    const col = sel ? SEL_COLOR : opColor
     const g: string[] = []
     const jamb = (s: number) => { const a = at(pc, s, pc.off0), b = at(pc, s, pc.off1); g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}"/>`) }
     const quad = segQuad(pc, sg.s0, sg.s1)
@@ -158,7 +160,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
         g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}" stroke-dasharray="${n3(fs * 0.3)} ${n3(fs * 0.2)}"/>`)
       }
     }
-    out.push(`<g ${o.ids ? `data-id="${op.id}" class="op"` : ''} stroke="${col}" stroke-width="${n3(sel ? thin * 2.5 : thin)}" fill="none">${g.join('')}</g>`)
+    out.push(`<g ${o.ids ? `data-id="${op.id}" class="op"` : ''} stroke="${col}" stroke-width="${n3(sel ? thin * 3.5 : thin)}" fill="none">${g.join('')}</g>`)
   }
 
   // Lignes de coupe (les façades se consultent dans leur onglet : leur repère n'encombre pas le plan)

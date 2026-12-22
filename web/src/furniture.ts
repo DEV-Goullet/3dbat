@@ -2,7 +2,7 @@
 // Repère local : largeur sur x, profondeur sur z, dos du meuble en z = -d/2.
 import * as THREE from 'three'
 import type { Project, Furniture } from './types'
-import { wallFrames, floorLevel } from './arch'
+import { SEL_COLOR, wallFrames, floorLevel } from './arch'
 import type { P2 } from './geometry'
 import { objectMeta, objectModel, isScanType, scanId } from './objects'
 
@@ -207,7 +207,7 @@ export function furniturePlanSvg(f: Furniture, o: { sel?: boolean; ids?: boolean
     }
     default: s += R(x0, z0, W, D, `fill="${tint('#f1f5f9')}"`) + L(x0, z0, -x0, -z0) + L(-x0, z0, x0, -z0)
   }
-  const selStyle = o.sel ? `<rect x="${n2(x0 - 0.04)}" y="${n2(z0 - 0.04)}" width="${n2(W + 0.08)}" height="${n2(D + 0.08)}" fill="none" stroke="#10b981" stroke-width="${n2(sw * 3)}" stroke-dasharray="${n2(sw * 6)} ${n2(sw * 4)}" rx="0.04"/>` : ''
+  const selStyle = o.sel ? `<rect x="${n2(x0 - 0.04)}" y="${n2(z0 - 0.04)}" width="${n2(W + 0.08)}" height="${n2(D + 0.08)}" fill="none" stroke="${SEL_COLOR}" stroke-width="${n2(sw * 4)}" rx="0.04"/><rect x="${n2(x0)}" y="${n2(z0)}" width="${n2(W)}" height="${n2(D)}" fill="${SEL_COLOR}" fill-opacity="0.28" stroke="none"/>` : ''
   return `<g ${o.ids ? `data-id="${f.id}" class="furn"` : ''} transform="translate(${n2(f.x)} ${n2(f.z)}) rotate(${n2(f.rot)})" stroke="${st}" stroke-width="${n2(sw)}" fill="${fill}">${s}${selStyle}</g>`
 }
 

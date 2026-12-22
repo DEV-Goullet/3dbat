@@ -96,6 +96,7 @@ function persist() {
   const p = current()
   trackHistory(p)
   if (p) p.updatedAt = new Date().toISOString()
+  if (tab === 'split') sync3d()
   saveProjects(projects)
   if (currentId) localStorage.setItem('bat3d.current', currentId)
   if (p && cloud.user) {
@@ -278,7 +279,7 @@ async function openPhoneLink() {
   }
 }
 $('#phoneBtn').addEventListener('click', openPhoneLink)
-if (location.search.includes('e2e')) Object.assign(window, { __openAccount: openAccount, __receiveScan: receiveScan, __v3: () => viewer, __unconnected: () => { const p = current(); return p ? unconnectedNetworks(p).map((n) => n.name) : [] }, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
+if (location.search.includes('e2e')) Object.assign(window, { __editor: () => editor, __openAccount: openAccount, __receiveScan: receiveScan, __v3: () => viewer, __unconnected: () => { const p = current(); return p ? unconnectedNetworks(p).map((n) => n.name) : [] }, __clashes: (e = false) => { const p = current(); return p ? networkClashes(p, e).map((c) => `${c.a}/${c.b} @ ${c.at.x.toFixed(2)},${c.at.y.toFixed(2)},${c.at.z.toFixed(2)}`) : [] }, __doorBlockers: () => { const p = current(); return p ? doorBlockers(p).map((b) => ({ ...b, type: p.furniture?.find((f) => f.id === b.furn)?.type })) : [] } })
 
 $('#loginBtn').addEventListener('click', () => {
   if (cloud.user) openAccount()
@@ -542,36 +543,132 @@ $<HTMLInputElement>('#importInput2').addEventListener('change', onImport)
 
 document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => {
+    const was = tab
     tab = b.dataset.tab!
+    const on = tab === 'split' ? ['tab-plan', 'tab-view3d'] : [`tab-${tab}`]
     document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b))
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${tab}`))
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', on.includes(t.id)))
+    $('main').classList.toggle('split', tab === 'split')
+    if (was === 'split' && tab !== 'split') leaveSplit()
     refreshTab()
+    if (was !== 'split' && tab === 'split') enterSplit()
+    // la place du plan change entre le plan seul et la vue double : on recadre
+    if ((tab === 'plan' || tab === 'split') && planLayout !== tab) { planLayout = tab; editor.fit() }
   }),
 )
 
 function refreshTab() {
   registerObjects(projects)
   const p = current()
-  if (tab === 'plan') { editor.render() }
-  if (tab === 'view3d') {
-    const first = !viewer
-    viewer ??= new Viewer3D($('#view3dHost'))
-    if (first) { viewer.onWallPick = (id) => renderWallSheet($('#wallSheet'), id); viewer.onPhotoPick = (id) => { openPhotoViewer(id) }; viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id) }
-    ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
-    const changedProj = first || viewerProject !== p?.id
-    viewer.show(p, changedProj)
-    viewerProject = p?.id ?? null
-    const lb = $<HTMLButtonElement>('#v3dLidar')
-    lb.hidden = !p?.meshInfo
-    if (changedProj) { lidarOn = false; lb.classList.remove('active'); viewer.setLidar(null) }
-    $('#v3dFlat').hidden = !p?.meshInfo && p?.id !== DEMO_ID
-    if (changedProj) setFlat(false)
-    updateCutRanges()
-  }
+  if (tab === 'plan' || tab === 'split') editor.render()
+  if (tab === 'view3d' || tab === 'split') refresh3d()
   if (tab === 'sections') renderSections()
   if (tab === 'metres') renderMetres()
   if (tab === 'quote') { if (p) renderQuote($('#quote'), p, persist, () => showAfter(true)); else $('#quote').innerHTML = '' }
   if (tab === 'export') renderExports()
+}
+
+function refresh3d() {
+  const p = current()
+  const first = !viewer
+  viewer ??= new Viewer3D($('#view3dHost'))
+  if (first) {
+    viewer.onWallPick = (id) => { if (tab !== 'split') renderWallSheet($('#wallSheet'), id) } // vue double : la fiche est à gauche
+    viewer.onPhotoPick = (id) => { openPhotoViewer(id) }
+    viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id)
+    viewer.onPick = (id) => {
+      editor.select(id)
+      const c = viewer!.selectionCenter()
+      if (c) editor.reveal(c)
+    }
+  }
+  ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
+  const changedProj = first || viewerProject !== p?.id
+  viewer.show(p, changedProj)
+  viewerProject = p?.id ?? null
+  // l'élément choisi sur le plan reste mis en valeur en 3D
+  if (tab === 'split' || !$('#wallSheet').classList.contains('show')) viewer.highlight(editor.selected)
+  const lb = $<HTMLButtonElement>('#v3dLidar')
+  lb.hidden = !p?.meshInfo
+  if (changedProj) { lidarOn = false; lb.classList.remove('active'); viewer.setLidar(null) }
+  $('#v3dFlat').hidden = !p?.meshInfo && p?.id !== DEMO_ID
+  if (changedProj) setFlat(false)
+  updateCutRanges()
+}
+
+// ---------- Vue double (plan à gauche, 3D à droite) ----------
+
+let planLayout = 'plan'
+let syncFrame = 0
+/** Vue double : la 3D suit chaque modification du plan, au plus une fois par image. */
+function sync3d() {
+  syncFrame ||= requestAnimationFrame(() => { syncFrame = 0; if (tab === 'split') refresh3d() })
+}
+
+type LayerName = 'furn' | LayerKind
+const LAYER_BTN = { furn: ['#furnBtn', '#v3dFurn'], elec: ['#elecBtn', '#v3dElec'], plumb: ['#plumbBtn', '#v3dPlumb'] } as const
+/** Affiche ou masque un calque sur le plan, en 3D, ou des deux côtés dans la vue double. */
+function setLayerShown(l: LayerName, on: boolean, side: 'plan' | '3d') {
+  if (side === 'plan' || tab === 'split') {
+    if (l === 'furn') editor.showFurniture = on; else editor.showLayer[l] = on
+    $(LAYER_BTN[l][0]).classList.toggle('on', on)
+    editor.render()
+  }
+  if (viewer && (side === '3d' || tab === 'split')) {
+    if (l === 'furn') viewer.setFurn(on); else viewer.setLayer(l, on)
+    $(LAYER_BTN[l][1]).classList.toggle('active', on)
+  }
+}
+const planShows = (l: LayerName) => (l === 'furn' ? editor.showFurniture : editor.showLayer[l])
+const view3dShows = (l: LayerName) => (l === 'furn' ? v3().showFurn : l === 'elec' ? v3().showElec : v3().showPlumb)
+/** Calques de la 3D seule, retrouvés en quittant la vue double. */
+let solo3d: Record<LayerName, boolean> | null = null
+
+function enterSplit() {
+  const v = v3()
+  v.linked = true
+  solo3d = { furn: v.showFurn, elec: v.showElec, plumb: v.showPlumb }
+  for (const l of ['furn', 'elec', 'plumb'] as const) setLayerShown(l, planShows(l), 'plan')
+  renderWallSheet($('#wallSheet'), null)
+  onSelection()
+}
+function leaveSplit() {
+  const v = v3()
+  v.linked = false
+  if (solo3d) for (const l of ['furn', 'elec', 'plumb'] as const) setLayerShown(l, solo3d[l], '3d')
+  solo3d = null
+  renderWallSheet($('#wallSheet'), null)
+}
+
+/** Élément choisi sur le plan ou en 3D : sa fiche s'ouvre et il change de couleur des deux côtés. */
+function onSelection() {
+  renderInspector()
+  if (tab !== 'split' || !viewer) return
+  viewer.select(editor.selected)
+  viewer.revealSelection()
+  // après travaux : une pièce ouvre ses finitions
+  const room = viewer.after && viewer.split == null ? current()?.rooms.find((r) => r.id === editor.selected) : undefined
+  if (room || $('#wallSheet').classList.contains('show')) renderFinishSheet($('#wallSheet'), room?.id ?? null)
+}
+
+// Séparateur : on le glisse pour élargir le plan ou la 3D, double-clic pour revenir à la moitié
+{
+  const main = $('main'), bar = $('#splitBar')
+  const set = (r: number) => { main.style.setProperty('--split', String(r)); bar.setAttribute('aria-valuenow', String(Math.round(r * 100))); localStorage.setItem('bat3d.split', String(r)) }
+  const clamp = (r: number) => Math.min(0.7, Math.max(0.3, r))
+  const saved = parseFloat(localStorage.getItem('bat3d.split') ?? '')
+  set(clamp(Number.isFinite(saved) ? saved : 0.5))
+  const ratio = () => parseFloat(main.style.getPropertyValue('--split'))
+  bar.addEventListener('pointerdown', (e) => { e.preventDefault(); bar.setPointerCapture(e.pointerId) })
+  bar.addEventListener('pointermove', (e) => {
+    if (!bar.hasPointerCapture(e.pointerId)) return
+    const r = main.getBoundingClientRect(), tools = $('#tab-plan .tools').offsetWidth
+    set(clamp((e.clientX - r.left - tools) / (r.width - tools)))
+  })
+  bar.addEventListener('dblclick', () => set(0.5))
+  bar.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); set(clamp(ratio() + (e.key === 'ArrowLeft' ? -0.02 : 0.02))) } })
+  // fenêtre devenue trop étroite : on revient au plan seul
+  matchMedia('(min-width: 1200px)').addEventListener('change', (e) => { if (!e.matches && tab === 'split') $('.tabs button[data-tab="plan"]').click() })
 }
 
 // ---------- Outils du plan ----------
@@ -583,7 +680,7 @@ document.querySelectorAll<HTMLButtonElement>('.layer-switch button').forEach((b)
     layer = b.dataset.layer as LayerKind | 'archi'
     document.querySelectorAll('.layer-switch button').forEach((x) => x.classList.toggle('active', x === b))
     editor.activeLayer = layer
-    if (layer !== 'archi') { editor.showLayer[layer] = true; $(layer === 'elec' ? '#elecBtn' : '#plumbBtn').classList.add('on') }
+    if (layer !== 'archi') setLayerShown(layer, true, 'plan')
     editor.setTool({ kind: 'select' })
     renderTools()
   }),
@@ -724,7 +821,8 @@ $('#fitBtn').addEventListener('click', () => editor.fit())
 
 // ---------- Inspecteur ----------
 
-editor.onSelect = () => renderInspector()
+editor.onSelect = onSelection
+editor.onDrag = () => { if (tab === 'split') sync3d() }
 editor.onToolDone = () => { renderTools() }
 editor.onNichePlaced = (id) => editNiche(id, true)
 function editNiche(id: string, isNew = false) {
@@ -990,12 +1088,13 @@ $('#v3dDims').addEventListener('click', (e) => {
   v3().setDims(!v3().showDims)
   ;(e.currentTarget as HTMLElement).classList.toggle('active', v3().showDims)
   updateDimChip(null)
+  // vue double : les cotes portent tout de suite sur l'élément déjà choisi
+  if (tab === 'split' && v3().showDims) v3().select(editor.selected)
 })
-$('#v3dFurn').addEventListener('click', (e) => { if (!viewer) return; v3().setFurn(!v3().showFurn); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showFurn) })
-$('#furnBtn').addEventListener('click', (e) => { editor.showFurniture = !editor.showFurniture; (e.currentTarget as HTMLElement).classList.toggle('on', editor.showFurniture); editor.render() })
-for (const [id, l] of [['#elecBtn', 'elec'], ['#plumbBtn', 'plumb']] as const) $(id).addEventListener('click', (e) => { editor.showLayer[l] = !editor.showLayer[l]; (e.currentTarget as HTMLElement).classList.toggle('on', editor.showLayer[l]); editor.render() })
-$('#v3dElec').addEventListener('click', (e) => { if (!viewer) return; v3().setLayer('elec', !v3().showElec); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showElec) })
-$('#v3dPlumb').addEventListener('click', (e) => { if (!viewer) return; v3().setLayer('plumb', !v3().showPlumb); (e.currentTarget as HTMLElement).classList.toggle('active', v3().showPlumb) })
+for (const l of ['furn', 'elec', 'plumb'] as const) {
+  $(LAYER_BTN[l][0]).addEventListener('click', () => setLayerShown(l, !planShows(l), 'plan'))
+  $(LAYER_BTN[l][1]).addEventListener('click', () => { if (viewer) setLayerShown(l, !view3dShows(l), '3d') })
+}
 $('#v3dXray').addEventListener('click', (e) => { if (!viewer) return; v3().setXray(!v3().xray); (e.currentTarget as HTMLElement).classList.toggle('active', v3().xray) })
 function setAfterUI(on: boolean) {
   $('#v3dAfter').classList.toggle('active', on)
@@ -1357,7 +1456,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
     </div>`
   host.classList.add('show')
   const q = <T extends Element>(sel: string) => host.querySelector(sel) as T
-  q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlightWall(null); onClose?.() }
+  q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlight(null); onClose?.() }
   q<HTMLSelectElement>('.ws-preset').onchange = (e) => {
     const pr = WALL_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value)
     if (!pr) return
@@ -1518,7 +1617,7 @@ function renderFinishSheet(host: HTMLElement, roomId: string | null, delta?: num
   const r = p?.rooms.find((x) => x.id === roomId)
   host.classList.remove('finish')
   if (!p || !r) { host.classList.remove('show'); host.innerHTML = ''; return }
-  viewer?.highlightWall(null)
+  if (tab !== 'split') viewer?.highlight(null)
   const w: RoomWorks = { ...worksOf(p, r) }
   const t = totals(p)
   const without = totals({ ...p, works: { ...(p.works ?? {}), [r.id]: PRESETS.find((x) => x.id === 'none')!.works(r) } })

@@ -1,9 +1,14 @@
 // Modèle architectural : murs épais découpés en tronçons (mur plein, porte, fenêtre, passage).
 // Le scan donne les faces intérieures des pièces ; l'épaisseur est ajoutée vers l'extérieur,
 // et les cloisons communes à deux pièces ne sont comptées qu'une fois.
-import type { Project, Room, Surface } from './types'
+import type { LayerKind, Project, Room, Surface } from './types'
 import { defaultSettings } from './types'
 import { endpoints, center, axisX, type P2 } from './geometry'
+
+/** Couleur de l'élément sélectionné, la même sur le plan et en 3D. */
+export const SEL_COLOR = '#F08C00'
+/** Les circuits électriques sont déjà orange ou rouges : leur sélection est bleue pour ressortir. */
+export const selColorOf = (layer: LayerKind) => (layer === 'elec' ? '#0A84FF' : SEL_COLOR)
 
 export type SegKind = 'wall' | 'door' | 'window' | 'opening'
 
