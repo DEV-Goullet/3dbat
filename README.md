@@ -20,7 +20,7 @@ Chaque build réussi sur `main` publie l'IPA dans une GitHub Release et met à j
 
 `https://github.com/DEV-Goullet/3dbat/releases/download/sidestore/source.json`
 
-1. Installer SideStore une fois en suivant [docs/sidestore/INSTALLATION.md](docs/sidestore/INSTALLATION.md) (chemin testé : WireGuard, Sideloadly, fichier de jumelage via iloader).
+1. Installer SideStore une fois en suivant [docs/sidestore/INSTALLATION.md](docs/sidestore/INSTALLATION.md) (chemin testé : WireGuard, Sideloadly, fichier de jumelage via iloader, groupe d'apps, réinstallation de SideStore par lui-même).
 2. Dans SideStore : onglet Sources, « + », coller l'adresse ci-dessus, puis installer 3DBat.
 3. Les nouvelles versions apparaissent dans l'onglet Mes apps (« Mettre à jour »). SideStore renouvelle l'app avant les 7 jours, tunnel WireGuard activé.
 
