@@ -85,7 +85,8 @@ export class PlanEditor {
     // la barre d'outils flotte sur le haut du plan : on cadre en dessous
     const bar = this.host.parentElement?.querySelector('.plan-ctrl')?.getBoundingClientRect()
     const top = bar?.height ? Math.min(ch * 0.3, Math.max(0, bar.bottom - this.host.getBoundingClientRect().top)) : 0
-    const r = cw / (ch - top)
+    const free = ch * 0.95 - top // l'échelle graphique occupe le bas
+    const r = cw / free
     let b = p.rooms.length ? bounds(p) : { minX: -1, minZ: -1, maxX: 10, maxZ: 7 }
     let W = Math.max(b.maxX - b.minX + 4, (b.maxZ - b.minZ + 4) * r)
     // la taille des cotes dépend du zoom, et le zoom des cotes : deux passes suffisent
@@ -94,8 +95,8 @@ export class PlanEditor {
       b = { minX: q.x, minZ: q.y, maxX: q.x + q.w, maxZ: q.y + q.h }
       W = Math.max(q.w, q.h * r)
     }
-    const H = (W / cw) * ch, pad = (W / cw) * top
-    this.vb = { x: (b.minX + b.maxX - W) / 2, y: (b.minZ + b.maxZ - (H - pad)) / 2 - pad, w: W, h: H }
+    const k = W / cw // mètres par pixel
+    this.vb = { x: (b.minX + b.maxX - W) / 2, y: (b.minZ + b.maxZ - free * k) / 2 - top * k, w: W, h: ch * k }
     this.render()
   }
 
