@@ -94,11 +94,21 @@ Ce qui ne marche pas tant que le groupe manque (lu dans le code de SideStore 0.6
 - L'appui long sur une app dans My Apps fait planter SideStore : le menu cherche le dossier des sauvegardes, qui est dans le groupe, et l'app s'arrête quand il n'existe pas (`backupDirectoryURL(for:)!`). SideStore se rouvre, le trousseau est vidé, le compte disparaît. « Resign » par l'appui long est donc impossible dans cet état.
 - L'association du groupe à la main dans Developer Portal ne suffit pas seule : la liste des groupes (`ALTAppGroups`) n'est écrite dans l'app qu'au moment d'une re-signature.
 
-Correctif recommandé : réinstaller SideStore depuis le PC avec iloader, qui écrit lui-même `ALTAppGroups` (lu dans le code d'isideload, la bibliothèque d'iloader). Une seule connexion Apple, dans iloader :
-1. iPhone branché, déverrouillé, Wi-Fi. Dans iloader : se connecter avec l'Apple ID (une seule tentative), puis « SideStore (Stable) ».
-2. « Gérer le fichier de jumelage » > « Placer » sur SideStore.
-3. Sur l'iPhone : ouvrir SideStore, refaire l'étape 4 (EMProxy, Anisette), puis se connecter une fois dans SideStore (« Revoke and Resign Now » si proposé).
-4. Fermer et rouvrir SideStore : le compte doit rester. Dans le journal, « Failed to get App Group container » ne doit plus apparaître.
+Correctif recommandé : réinstaller SideStore par-dessus lui-même avec iloader, qui crée le groupe et écrit `ALTAppGroups` (lu dans le code d'isideload, la bibliothèque d'iloader 2.4.5). Points vérifiés dans le code :
+- « SideStore (Stable) » télécharge la dernière version publiée, aujourd'hui la 0.7.0-alpha (même version que celle installée).
+- L'identifiant reste `com.SideStore.SideStore.<Team ID>` et le groupe `group.com.SideStore.SideStore.<Team ID>` : l'app est remplacée sur place, ses données sont gardées. Ne pas la supprimer avant.
+- iloader glisse son certificat dans SideStore ; à la connexion, SideStore le reprend (mot de passe = identifiant machine du certificat), donc pas de « Revoke » attendu dans SideStore.
+- Compte gratuit : un seul certificat. iloader demande lequel révoquer : il faut révoquer l'actuel. Les apps signées avec lui (SideStore, et 3DBat s'il a été installé avec le même) ne s'ouvriront plus jusqu'à leur réinstallation, qui garde leurs données.
+
+Étapes (deux connexions Apple : une dans iloader, une dans SideStore, au moins 30 minutes entre les deux) :
+1. PC : iloader 2.4.5, réglages > serveur Anisette « iloader ». iPhone branché en USB, déverrouillé, « Faire confiance ».
+2. Se connecter avec l'Apple ID, code de validation dans les 2 minutes. Si la fenêtre du code reste bloquée plus de 2 minutes : fermer iloader (Gestionnaire des tâches) et ne pas réessayer le même jour.
+3. « SideStore (Stable) ». À la question sur les certificats, cocher l'actuel et valider la révocation.
+4. « Gérer le fichier de jumelage » > « Placer » sur SideStore.
+5. iPhone sur le Wi-Fi, WireGuard allumé. Ouvrir SideStore (le trousseau est vidé une dernière fois), vérifier les réglages de l'étape 4 et « Reachable ».
+6. Au moins 30 minutes après l'étape 2 : se connecter une fois dans SideStore.
+7. Fermer et rouvrir SideStore : le compte doit rester ; dans le journal, plus de « Failed to get App Group container ».
+8. Installer ou réinstaller 3DBat depuis la source (même identifiant, données gardées).
 
 Repli si iloader refuse la connexion : garder 3DBat installé par Sideloadly (IPA des Releases), renouvelé à la main tous les 7 jours.
 
