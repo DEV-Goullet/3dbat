@@ -171,6 +171,7 @@ for (const s of sizes) {
     if (await pg.$('.w3d [data-a="straight"]')) problems.push(`${s} : « Redresser » laisse la cloison de travers`)
     for (let i = 0; i < 3; i++) { await click('.w3d [data-a="undo"]'); await wait(250) }
     if ((await etat()) !== m0) problems.push(`${s} : annuler ne remet pas la cloison en place`)
+    if (await pg.$('[data-overlap], #cleanWalls')) problems.push(`${s} : la démo signale à tort des pièces qui se recouvrent ou des petits murs`)
     // un bout tiré : seul, puis avec ses voisins ; vers le milieu du mur pour le raccourcir
     const murs = () => pg.evaluate(() => Object.fromEntries(window.__v3d.project.rooms.flatMap((r) => r.walls.map((w) => [w.id, [w.transform[12], w.transform[14], w.width].map((v) => +v.toFixed(3)).join()]))))
     const loin = (a, b) => Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k])

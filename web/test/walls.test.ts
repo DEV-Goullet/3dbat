@@ -67,7 +67,7 @@ test('portes, niches et appareillages suivent la cloison', () => {
 test('blocage : porte du mur voisin, mur trop court', () => {
   const p = flat(); addOpening(p, 'A0', 3.4, 'window')
   const r = dragWall(p, T(p, 'A1'), 'm', -3, 0)
-  assert.equal(r.limit, 'Bloqué par une fenêtre'); near(r.pose.d, -0.05, 0.4)
+  assert.match(r.limit!, /^Bloqué par une fenêtre \(\d+ cm\)$/); near(r.pose.d, -0.05, 0.4)
   closed(p)
   const q = flat(), s = dragWall(q, T(q, 'A1'), 'm', -9, 0)
   assert.match(s.limit!, /trop court/); closed(q); assert.ok(area(q, 0) > 0)
