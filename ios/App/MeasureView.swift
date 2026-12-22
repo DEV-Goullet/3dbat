@@ -7,7 +7,7 @@ final class MeasureModel: ObservableObject {
     let arView = ARView(frame: .zero)
     let tracker = AimTracker()
     @Published var points: [SIMD3<Float>] = []
-    @Published var message = "Visez un point et touchez « Ajouter un point »"
+    @Published var message = "Visez un point, puis ajoutez-le"
     private var anchors: [AnchorEntity] = []
     /// Trait tendu entre le dernier point posé et le point visé.
     private var liveLine: (anchor: AnchorEntity, line: ModelEntity)?
@@ -67,7 +67,7 @@ final class MeasureModel: ObservableObject {
         anchors.removeAll()
         points.removeAll()
         updateLiveLine(to: nil)
-        message = "Visez un point et touchez « Ajouter un point »"
+        message = "Visez un point, puis ajoutez-le"
     }
 
     private func updateLiveLine(to target: SIMD3<Float>?) {
