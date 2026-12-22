@@ -86,12 +86,19 @@ Constaté le 21/12/2026 avec SideStore 0.7.0-alpha (build 20260911) installé pa
 
 Cause, lue dans le journal (Settings > View Error Log > Console Log) et dans le code de SideStore : « reconcileSelfReinstallation: Failed to get App Group container », puis « Running maintenance pass 1 » et « Clearing all Keychain items » à chaque lancement. Le binaire installé par Sideloadly n'a pas de groupe d'apps (App Group). SideStore ne trouve pas son dossier partagé, croit à une première installation et vide le trousseau : compte, jetons, adi.pb. Le renouvellement automatique est impossible tant que ce n'est pas corrigé.
 
-Correctif dans SideStore, en une seule session (voir « Avant chaque connexion Apple ») :
-1. Settings > se connecter, une seule fois.
-2. Developer Portal > App Groups : créer `group.com.SideStore.SideStore.<Team ID>` s'il n'existe pas (le Team ID est affiché en haut du Developer Portal).
-3. Developer Portal > App IDs > l'App ID de SideStore > Associated App Groups : cocher ce groupe, « Save Group Associations ».
-4. My Apps > appui long sur SideStore > « Resign » (Wi-Fi, WireGuard allumé).
-5. Rouvrir SideStore (le trousseau est vidé une dernière fois), se reconnecter, fermer, rouvrir : le compte doit rester.
+Correctif, en deux connexions Apple (voir « Avant chaque connexion Apple » ; au moins 30 minutes entre les deux si possible) :
+
+Première connexion, sans quitter SideStore jusqu'au bout :
+1. Settings > se connecter. Le trousseau étant vidé, SideStore a perdu la clé de son certificat : il propose « Revoke ». Toucher « Revoke » (« Cancel » bloque la connexion : « Maximum number of certificates reached »).
+2. Écran « Resign SideStore » : exceptionnellement, choisir « Resign Later ». « Revoke and Resign Now » fermerait SideStore avant la création du groupe d'apps, et la session serait perdue. SideStore passera en « REVOKED » : c'est attendu, il continue de fonctionner tant qu'il reste ouvert.
+3. Settings > Developer Portal > App Groups : créer `group.com.SideStore.SideStore.<Team ID>` s'il n'existe pas (Team ID affiché en haut du Developer Portal, c'est aussi le suffixe de l'identifiant de SideStore, par exemple `XZ292F9ZUA`).
+4. Developer Portal > App IDs > l'App ID de SideStore > « Associated App Groups » : cocher ce groupe, « Save Group Associations ».
+5. My Apps > appui long sur SideStore > « Resign » (Wi-Fi, WireGuard allumé, « Reachable » vert). SideStore se ferme à la fin.
+
+Deuxième connexion :
+6. Rouvrir SideStore. Le trousseau est vidé une dernière fois (première ouverture avec le dossier partagé) : le compte et la clé du certificat disparaissent encore.
+7. Se connecter, « Revoke », puis cette fois « Revoke and Resign Now ». Rouvrir SideStore.
+8. Fermer SideStore complètement et le rouvrir : le compte doit rester. Installer 3DBat.
 
 ## Après toute réinstallation ou re-signature de SideStore
 
@@ -99,7 +106,7 @@ Une réinstallation peut effacer le fichier de jumelage, la connexion au compte 
 
 1. Replacer le fichier de jumelage avec iloader (étape 3), puis couper et rallumer WireGuard.
 2. Vérifier « Reachable » = « Yes » dans « Connection Configuration ». Ne rien révoquer tant que ce n'est pas vert.
-3. Se connecter une seule fois au compte Apple, « Revoke », puis « Revoke and Resign Now ». Ne jamais choisir « Resign Later », et ne pas toucher « Cancel » sur la révocation : SideStore ne peut plus signer sans elle.
+3. Se connecter une seule fois au compte Apple, « Revoke », puis « Revoke and Resign Now ». Ne jamais choisir « Resign Later » (seule exception : la première connexion du correctif « SideStore oublie le compte Apple »), et ne pas toucher « Cancel » sur la révocation : SideStore ne peut plus signer sans elle.
 
 ## Ensuite, au quotidien
 
