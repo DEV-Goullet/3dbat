@@ -51,7 +51,10 @@ for (const s of sizes) {
   await click('.layer-switch button[data-layer="archi"]')
   await click('#furnBtn'); await click('#elecBtn'); await shot('04-plan-sans-mob-elec'); await click('#furnBtn'); await click('#elecBtn')
   if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
+  const switchX = () => pg.evaluate(() => Math.round(document.querySelector('.tabs button[data-tab="view3d"]').getBoundingClientRect().x))
+  const xPlan = await switchX()
   await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
+  if (await switchX() !== xPlan) problems.push(`${s} : le sélecteur Plan / 3D change de place entre les deux vues`)
   // fiche d'un mur : on touche le centre des murs jusqu'à l'ouvrir
   {
     const cv = await pg.$('#view3dHost canvas'), bb = await cv.boundingBox()
