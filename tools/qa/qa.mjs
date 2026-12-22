@@ -48,6 +48,16 @@ for (const s of sizes) {
   await shot('01-plan')
   await click('.layer-switch button[data-layer="elec"]'); await shot('02-plan-elec')
   await click('.layer-switch button[data-layer="plumb"]'); await shot('03-plan-eau')
+  if (s === 'desk') {
+    // tracé corrigé sur le plan : un tronçon tiré à la souris, puis annulé
+    const tr = () => pg.evaluate(() => { const e = window.__editor(), n = e.project().networks.find((x) => x.type === 'cold' && x.points.length > 3); e.select(n.id); return JSON.stringify(n.points) })
+    const t0 = await tr(), q = await (await pg.$('[data-nh^="m"]')).boundingBox(), x = q.x + q.width / 2, y = q.y + q.height / 2
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 20, y + 40, { steps: 5 }); await shot('03b-plan-trace-tire'); await pg.mouse.up(); await wait(200)
+    if (await tr() === t0) problems.push('tirer un tronçon sur le plan ne modifie pas le tracé')
+    await click('#undoBtn'); await wait(200)
+    if (await tr() !== t0) problems.push('annuler ne remet pas le tracé du plan en place')
+    await pg.evaluate(() => window.__editor().select(null))
+  }
   await click('.layer-switch button[data-layer="archi"]')
   await click('#furnBtn'); await click('#elecBtn'); await shot('04-plan-sans-mob-elec'); await click('#furnBtn'); await click('#elecBtn')
   if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
@@ -192,7 +202,7 @@ for (const s of sizes) {
   // sortie d'évacuation : du sol au mur, tirée le long du mur, puis annulée ; nourrice : ajouter un départ
   {
     const sortie = () => pg.evaluate(() => { const e = window.__v3d.project.equipments.find((x) => x.type === 'drain_out'); return { mount: e.mount, x: +e.x.toFixed(3), z: +e.z.toFixed(3), h: e.h } })
-    const voir = (type) => pg.evaluate((t) => { const v = window.__v3d; v.onEqPick(v.project.equipments.find((x) => x.type === t).id) }, type)
+    const voir = (type) => pg.evaluate((t) => { const v = window.__v3d; v.onTechPick(v.project.equipments.find((x) => x.type === t).id) }, type)
     const calme = async () => { await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200) }
     const e0 = await sortie()
     await voir('drain_out'); await calme(); await shot('10j-3d-sortie-sol')
@@ -214,6 +224,48 @@ for (const s of sizes) {
     if (await pg.evaluate(() => window.__v3d.project.equipments.find((x) => x.id === 'qa-nourrice').outs) !== 5) problems.push(`${s} : « + » n'ajoute pas de départ à la nourrice`)
     await click('.q3d [data-a="del"]'); await wait(400)
     if (await pg.evaluate(() => window.__eq3d.active)) problems.push(`${s} : la nourrice supprimée reste choisie`)
+  }
+  // équipements et tracés : tirés, mesure hors limites, point ajouté, tout annulé
+  {
+    const calme = async () => { await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200) }
+    const etat = () => pg.evaluate(() => { const p = window.__v3d.project; return JSON.stringify([p.equipments, p.networks]) })
+    const tire = async (sel, dx, dy, nom) => {
+      const q = await (await pg.$(sel)).boundingBox()
+      await pg.mouse.move(q.x + 22, q.y + 22); await pg.mouse.down(); await pg.mouse.move(q.x + 22 + dx, q.y + 22 + dy, { steps: 5 }); await wait(250)
+      if (nom) await shot(nom)
+      await pg.mouse.up(); await wait(300)
+    }
+    const e0 = await etat()
+    let n = 0
+    for (const t of ['socket', 'light_ceiling', 'water_heater', 'sink']) {
+      const e = () => pg.evaluate((t) => window.__v3d.project.equipments.find((x) => x.type === t), t)
+      const a = await e()
+      await pg.evaluate((id) => window.__v3d.onTechPick(id), a.id); await calme()
+      await tire('.q3d .e3d-h.move', 40, -20, `10q-3d-${t}`); n++
+      const c = await e()
+      if (Math.hypot(a.x - c.x, a.z - c.z) < 0.02 && a.h === c.h) problems.push(`${s} : ${t} ne se déplace pas en 3D`)
+      if (t === 'socket') {
+        await click('.q3d .e3d-c.b'); await wait(200)
+        if (await pg.$('.q3d .e3d-in')) { await pg.keyboard.type('900'); await pg.keyboard.press('Enter') }
+        else for (const k of ['9', '0', '0', 'ok']) await click(`.q3d .e3d-pad [data-n="${k}"]`)
+        await wait(300); n++
+        if (!((await e()).h <= 5.001)) problems.push(`${s} : une prise monte au-dessus du plafond (${(await e()).h} m)`)
+      }
+      await click('.q3d [data-a="ok"]'); await wait(150)
+    }
+    const id = await pg.evaluate(() => window.__v3d.project.networks.find((x) => x.type === 'drain').id)
+    const pts = () => pg.evaluate((id) => window.__v3d.project.networks.find((x) => x.id === id).points.map((q) => [q.x, q.z]), id)
+    await pg.evaluate((id) => window.__v3d.onTechPick(id), id); await calme(); await shot('10r-3d-trace')
+    const p0 = await pts()
+    await click('.n3d [data-a="add"]'); await wait(300); n++
+    if ((await pts()).length !== p0.length + 1) problems.push(`${s} : « Point » n'ajoute pas de point au tracé`)
+    const p1 = await pts()
+    await tire('.n3d .e3d-h.nv.sel', 25, 40, '10s-3d-trace-tire'); n++
+    if (JSON.stringify(await pts()) === JSON.stringify(p1)) problems.push(`${s} : tirer un point ne modifie pas le tracé`)
+    for (let i = 0; i < n; i++) { await click('.n3d [data-a="undo"]'); await wait(150) }
+    if ((await etat()) !== e0) problems.push(`${s} : annuler ne remet pas les équipements et les tracés en place`)
+    await click('.n3d [data-a="ok"]'); await wait(150)
+    await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true) })
   }
   // meuble : élément suspendu isolé par le scan, tiré vers le bas, changé en colonne de fours, hauteur tapée, annulé
   {

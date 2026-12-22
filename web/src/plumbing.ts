@@ -1,8 +1,8 @@
 // Plomberie : sortie d'évacuation au sol ou à travers un mur, pente des évacuations, départs des nourrices.
 import type { Equipment, Network, Project } from './types'
 import { eqDef } from './types'
-import { wallPieces, wallFrames, type WallPiece } from './arch'
-import type { P2 } from './geometry'
+import { pointInPoly, roomPoly, wallPieces, wallFrames, type WallFrame, type WallPiece } from './arch'
+import { ceilingHeight, type P2 } from './geometry'
 
 /** Hauteur de l'axe d'une sortie murale posée sans autre réglage (m). */
 export const WALL_OUT_H = 0.1
@@ -18,8 +18,6 @@ export const isManifold = (e: { type: string }) => e.type === 'manifold_cold' ||
 export const isWallOut = (e: Equipment) => e.type === 'drain_out' && (e.mount ? e.mount === 'wall' : e.h > 0)
 export const isFloorOut = (e: Equipment) => e.type === 'drain_out' && !isWallOut(e)
 export const outsOf = (e: Equipment) => Math.max(MIN_OUTS, Math.min(MAX_OUTS, Math.round(e.outs ?? DEF_OUTS)))
-/** Éléments que l'on déplace directement dans la 3D. */
-export const movable = (e: Equipment | undefined): e is Equipment => !!e && (e.type === 'drain_out' || isManifold(e))
 
 // ---- Position par rapport aux murs ----
 
@@ -62,7 +60,51 @@ export function slideOff(p: Project, q: P2, h: number, half: number): P2 {
   return c.length ? onPiece(pc, c[0], w.dn) : q
 }
 
-export const halfWidth = (e: Equipment) => (isManifold(e) ? (outsOf(e) * OUT_STEP + 0.06) / 2 : 0.08)
+export const halfWidth = (e: Equipment) => (isManifold(e) ? (outsOf(e) * OUT_STEP + 0.06) / 2 : { drain_out: 0.08, panel: 0.225, water_heater: 0.25, water_in: 0.15 }[e.type] ?? 0.04)
+
+/** Hauteur sous plafond à cet endroit (m) ; près d'une cloison, celle de la pièce la plus basse. */
+export function ceilingOver(p: Project, q: P2): number {
+  let h = Infinity
+  for (const r of p.rooms) {
+    const poly = roomPoly(r)
+    if (poly && [[0, 0], [0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]].some(([dx, dz]) => pointInPoly({ x: q.x + dx, z: q.z + dz }, poly))) h = Math.min(h, Math.max(2.2, ...r.walls.map((w) => w.height)))
+  }
+  return Number.isFinite(h) ? h : ceilingHeight(p)
+}
+
+/** Mur sur lequel l'élément est posé, et sa position le long de ce mur. */
+export function frameAt(p: Project, q: P2, tol = 0.12): { f: WallFrame; s: number } | null {
+  let best: { f: WallFrame; s: number } | null = null, bd = tol
+  for (const f of wallFrames(p)) {
+    const s = (q.x - f.a.x) * f.u.x + (q.z - f.a.z) * f.u.z, d = Math.abs((q.x - f.a.x) * f.n.x + (q.z - f.a.z) * f.n.z)
+    if (s > -0.02 && s < f.L + 0.02 && d < bd) { bd = d; best = { f, s } }
+  }
+  return best
+}
+
+/** Où se tient un élément : sur un mur, au plafond, dans la pièce, au ras du sol, ou du sol au plafond (chute). */
+export type Place = 'wall' | 'ceiling' | 'free' | 'floor' | 'column'
+export function placeOf(p: Project, e: Equipment): Place {
+  if (e.type === 'stack') return 'column'
+  if (e.type === 'light_ceiling') return 'ceiling'
+  if (isFloorOut(e)) return 'floor'
+  return isWallOut(e) || (isManifold(e) ? wallSpot(p, e) : frameAt(p, e)) ? 'wall' : 'free'
+}
+/** Une sortie au sol et une chute n'ont pas de hauteur à régler. */
+export const hasHeight = (e: Equipment) => e.type !== 'stack' && !isFloorOut(e)
+
+/** Hauteurs possibles, du sol au plafond. */
+export function heightRange(p: Project, e: Equipment): [number, number] {
+  const top = ceilingOver(p, e)
+  return isWallOut(e) || isManifold(e) ? [0.05, top - 0.1] : [0, top]
+}
+/** Règle la hauteur, dans les limites de la pièce. Renvoie la limite atteinte, ou null. */
+export function setHeight(p: Project, e: Equipment, h: number): string | null {
+  if (!hasHeight(e) || !Number.isFinite(h)) return null
+  const [lo, hi] = heightRange(p, e), v = Math.round(Math.max(lo, Math.min(hi, h)) * 1000) / 1000
+  e.h = v
+  return h > hi + 1e-6 ? `${isWallOut(e) || isManifold(e) ? 'Maximum' : 'Plafond'} à ${cm(hi)} cm` : h < lo - 1e-6 ? (lo ? `Minimum ${cm(lo)} cm` : 'Pas plus bas que le sol') : null
+}
 
 /** Projection sur le mur le plus proche, sans limite de distance. */
 export function toWall(p: Project, q: P2): P2 | null {
@@ -81,10 +123,18 @@ export function moveEquipment(p: Project, e: Equipment, q: P2) {
   for (const n of p.networks ?? []) for (const pt of n.points) if (pt.eq === e.id) { pt.x = q.x; pt.z = q.z }
 }
 
-/** Pose un élément à l'endroit voulu : une sortie murale et une nourrice restent sur un mur, hors des ouvertures. */
+/** Pose un élément à l'endroit voulu : ce qui tient au mur évite les ouvertures, ce qui tient au plafond suit sa hauteur. */
 export function placeEquipment(p: Project, e: Equipment, q: P2) {
-  const wall = isWallOut(e) || isManifold(e) ? toWall(p, q) : null
+  if (e.type === 'light_ceiling') {
+    // au ras du plafond, il y reste d'une pièce à l'autre ; suspendu, il garde sa hauteur
+    const flush = e.h > ceilingOver(p, e) - 0.06
+    moveEquipment(p, e, q)
+    setHeight(p, e, flush ? ceilingOver(p, e) : e.h)
+    return
+  }
+  const wall = isWallOut(e) || isManifold(e) ? toWall(p, q) : e.type !== 'stack' && !isFloorOut(e) && frameAt(p, q, 0.02) ? q : null
   moveEquipment(p, e, wall ? slideOff(p, wall, e.h, halfWidth(e)) : q)
+  if (hasHeight(e)) setHeight(p, e, e.h)
 }
 
 /** Passe la sortie d'évacuation au sol ou sur le mur le plus proche. */
@@ -189,7 +239,7 @@ export function drainRuns(p: Project): Map<string, DrainRun> {
 }
 
 const DRAINED = ['sink', 'basin', 'shower', 'bathtub', 'wc', 'washer', 'dishwasher']
-const cm = (v: number) => Math.round(v * 100)
+function cm(v: number) { return Math.round(v * 100) }
 
 export interface DrainIssue { level: 'warn' | 'error'; text: string }
 /** Une évacuation vers une sortie murale est-elle faisable ? Appareils assez hauts, pas de porte sur le passage. */
