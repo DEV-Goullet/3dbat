@@ -79,11 +79,11 @@ export function networkLength(p: Project, n: Network) {
   let vertical = 0
   if (n.layer === 'elec' && s.ceilingRoute) {
     eqs.forEach((e, i) => {
-      const drop = Math.max(0, H - e.h)
+      const drop = n.h == null ? Math.max(0, H - e.h) : Math.abs(n.h - e.h)
       vertical += i === eqs.length - 1 ? drop : 2 * drop
     })
   } else if (n.layer === 'plumb') {
-    vertical = eqs.reduce((a, e) => a + Math.abs(e.h - 0.1), 0)
+    vertical = eqs.reduce((a, e) => a + Math.abs(e.h - (n.h ?? 0.1)), 0)
   }
   const raw = horiz + vertical
   return { horiz, vertical, raw, total: raw * (1 + s.cableMargin / 100), equipments: eqs }
