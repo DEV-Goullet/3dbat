@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "esbuild test/edit.test.ts test/walls.test.ts test/plumbing.test.ts test/route.test.ts test/build.test.ts test/furniture.test.ts test/tangle.test.ts test/group.test.ts test/groupwalls.test.ts test/floors.test.ts test/rooms.test.ts test/ifc.test.ts test/roomvis.test.ts --bundle --packages=external --platform=node --format=esm --outdir=node_modules/.tmp --out-extension:.js=.mjs --log-level=warning && node node_modules/.tmp/edit.test.mjs && node node_modules/.tmp/walls.test.mjs && node node_modules/.tmp/plumbing.test.mjs && node node_modules/.tmp/route.test.mjs && node node_modules/.tmp/build.test.mjs && node node_modules/.tmp/furniture.test.mjs && node node_modules/.tmp/tangle.test.mjs && node node_modules/.tmp/group.test.mjs && node node_modules/.tmp/groupwalls.test.mjs && node node_modules/.tmp/floors.test.mjs && node node_modules/.tmp/rooms.test.mjs && node node_modules/.tmp/ifc.test.mjs && node node_modules/.tmp/roomvis.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -12,6 +13,7 @@
     "@fontsource-variable/inter": "^5.3.2",
     "firebase": "^11.10.0",
     "lucide": "^1.94.0",
+    "polygon-clipping": "^0.15.7",
     "qrcode": "^1.5.4",
     "three": "^0.171.0"
   },

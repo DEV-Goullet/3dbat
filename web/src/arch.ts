@@ -1,9 +1,14 @@
 // Modèle architectural : murs épais découpés en tronçons (mur plein, porte, fenêtre, passage).
 // Le scan donne les faces intérieures des pièces ; l'épaisseur est ajoutée vers l'extérieur,
 // et les cloisons communes à deux pièces ne sont comptées qu'une fois.
-import type { Project, Room, Surface } from './types'
+import type { LayerKind, Project, Room, Surface } from './types'
 import { defaultSettings } from './types'
 import { endpoints, center, axisX, type P2 } from './geometry'
+
+/** Couleur de l'élément sélectionné, la même sur le plan et en 3D. */
+export const SEL_COLOR = '#F08C00'
+/** Les circuits électriques sont déjà orange ou rouges : leur sélection est bleue pour ressortir. */
+export const selColorOf = (layer: LayerKind) => (layer === 'elec' ? '#0A84FF' : SEL_COLOR)
 
 export type SegKind = 'wall' | 'door' | 'window' | 'opening'
 
@@ -19,11 +24,19 @@ export interface OpeningInfo {
   surf: Surface
 }
 
-export interface Seg { kind: SegKind; s0: number; s1: number; op?: OpeningInfo }
+export interface Seg {
+  kind: SegKind; s0: number; s1: number; op?: OpeningInfo
+  /** porte déjà dessinée ailleurs (scannée depuis deux pièces) : ici, seul le passage reste percé ; id de la porte dessinée */
+  dup?: string
+}
 
 export interface WallPiece {
   wallId: string
   roomIdx: number
+  /** cloison commune : la pièce de l'autre côté */
+  other?: number
+  /** cloison commune : hauteur du mur côté pièce, puis de l'autre côté */
+  hs?: [number, number]
   ext: boolean
   /** origine (s = 0) sur la face intérieure, axe u, normale n vers l'extérieur de la pièce */
   a: P2
@@ -79,8 +92,9 @@ export function pointInPoly(pt: P2, poly: number[][]) {
 export function roomPoly(r: Room): number[][] | null {
   const f = r.floors.find((f) => f.polygon && f.polygon.length >= 3)
   if (f?.polygon) return f.polygon
-  if (r.walls.length < 3) return null
-  return r.walls.map((w) => { const [a] = endpoints(w); return [a.x, 0, a.z] })
+  const walls = r.walls.filter((w) => !w.free)
+  if (walls.length < 3) return null
+  return walls.map((w) => { const [a] = endpoints(w); return [a.x, 0, a.z] })
 }
 
 export function polyCentroid(poly: number[][]): P2 {
@@ -154,7 +168,7 @@ let cacheKey = ''
 let cacheVal: WallPiece[] = []
 
 export function wallPieces(p: Project): WallPiece[] {
-  const key = JSON.stringify([p.rooms, p.settings, p.wallThickness])
+  const key = JSON.stringify([p.rooms, p.settings, p.wallThickness, p.openingProps])
   if (key === cacheKey) return cacheVal
   const s = settingsOf(p)
   const fy = floorLevel(p)
@@ -165,9 +179,10 @@ export function wallPieces(p: Project): WallPiece[] {
   const pieces: WallPiece[] = []
 
   frames.forEach((f, fi) => {
+    const free = !!f.w.free
     const shared: { s0: number; s1: number; g: number; own: boolean; other: WallFrame }[] = []
     frames.forEach((g2, gi) => {
-      if (g2.i === f.i) return
+      if (g2.i === f.i || free || g2.w.free) return
       if (Math.abs(dot(g2.u, f.u)) < 0.995) return
       if (dot(g2.n, f.n) > -0.9) return
       const da = dot(sub(g2.a, f.a), f.n), db = dot(sub(g2.b, f.a), f.n)
@@ -189,14 +204,14 @@ export function wallPieces(p: Project): WallPiece[] {
     }
     if (f.L > cur + 0.02) ext.push([cur, f.L])
 
-    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number, h = f.h) => {
-      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h, t: off1 - off0, segs: [] }
+    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number, h = f.h, other?: WallFrame) => {
+      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ...(other && { other: other.i, hs: [f.h, other.h] as [number, number] }), ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h, t: off1 - off0, segs: [] }
       // prolongement aux angles saillants pour fermer le coin
       if (isExt) {
         const r = p.rooms[f.i]
         const cornerExt = (pt: P2, sign: number) => {
           for (const w of r.walls) {
-            if (w.id === f.w.id) continue
+            if (w.id === f.w.id || w.free) continue
             const [wa, wb] = endpoints(w)
             const near = Math.hypot(wa.x - pt.x, wa.z - pt.z) < 0.05 ? wb : Math.hypot(wb.x - pt.x, wb.z - pt.z) < 0.05 ? wa : null
             if (!near) continue
@@ -253,18 +268,44 @@ export function wallPieces(p: Project): WallPiece[] {
       pieces.push(pc)
     }
 
+    if (free) { const t = tOf(f.w.id) ?? s.wallInt ?? 0.1; make(0, f.L, -t / 2, t / 2, false, t / 2); return }
     const tExt = tOf(f.w.id) ?? s.wallExt ?? 0.2
     for (const [a0, a1] of ext) make(a0, a1, 0, tExt, true, 0)
     for (const sh of shared) {
       if (!sh.own) continue
       const t = tOf(f.w.id) ?? tOf(sh.other.w.id) ?? Math.max(s.wallInt ?? 0.1, sh.g)
       const c = sh.g / 2
-      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g, Math.max(f.h, sh.other.h))
+      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g, Math.max(f.h, sh.other.h), sh.other)
     }
   })
+  oneLeafPerDoor(p, pieces)
   cacheKey = key
   cacheVal = pieces
   return pieces
+}
+
+/** Deux ouvertures au même endroit : même direction à peu près, l'une devant l'autre. */
+export function samePlace(a: Surface, b: Surface) {
+  const u = axisX(a), v = axisX(b), c = center(a), q = center(b), dx = q.x - c.x, dz = q.z - c.z
+  if (Math.abs(u.x * v.x + u.z * v.z) < 0.9 || Math.abs(-dx * u.z + dz * u.x) > 0.7) return false
+  const m = dx * u.x + dz * u.z
+  const ov = Math.min(a.width / 2, m + b.width / 2) - Math.max(-a.width / 2, m - b.width / 2)
+  const oy = Math.min(c.y + a.height / 2, q.y + b.height / 2) - Math.max(c.y - a.height / 2, q.y - b.height / 2)
+  return ov > 0.5 * Math.min(a.width, b.width) && oy > 0.5 * Math.min(a.height, b.height)
+}
+
+/** Une porte scannée depuis deux pièces, ou percée dans deux murs trop écartés pour être réunis, n'a qu'un seul battant. */
+function oneLeafPerDoor(p: Project, pieces: WallPiece[]) {
+  const doors = pieces.flatMap((pc) => pc.segs.filter((sg) => sg.kind === 'door').map((sg) => ({ pc, sg, op: sg.op! })))
+  const rank = (d: (typeof doors)[number]) => {
+    const pr = p.openingProps?.[d.op.id]
+    return (pr?.hinge !== undefined || pr?.out !== undefined ? 8 : 0) + (d.pc.ext ? 0 : 4) + (d.op.inside ? 2 : 0) + Math.min(1, (d.sg.s1 - d.sg.s0) / d.op.surf.width)
+  }
+  const kept: typeof doors = []
+  for (const d of [...doors].sort((a, b) => rank(b) - rank(a))) {
+    const k = kept.find((x) => x.op.id === d.op.id || samePlace(x.op.surf, d.op.surf))
+    if (k) d.sg.dup = k.op.id; else kept.push(d)
+  }
 }
 
 export function segQuad(pc: WallPiece, s0: number, s1: number, off0 = pc.off0, off1 = pc.off1): P2[] {
@@ -274,9 +315,9 @@ export function segQuad(pc: WallPiece, s0: number, s1: number, off0 = pc.off0, o
 export interface Collider { c: P2; u: P2; hw: number; hd: number }
 
 /** Rectangles infranchissables (murs et allèges de fenêtres). */
-export function wallColliders(p: Project): Collider[] {
+export function wallColliders(p: Project, keep: (pc: WallPiece) => boolean = () => true): Collider[] {
   const out: Collider[] = []
-  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+  for (const pc of wallPieces(p)) if (keep(pc)) for (const sg of pc.segs) {
     if (sg.kind === 'door' || sg.kind === 'opening') continue
     const sm = (sg.s0 + sg.s1) / 2, om = (pc.off0 + pc.off1) / 2
     out.push({ c: at(pc, sm, om), u: pc.u, hw: (sg.s1 - sg.s0) / 2, hd: (pc.off1 - pc.off0) / 2 })
@@ -330,7 +371,7 @@ export function nichesOnPiece(p: Project, pc: WallPiece): NicheCut[] {
 
 // ---- Sens d'ouverture des portes ----
 
-const CIRCULATION = /couloir|dégagement|degagement|entrée|entree|hall|palier|circulation|corridor/i
+export const CIRCULATION = /couloir|dégagement|degagement|entrée|entree|hall|palier|circulation|corridor/i
 
 /** La porte s'ouvre-t-elle du côté de la face intérieure du tronçon (pièce pc.roomIdx) ? */
 export function doorIntoInside(p: Project, op: OpeningInfo, pc: WallPiece): boolean {
@@ -348,12 +389,6 @@ export function doorIntoInside(p: Project, op: OpeningInfo, pc: WallPiece): bool
     }
   }
   return op.inside
-}
-
-/** Valeur « out » équivalente au sens actuel, pour l'inverser depuis l'inspecteur. */
-export function doorOutById(p: Project, id: string): boolean {
-  for (const pc of wallPieces(p)) for (const sg of pc.segs) if (sg.op?.id === id) return sg.op.inside !== doorIntoInside(p, sg.op, pc)
-  return !!p.openingProps?.[id]?.out
 }
 
 /** Claustra (baie libre garnie de poteaux bois) : nombre de poteaux et hauteur du muret, ou null. */

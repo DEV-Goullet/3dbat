@@ -1,10 +1,11 @@
+import { isManifold, outsOf } from './plumbing'
 import * as THREE from 'three'
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import type { Project } from './types'
 import { eqDef, netDef } from './types'
-import { center, axisX } from './geometry'
+import { polygonArea } from './geometry'
 import { buildScene } from './view3d'
-import { doorIntoInside, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel } from './arch'
+import { doorIntoInside, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel, roomPoly } from './arch'
 import { furnCorners, furnDef } from './furniture'
 
 export function download(name: string, content: string | Blob, mime = 'text/plain') {
@@ -13,7 +14,7 @@ export function download(name: string, content: string | Blob, mime = 'text/plai
   a.href = URL.createObjectURL(blob)
   a.download = name
   a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
 }
 
 export const safeName = (p: Project) => p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'projet'
@@ -62,6 +63,7 @@ export function exportDXF(p: Project) {
       for (const k of [0, 0.38, 0.62, 1]) { const off = pc.off0 + (pc.off1 - pc.off0) * k; line('FENETRES', at(pc, sg.s0, off), at(pc, sg.s1, off)) }
     } else if (sg.kind === 'door') {
       jamb(sg.s0, 'PORTES'); jamb(sg.s1, 'PORTES')
+      if (sg.dup) continue
       const props = p.openingProps?.[op.id] ?? {}
       const intoInside = doorIntoInside(p, op, pc)
       const offSide = intoInside ? pc.off0 : pc.off1, dir = intoInside ? -1 : 1
@@ -93,7 +95,7 @@ export function exportDXF(p: Project) {
   for (const e of p.equipments ?? []) {
     const layer = e.layer === 'elec' ? 'ELECTRICITE' : 'PLOMBERIE'
     w('0', 'CIRCLE', '8', layer, '10', e.x.toFixed(4), '20', Y(e.z).toFixed(4), '30', 0, '40', 0.08)
-    text(layer, e.x + 0.1, e.z, 0.08, eqDef(e.type)?.symbol ?? e.type)
+    text(layer, e.x + 0.1, e.z, 0.08, `${eqDef(e.type)?.symbol ?? e.type}${isManifold(e) ? ' ' + outsOf(e) : ''}`)
   }
   for (const n of p.networks ?? []) {
     const layer = n.layer === 'elec' ? 'ELECTRICITE' : 'PLOMBERIE'
@@ -105,6 +107,9 @@ export function exportDXF(p: Project) {
 }
 
 // ---------------- IFC 4 (SketchUp Pro, logiciels BIM) ----------------
+
+/** Épaisseur conventionnelle des sols (m) : le scan ne la mesure pas. */
+const SLAB = 0.2
 
 export function exportIFC(p: Project) {
   let n = 0
@@ -146,7 +151,6 @@ export function exportIFC(p: Project) {
   add(`IFCRELAGGREGATES(${guid()},${owner},$,$,${site},(${bld}))`)
   add(`IFCRELAGGREGATES(${guid()},${owner},$,$,${bld},(${storey}))`)
 
-  void center; void axisX
   const elements: string[] = []
   // IFC : z vers le haut. Plan (x, z vers le bas) -> IFC (x, -z), hauteur depuis le sol fini
   const boxAt = (entity: string, name: string, cx: number, cz: number, ux: number, uz: number, len: number, thick: number, z0: number, h: number) => {
@@ -176,15 +180,42 @@ export function exportIFC(p: Project) {
       if (sg.kind === 'window') {
         boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, y0)
         boxAt('IFCWINDOW', `${room} - Fenetre`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.08, T), y0, y1 - y0)
-      } else if (sg.kind === 'door') boxAt('IFCDOOR', `${room} - Porte`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
+      } else if (sg.kind === 'door' && !sg.dup) boxAt('IFCDOOR', `${room} - Porte`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
     }
   }
   for (const f of p.furniture ?? []) {
     const th = (f.rot * Math.PI) / 180
     boxAt('IFCFURNITURE', f.label || furnDef(f.type).label, f.x, f.z, Math.cos(th), Math.sin(th), f.w, f.d, f.y ?? 0, f.h)
   }
-  void floorLevel
-  add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},${owner},$,$,(${elements.join(',')}),${storey})`)
+  // Sols (dalles) et pièces (espaces) : contour intérieur de chaque pièce
+  const spaces: string[] = []
+  const fy = floorLevel(p)
+  p.rooms.forEach((r, i) => {
+    const poly = roomPoly(r)
+    if (!poly) return
+    let q = poly.map(([x, , z]) => [x, -z]).filter(([x, y], j, a) => { const [u, v] = a[(j + a.length - 1) % a.length]; return Math.hypot(x - u, y - v) > 0.001 })
+    const area = polygonArea(poly)
+    if (q.length < 3 || area < 0.01) return
+    // contour dans le sens direct, demandé par la norme
+    if (q.reduce((s, [x, y], j) => { const [u, v] = q[(j + 1) % q.length]; return s + x * v - u * y }, 0) < 0) q = q.reverse()
+    const hs = r.walls.filter((w) => !w.free).map((w) => w.height)
+    const h = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : 2.5
+    const y0 = r.walls.length ? Math.max(0, Math.min(...r.walls.map((w) => w.transform[13] - w.height / 2)) - fy) : 0
+    const pts = q.map(([x, y]) => add(`IFCCARTESIANPOINT((${x.toFixed(4)},${y.toFixed(4)}))`))
+    const prof = add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...pts, pts[0]].join(',')}))`)})`)
+    const volume = (z0: number, height: number) => {
+      const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${pt(0, 0, z0)},$,$)`)},${zDir},${height.toFixed(4)})`)
+      return add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`)}))`)
+    }
+    const place = () => add(`IFCLOCALPLACEMENT(${stPl},${wcs})`)
+    elements.push(add(`IFCSLAB(${guid()},${owner},${str(`${r.name} - Sol`)},$,$,${place()},${volume(y0 - SLAB, SLAB)},$,.FLOOR.)`))
+    const space = add(`IFCSPACE(${guid()},${owner},${str(String(i + 1))},$,$,${place()},${volume(y0, h)},${str(r.name)},.ELEMENT.,.INTERNAL.,$)`)
+    spaces.push(space)
+    const qto = add(`IFCELEMENTQUANTITY(${guid()},${owner},'Qto_SpaceBaseQuantities',$,$,(${add(`IFCQUANTITYLENGTH('Height',$,$,${h.toFixed(4)},$)`)},${add(`IFCQUANTITYAREA('NetFloorArea',$,$,${area.toFixed(4)},$)`)}))`)
+    add(`IFCRELDEFINESBYPROPERTIES(${guid()},${owner},$,$,(${space}),${qto})`)
+  })
+  if (spaces.length) add(`IFCRELAGGREGATES(${guid()},${owner},$,$,${storey},(${spaces.join(',')}))`)
+  if (elements.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid()},${owner},$,$,(${elements.join(',')}),${storey})`)
 
   const now = new Date().toISOString().slice(0, 19)
   return [

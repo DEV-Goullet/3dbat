@@ -1,6 +1,7 @@
 // Photos épinglées sur le plan : image réduite (JPEG), rangée dans le navigateur (IndexedDB)
 // et dans le compte (document _photo_{id}) quand on est connecté.
 import * as cloud from './cloud'
+import type { Project } from './types'
 
 const DB = 'bat3d-photos'
 function db(): Promise<IDBDatabase> {
@@ -42,6 +43,24 @@ export async function savePhoto(id: string, data: string) {
   cache.set(id, data)
   await tx('readwrite', (s) => { s.put(data, id) })
   if (cloud.user) await cloud.pushPhoto(id, data).catch(() => {})
+}
+
+/** Seules les images en base64 sont acceptées d'un fichier : elles finissent dans la page. */
+const IMAGE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/
+
+/** Range les photos jointes à une sauvegarde et ne garde que leurs fiches dans le projet. Rend les photos non enregistrées. */
+export async function stashPhotos(p: Project): Promise<string[]> {
+  const failed: string[] = []
+  for (const ph of p.photos ?? []) {
+    const data = ph.data
+    delete ph.data // retirée dans tous les cas : trop lourde pour le stockage du projet
+    if (data === undefined) continue
+    if (typeof data !== 'string' || !IMAGE.test(data)) { failed.push(ph.id); continue }
+    cache.set(ph.id, data)
+    await tx('readwrite', (s) => { s.put(data, ph.id) }).catch(() => { failed.push(ph.id) })
+    if (cloud.user) cloud.pushPhoto(ph.id, data).catch(() => {})
+  }
+  return failed
 }
 
 export async function getPhoto(id: string): Promise<string | null> {
