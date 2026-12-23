@@ -217,6 +217,7 @@ struct RoomScanView: View {
     @StateObject private var controller = RoomScanController()
     @State private var saving = false
     @State private var showHelp = true
+    @FocusState private var typing: Bool
     let onSave: (ScanResult) async -> Void
 
     private let presets = ["Séjour", "Cuisine", "Chambre", "Salle de bain", "WC", "Entrée", "Couloir", "Bureau", "Buanderie"]
@@ -296,7 +297,9 @@ struct RoomScanView: View {
                 .padding(.bottom, 30)
                 .padding(.horizontal)
             }
+            .upright()
         }
+        .tracksDeviceFlip(paused: typing)
         .onAppear { controller.startRoom() }
         .sheet(isPresented: $showHelp) { ScanHelpSheet() }
     }
@@ -332,6 +335,7 @@ struct RoomScanView: View {
                     }
                 }
                 TextField("Nom de la pièce", text: Binding(get: { controller.names[i] }, set: { controller.names[i] = $0 }))
+                    .focused($typing)
                     .padding(10)
                     .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
                 ScrollView(.horizontal, showsIndicators: false) {

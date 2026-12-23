@@ -114,7 +114,14 @@ struct ReticleHUD: View {
     }
 
     var body: some View {
+        // Le cercle suit la surface filmée ; seuls les textes se retournent avec l'appareil.
         ReticleView(state: state, spin: spin)
+            .overlay { labels.upright() }
+            .allowsHitTesting(false)
+    }
+
+    private var labels: some View {
+        Color.clear
             .overlay(alignment: .top) {
                 if let d = liveDistance, state.phase != .searching {
                     Text(d < 1 ? fmt(d * 100, "cm", digits: 1) : fmt(d, "m"))
@@ -137,6 +144,5 @@ struct ReticleHUD: View {
                         .offset(y: 30)
                 }
             }
-            .allowsHitTesting(false)
     }
 }
