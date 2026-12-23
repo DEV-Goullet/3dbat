@@ -9,15 +9,18 @@ struct FullCameraFrame<Content: View>: View {
     /// Place gardée en haut, sous la zone sûre, pour les boutons.
     var header: CGFloat = 56
     @ViewBuilder let content: Content
+    /// Appareil tenu tête en bas : les commandes sont retournées, la place gardée change donc de côté.
+    @Environment(\.uprightAngle) private var angle
 
     var body: some View {
         GeometryReader { geo in
             let inset = geo.safeAreaInsets
             let screen = CGSize(width: geo.size.width, height: geo.size.height + inset.top + inset.bottom)
-            let r = Self.rect(in: screen, aspect: aspect, top: inset.top + header)
+            let r = Self.rect(in: screen, aspect: aspect, top: (angle == 0 ? inset.top : inset.bottom) + header)
+            let midY = angle == 0 ? r.midY : screen.height - r.midY
             content
                 .frame(width: r.width, height: r.height)
-                .position(x: r.midX, y: r.midY - inset.top)
+                .position(x: r.midX, y: midY - inset.top)
         }
         .background(Theme.bark.ignoresSafeArea())
     }

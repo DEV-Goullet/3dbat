@@ -142,7 +142,9 @@ struct MeasureView: View {
                 .controlSize(.large)
                 .padding(.bottom, 40)
             }
+            .upright()
         }
+        .tracksDeviceFlip()
         .onAppear { model.start() }
         .onDisappear { model.stop() }
     }

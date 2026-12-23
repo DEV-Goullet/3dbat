@@ -13,6 +13,11 @@ function b64(s: string) {
   return out.buffer
 }
 
+export function encodeMesh(m: Mesh): MeshData {
+  const b = (a: Float32Array | Uint32Array) => cloud.toB64(new Uint8Array(a.buffer, a.byteOffset, a.byteLength))
+  return { vertexCount: m.positions.length / 3, triangleCount: m.indices.length / 3, positions: b(m.positions), indices: b(m.indices) }
+}
+
 export function decodeMesh(m: MeshData): Mesh {
   return { positions: new Float32Array(b64(m.positions)), indices: new Uint32Array(b64(m.indices)) }
 }
@@ -64,6 +69,16 @@ export async function uploadMissingMeshes(ps: Project[]) {
     const m = await loadMesh(p.id)
     if (m) await cloud.pushMesh(p.id, m).catch(() => {})
   }
+}
+
+/** Garde les triangles dont le centre est à un endroit affiché. */
+export function meshWhere(m: Mesh, keep: (x: number, z: number) => boolean): Mesh {
+  const out: number[] = [], P = m.positions, I = m.indices
+  for (let i = 0; i < I.length; i += 3) {
+    const [a, b, c] = [I[i] * 3, I[i + 1] * 3, I[i + 2] * 3]
+    if (keep((P[a] + P[b] + P[c]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3)) out.push(I[i], I[i + 1], I[i + 2])
+  }
+  return { positions: P, indices: new Uint32Array(out) }
 }
 
 export function meshObject(p: Project, m: Mesh): THREE.Object3D {

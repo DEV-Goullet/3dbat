@@ -8,6 +8,20 @@ struct ContentView: View {
     @State private var measuring = false
     @State private var pickObjectProject = false
     @State private var objectTarget: Bat3DProject?
+    @State private var viewed: ProjectObject?
+
+    /// Objet scanné et le projet qui le contient.
+    private struct ProjectObject: Identifiable {
+        let project: Bat3DProject
+        let object: ScannedObject
+        var id: UUID { object.id }
+    }
+
+    /// Tous les objets scannés, du plus récent au plus ancien.
+    private var scannedObjects: [ProjectObject] {
+        store.projects.flatMap { p in (p.objects ?? []).map { ProjectObject(project: p, object: $0) } }
+            .sorted { $0.object.createdAt > $1.object.createdAt }
+    }
 
     var body: some View {
         NavigationStack {
@@ -54,6 +68,25 @@ struct ContentView: View {
                             Button(p.name) { objectTarget = p }
                         }
                         Button("Annuler", role: .cancel) {}
+                    }
+
+                    if !scannedObjects.isEmpty {
+                        Text("Mes meubles scannés")
+                            .font(.title2.bold())
+                            .foregroundStyle(Theme.bark)
+                            .padding(.top, 8)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 12) {
+                                ForEach(scannedObjects) { item in
+                                    Button { viewed = item } label: {
+                                        ObjectCard(object: item.object, usdz: store.objectUSDZ(item.project, item.object.id))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                        .padding(.horizontal, -20)
                     }
 
                     LinkStatusCard()
@@ -140,6 +173,17 @@ struct ContentView: View {
                     var p = store.projects.first { $0.id == target.id } ?? target
                     store.addObject(r, to: &p)
                 }
+            }
+            .fullScreenCover(item: $viewed) { item in
+                ObjectViewerView(object: item.object, projectName: item.project.name, usdz: { store.objectUSDZ(item.project, $0) },
+                                 onReplace: { id, r in
+                                     var p = store.projects.first { $0.id == item.project.id } ?? item.project
+                                     return store.addObject(r, to: &p, replacing: id)
+                                 },
+                                 onDelete: { id in
+                                     var p = store.projects.first { $0.id == item.project.id } ?? item.project
+                                     store.removeObject(id, from: &p)
+                                 })
             }
         }
     }
