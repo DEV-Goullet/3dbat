@@ -2,12 +2,12 @@ import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './
 import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
 import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
-import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
+import { duplicateSection, planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { furnCorners, isOval, isRound, newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, duplicateNear, noRoomFor, editTarget, removeElement, surfaceOf } from './edit'
-import { OpenDrag, rankHits, SectionDrag, sectionDims, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
+import { OpenDrag, rankHits, SectionDrag, sectionDims, sectionName, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
 import { at, nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
@@ -83,6 +83,8 @@ export class PlanEditor {
   private tap: { x: number; y: number; next: string | null; again: boolean } | null = null
   /** toucher ou geste sur un groupe : le déplacer, tracer un cadre, ou déplacer la vue */
   private press: { x: number; y: number; from: P2; at: P2; kind: 'move' | 'band' | 'pan'; moved: boolean; tap: () => void; add: string | null; g: GroupMove | null; text: string } | null = null
+  /** éléments superposés au dernier point touché, dans l'ordre où ils sont proposés ; vide après un déplacement */
+  stack: string[] = []
   private lastTap: { x: number; y: number; at: number } | null = null
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
   private touches = new Map<number, { x: number; y: number }>()
@@ -281,9 +283,7 @@ export class PlanEditor {
       const q = this.snapDraw(p, w, this.secA ?? undefined)
       if (!this.secA) { this.secA = q; this.render(); return }
       if (dist(q, this.secA) < 0.3) return
-      const used = new Set((p.sections ?? []).map((s) => s.name))
-      const name = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((c) => !used.has(c)) ?? 'Z'
-      const s = { id: crypto.randomUUID(), name, a: this.secA, b: q }
+      const s = { id: crypto.randomUUID(), name: sectionName(p), a: this.secA, b: q }
       p.sections = [...(p.sections ?? []), s]
       this.secA = null
       this.setTool({ kind: 'select' })
@@ -363,7 +363,9 @@ export class PlanEditor {
     const oh = (e.target as Element).closest('[data-oh]')?.getAttribute('data-oh') as OpenHandle | undefined
     const sh = (e.target as Element).closest('[data-sh]')?.getAttribute('data-sh') as SecHandle | undefined
     if (this.selected && (oh || sh) && this.startSlide(p, this.selected, w, oh, sh)) {
-      this.tap = oh === 'move' || sh === 'm' ? this.tapAt(e, this.hitsAt(p, e)) : null
+      const under = this.hitsAt(p, e)
+      this.tap = oh === 'move' || sh === 'm' ? this.tapAt(e, under) : null
+      if (this.tap) this.stack = under.filter((h) => h.kind !== 'room').map((h) => h.id)
       this.svg.setPointerCapture(e.pointerId)
       return
     }
@@ -378,6 +380,7 @@ export class PlanEditor {
     const hits = this.hitsAt(p, e), held = hits.find((h) => h.id === this.selected && h.kind !== 'room' && h.kind !== 'wall')
     const tap = (this.tap = this.tapAt(e, hits)), wait = !!held || tap.again
     if (!wait || held?.kind === 'photo') tap.next = null
+    this.stack = hits.filter((h) => h.kind !== 'room').map((h) => h.id)
     // l'élément déjà choisi se glisse même si un autre le recouvre ; relever sans bouger choisit celui du dessus
     const hit = held ?? hits[0]
     if (!hit) this.select(null)
@@ -660,7 +663,7 @@ export class PlanEditor {
       const { moved } = this.slide.g
       if (moved && e.type === 'pointercancel') { this.dropSlide(); return }
       this.slide = null
-      if (moved) { this.changed(); this.onSelect(this.selected); return }
+      if (moved) { this.stack = []; this.changed(); this.onSelect(this.selected); return }
     }
     if (tap?.next && e.type === 'pointerup' && !this.wall) { this.drag = null; this.pan = null; this.select(tap.next); return }
     if (this.wall) {
@@ -676,7 +679,7 @@ export class PlanEditor {
       return
     }
     if (this.route) { this.dropPoint(p); return }
-    if (this.drag && this.dragMoved) this.changed()
+    if (this.drag && this.dragMoved) { this.stack = []; this.changed() }
     else if (this.drag?.kind === 'photo') this.onPhotoOpen(this.drag.id)
     this.drag = null
     this.pan = null
@@ -1113,6 +1116,8 @@ export class PlanEditor {
       this.changed()
       return
     }
+    const sec = p && this.selected ? duplicateSection(p, this.selected) : null
+    if (sec) { this.stack = []; this.select(sec.id); this.changed(); return }
     const f = this.selectedFurniture()
     if (p && !f && this.selected && editTarget(p, this.selected)) {
       const c = duplicateNear(p, this.selected)
