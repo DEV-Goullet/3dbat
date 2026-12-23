@@ -16,11 +16,14 @@ export interface Eq3DHooks {
   live(): void
   close(): void
   remove(id: string): void
+  duplicate(id: string): void
   undo(): void
   redo(): void
   history(): { undo: boolean; redo: boolean }
 }
 
+/** Ctrl+D ou Cmd+D : dupliquer. */
+export const isCopy = (k: KeyboardEvent) => (k.ctrlKey || k.metaKey) && k.key.toLowerCase() === 'd'
 const coarse = () => matchMedia('(pointer: coarse)').matches
 const nb = (v: number) => (Math.round(v * 1000) / 10).toLocaleString('fr-FR', { useGrouping: false })
 
@@ -115,7 +118,7 @@ export class Eq3D {
     const hint = { wall: 'Tirez la croix le long des murs, vers le haut ou le bas.', floor: 'Tirez la croix pour choisir la place au sol.', free: 'Croix : déplacer. Flèche : monter ou descendre.', ceiling: 'Croix : déplacer. Flèche : suspendre plus bas.', column: 'Tirez la croix : la chute va du sol au plafond.' }[at]
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic(e.layer === 'elec' ? 'zap' : 'drop', 18)}<b></b></span>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
-      <button data-a="del" class="danger" title="Supprimer (Suppr)" aria-label="Supprimer">${ic('trash', 18)}</button>
+      <button data-a="dup" title="Dupliquer (Ctrl+D)" aria-label="Dupliquer">${ic('copy', 18)}</button><button data-a="del" class="danger" title="Supprimer (Suppr)" aria-label="Supprimer">${ic('trash', 18)}</button>
       <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${row ? `<div class="e3d-row e3d-door">${row}</div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     this.bar.querySelector('b')!.textContent = (eqDef(e.type)?.label ?? 'Équipement').replace(/ \(.*\)/, '')
     this.bar.querySelector('.e3d-msg')!.textContent = msg ?? hint
@@ -124,7 +127,7 @@ export class Eq3D {
     const act: Record<string, () => void> = {
       floor: mount('floor'), wall: mount('wall'), column: () => { e.column = e.column === false ? undefined : false; this.on.commit() },
       ceil: () => { setHeight(p, e, ceilingOver(p, e)); this.on.commit() },
-      less: outs(-1), more: outs(1), undo: () => this.on.undo(), redo: () => this.on.redo(), del: () => this.on.remove(e.id),
+      less: outs(-1), more: outs(1), undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(e.id), del: () => this.on.remove(e.id),
       ok: () => { if (this.field) this.applyField(); this.on.close() },
     }
     this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = act[x.dataset.a!]))
@@ -330,6 +333,7 @@ export class Eq3D {
     const eat = () => { k.preventDefault(); k.stopImmediatePropagation() }
     if (k.key === 'Escape') { eat(); if (this.drag) this.cancel(); else if (this.field) this.closeField(); else this.on.close() }
     else if (!this.drag && (k.key === 'Delete' || k.key === 'Backspace')) { eat(); this.on.remove(this.e.id) }
+    else if (!this.drag && isCopy(k)) { eat(); this.on.duplicate(this.e.id) }
   }
 
   // ---- affichage ----

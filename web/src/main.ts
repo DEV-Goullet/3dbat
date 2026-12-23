@@ -40,6 +40,8 @@ import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifold
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, closeRooms, detach, duplicateWall, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { fitFloors } from './floors'
+import { Room3D } from './room3d'
+import { duplicateRoom, moveRoom, roomContent, roomSpan } from './rooms'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
@@ -100,8 +102,8 @@ function restore(s: string) {
   renderTools()
 }
 
-function undo() { const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
-function redo() { const p = current(); if (!p || !redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()!) }
+function undo() { editor.settle(); const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
+function redo() { editor.settle(); const p = current(); if (!p || !redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()!) }
 function updateUndoButtons() {
   const u = document.getElementById('undoBtn') as HTMLButtonElement | null, r = document.getElementById('redoBtn') as HTMLButtonElement | null
   if (u) u.disabled = !undoStack.length
@@ -622,13 +624,14 @@ function refresh3d() {
     net3d = new Net3D(viewer, $('#view3dHost'), techHooks)
     furn3d = makeFurn3D(viewer)
     group3d = makeGroup3D(viewer)
-    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place(); group3d!.place() }
-    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d, __group3d: group3d })
+    room3d = makeRoom3D(viewer)
+    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place(); group3d!.place(); room3d!.place() }
+    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d, __group3d: group3d, __room3d: room3d })
     viewer.onAdd = (id) => { renderWallSheet($('#wallSheet'), null); editor.toggle(id); syncEdit() }
     viewer.onTechPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onFurnPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onOpPick = (id) => {
-      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active && !group3d?.active) return // un mur en cours de correction : onWallPick décide
+      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active && !group3d?.active && !room3d?.active) return // un mur en cours de correction : onWallPick décide
       if (id) renderWallSheet($('#wallSheet'), null)
       editor.select(id)
       syncEdit(true)
@@ -639,6 +642,10 @@ function refresh3d() {
       wallTouch = id && at ? { id, at } : null
       renderWallSheet($('#wallSheet'), id)
     }
+    let idle = true
+    $('#view3dHost').addEventListener('pointerdown', () => { idle = !anyEdit() && !$('#wallSheet').classList.contains('show') }, true)
+    // toucher le sol referme d'abord ce qui est ouvert ; sinon il choisit la pièce
+    viewer.onFloorPick = (id) => { if (idle && tab === 'view3d') { editor.select(id); syncEdit() } }
     viewer.onPhotoPick = (id) => { openPhotoViewer(id) }
     viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id)
     viewer.onPick = (id) => {
@@ -672,6 +679,8 @@ let eq3d: Eq3D | null = null
 let net3d: Net3D | null = null
 let furn3d: Furn3D | null = null
 let group3d: Group3D | null = null
+let room3d: Room3D | null = null
+const anyEdit = () => [edit3d, wall3d, eq3d, net3d, furn3d, group3d, room3d].some((x) => x?.active)
 /** Élément choisi, ou liste des éléments choisis ensemble. */
 const picked = () => (editor.multi.length ? editor.multi : editor.selected)
 /** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
@@ -717,6 +726,7 @@ const techHooks: Eq3DHooks = {
   live: () => { if (tab === 'split') editor.render() },
   close: () => { editor.select(null); syncEdit() },
   remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
+  duplicate: (id) => { editor.select(id); editor.duplicateSelected(); refresh3d() },
   undo: () => undo(), redo: () => redo(),
   history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
 }
@@ -743,6 +753,36 @@ function makeGroup3D(v: Viewer3D) {
     duplicate: () => { editor.duplicateSelected(); refresh3d() },
     turn: () => { editor.rotateSelected(90); refresh3d() },
   })
+}
+function makeRoom3D(v: Viewer3D) {
+  return new Room3D(v, $('#view3dHost'), {
+    commit: techHooks.commit, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
+    remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d() },
+    duplicate: dupRoom, turn: turnRoom,
+  })
+}
+
+// ---------- Pièce entière ----------
+
+/** Une pièce déplacée change ce qui se recouvre : le sol et les avertissements sont recalculés. */
+function roomDone(id: string, msg: string, icon: 'copy' | 'rotate') {
+  persist()
+  editor.select(id)
+  renderTools()
+  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit() }
+  toast(msg, undo, icon, 8000, 'Annuler')
+}
+function dupRoom(id: string) {
+  const p = current(), n = p && duplicateRoom(p, id)
+  if (!p || !n) return
+  roomDone(n, `Copie créée : «\u00a0${p.rooms.find((r) => r.id === n)!.name}\u00a0». Tirez la croix pour la placer.`, 'copy')
+  editor.showRoom(n)
+  if (room3d?.active) room3d.focus()
+}
+function turnRoom(id: string, deg: number) {
+  const p = current()
+  if (!p || !moveRoom(p, id, { x: 0, z: 0 }, deg)) return
+  roomDone(id, `Pièce tournée de ${deg}°.`, 'rotate')
 }
 function removeMulti() {
   const n = editor.multi.length
@@ -946,8 +986,9 @@ function syncEdit(focus = false) {
   net3d.target(p, id, focus)
   furn3d.target(p, id, focus)
   group3d.target(p, on ? editor.multi : [], on && editor.multiMode)
+  room3d?.target(p, id, focus)
   viewer.multi = editor.multiMode
-  const editing = edit3d.active || wall3d.active || eq3d.active || net3d.active || furn3d.active || group3d.active
+  const editing = anyEdit()
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
   viewer.setDimsHidden(editing)
 }
@@ -1215,6 +1256,8 @@ $('#fitBtn').addEventListener('click', () => editor.fit())
 editor.onSelect = onSelection
 editor.onPart = (v, live) => { editor.part = v; setPart(v, live) }
 editor.onWallDuplicate = dupWall
+editor.onRoomDuplicate = dupRoom
+editor.onRoomTurn = turnRoom
 editor.onWallDelete = (id) => { if (editor.part) partDo('cut'); else wallDo(id, 'del') }
 editor.onDrag = () => { if (tab === 'split') sync3d() }
 editor.onToolDone = () => { renderTools() }
@@ -1325,7 +1368,8 @@ function renderInspector() {
       ${issues.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
       ${hasHeight(eq) ? `<label>Hauteur depuis le sol (cm) <input id="eH" type="number" inputmode="numeric" min="${wall || hub ? 5 : 0}" max="${cm(ceilingOver(p, eq))}" value="${cmR(eq.h)}"></label>` : ''}
       <label>Repère <input id="insL" value="${esc(eq.label ?? '')}" placeholder="ex. cuisine plan de travail"></label>
-      <button id="insDel" class="danger">Supprimer</button>`
+      <div class="row"><button id="oDup" title="Dupliquer (Ctrl+D)">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>`
+    $('#oDup').onclick = () => editor.duplicateSelected()
     const tap = (sel: string, fn: () => void) => { const b = host.querySelector<HTMLElement>(sel); if (b) b.onclick = () => { fn(); persist(); editor.render(); renderInspector() } }
     tap('#eFloor', () => setMount(p, eq, 'floor'))
     tap('#eWall', () => { if (!setMount(p, eq, 'wall')) toast("Dessinez d'abord une pièce : il n'y a pas encore de mur.", null, 'wall', 5000) })
@@ -1347,7 +1391,8 @@ function renderInspector() {
       <label>Points du tracé</label><div class="grid2"><button id="nAdd" title="Ajouter un point au milieu du tronçon">${ic('plus', 15)}Ajouter</button><button id="nCut" title="Retirer le point choisi sur le plan"${editor.vertex === null || net.points.length < 3 ? ' disabled' : ''}>${ic('x', 15)}Retirer</button></div>
       <p class="note">Sur le plan, tirez un rond pour déplacer un point, un trait pour décaler le tronçon.</p>
       ${checks.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
-      <button id="insDel" class="danger">Supprimer le tracé</button>`
+      <div class="row"><button id="oDup" title="Dupliquer le tracé (Ctrl+D)">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger" title="Supprimer le tracé">Supprimer</button></div>`
+    $('#oDup').onclick = () => editor.duplicateSelected()
     typed('#nH', (v) => setRunHeight(p, net, v === null ? null : v / 100))
     $('#nAdd').onclick = () => { editor.vertex = addPoint(net, editor.vertex === null ? -1 : Math.min(editor.vertex, net.points.length - 2)); persist(); editor.render(); renderInspector() }
     $('#nCut').onclick = () => { if (editor.vertex !== null && removePoint(p, net, editor.vertex)) { editor.vertex = null; persist(); editor.render(); renderInspector() } }
@@ -1440,11 +1485,13 @@ function renderInspector() {
     num('#nD', (v) => dim('d', v))
     placeActs()
   } else if (room) {
-    const m = roomMetrics(room)
+    const m = roomMetrics(room), span = roomSpan(p, room.id), inside = roomContent(p, room.id), nIn = inside.furniture.size + inside.equipments.size
     host.innerHTML = `<h4>${ic('square')}${esc(room.name)}</h4>
+      <div class="ins-acts"><button id="rDup" title="Dupliquer la pièce et son contenu (Ctrl+D)">${ic('copy', 16)}Dupliquer</button><button id="rTurn" title="Tourner la pièce d'un quart de tour (R)">${ic('rotate', 16)}Tourner 90°</button></div>
+      <p class="note">Tirez la croix pour déplacer toute la pièce${nIn ? `, avec ses ${nIn > 1 ? `${nIn} éléments` : 'meubles et équipements'}` : ''}. La flèche ronde la fait tourner.</p>
       <label>Nom <input id="rN" value="${esc(room.name)}"></label>
       <label>Hauteur sous plafond (cm)<input id="rH" type="number" value="${cm(m.height)}"></label>
-      <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
+      <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}${span ? `Hors tout : ${nf(span[0])} × ${nf(span[1])} m<br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
       <div class="sub-title">Corniche au plafond</div>
       <div class="cor-chips">${CORNICES.map((c, k) => `<button data-c="${k}" class="${(c ? room.cornice && Math.abs(room.cornice.h - c.h) < 0.005 && Math.abs(room.cornice.d - c.d) < 0.005 : !room.cornice) ? 'active' : ''}">${corIcon(c)}<span>${c ? c.label : 'Aucune'}</span></button>`).join('')}</div>
       ${room.cornice ? `<details class="ne-exact"${CORNICES.some((c) => c && Math.abs(room.cornice!.h - c.h) < 0.005 && Math.abs(room.cornice!.d - c.d) < 0.005) ? '' : ' open'}><summary>Mesures exactes</summary><div class="grid2"><label>Hauteur (cm)<input id="rCh" type="number" value="${cm(room.cornice.h)}"></label><label>Saillie (cm)<input id="rCd" type="number" value="${cm(room.cornice.d)}"></label></div></details>` : ''}
@@ -1454,6 +1501,8 @@ function renderInspector() {
     host.querySelectorAll<HTMLButtonElement>('.cor-chips button').forEach((b) => (b.onclick = () => { const c = CORNICES[+b.dataset.c!]; room.cornice = c ? { h: c.h, d: c.d } : null; persist(); editor.render(); renderInspector() }))
     num('#rCh', (v) => { room.cornice = { ...room.cornice!, h: Math.max(0.02, v / 100) } })
     num('#rCd', (v) => { room.cornice = { ...room.cornice!, d: Math.max(0.01, v / 100) } })
+    $('#rDup').onclick = () => dupRoom(room.id)
+    $('#rTurn').onclick = () => turnRoom(room.id, 90)
     const spb = host.querySelector<HTMLButtonElement>('#rSplit')
     if (spb) spb.onclick = () => splitRoomUI(room.id)
     num('#rH', (v) => {
@@ -2024,7 +2073,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const opt = (v: string, l: string, sel: boolean) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(l)}</option>`
   host.innerHTML = `<div class="ws-head"><div><h4>${ic('wall', 18)}${esc(title)}</h4><p>${esc(sub)} · ${fm(w.width)} × ${fm(w.height)} m · ${fm(w.width * w.height)} m²</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
     <div class="ws-body">
-      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
+      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><button class="btn wide ws-room">${ic('square', 17)}Choisir toute la pièce</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
       <div class="ws-sec"><h5>Composition</h5>
         ${info.layers.length ? wallSectionSvg(info.layers) : '<p class="ws-empty">Composition non renseignée. Choisissez un modèle courant ou ajoutez les couches une à une, de la pièce vers l\u2019autre face.</p>'}
         <label class="ws-row"><span>Modèle</span><select class="ws-preset"><option value="">${info.layers.length ? 'Remplacer par un modèle…' : 'Choisir un modèle…'}</option>${presets.map((x) => opt(x.id, x.label, false)).join('')}</select></label>
@@ -2048,6 +2097,8 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlight(null); onClose?.() }
   const mv = host.querySelector<HTMLButtonElement>('.ws-move')
   if (mv) mv.onclick = () => editWall3d(wallId)
+  const all = host.querySelector<HTMLButtonElement>('.ws-room')
+  if (all) all.onclick = () => { const r = p.rooms.find((x) => x.walls.some((k) => k.id === wallId)); if (r) editWall3d(r.id) }
   const kill = host.querySelector<HTMLButtonElement>('.ws-kill')
   if (kill) kill.onclick = () => { renderWallSheet(host, null); wallDo(wallId, 'del') }
   host.querySelectorAll<HTMLButtonElement>('[data-add3d]').forEach((b) => (b.onclick = () => addOnWall3d(b.dataset.add3d as 'window', wallId)))

@@ -582,7 +582,7 @@ function divideBy(p: Project, ri: number, V: P2[], pts: P2[], ws: WallFrame[], e
   return room.name
 }
 
-function freshName(p: Project, name: string) {
+export function freshName(p: Project, name: string) {
   const base = name.replace(/ \d+$/, '')
   for (let k = 2; ; k++) if (!p.rooms.some((r) => r.name === `${base} ${k}`)) return `${base} ${k}`
 }

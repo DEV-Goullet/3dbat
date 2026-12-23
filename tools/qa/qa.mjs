@@ -118,6 +118,35 @@ for (const s of sizes) {
     if (ecarts(a, await groupe()).length) problems.push(`${s} : annuler ne remet pas le groupe en place`)
     await click('.ins-close')
   }
+  // flèches du clavier : 1 cm par appui, 10 cm avec Maj, un seul « Annuler » par touche ; copie d'une seule prise
+  {
+    const etat = () => pg.evaluate(() => { const e = window.__editor(), p = e.project(); return JSON.stringify([p.rooms, p.furniture, p.equipments, p.networks, p.sections, p.niches]) })
+    const pos = () => pg.evaluate(() => { const e = window.__editor(), p = e.project(), q = [...p.furniture, ...p.equipments].find((x) => x.id === e.selected); return q && { x: q.x, z: q.z } })
+    const choisir = (f) => pg.evaluate((k) => { const e = window.__editor(), p = e.project(); e.select({ meuble: () => p.furniture.find((x) => x.type === 'sofa'), porte: () => p.rooms.flatMap((r) => r.doors)[0], mur: () => p.rooms[0].walls[0], prise: () => p.equipments.find((x) => x.type.startsWith('socket')), piece: () => p.rooms[1], circuit: () => p.networks.find((x) => x.layer === 'elec') }[k]().id) }, f)
+    await choisir('meuble')
+    const e0 = await etat(), a = await pos()
+    await pg.keyboard.press('ArrowRight'); await pg.keyboard.down('Shift'); await pg.keyboard.press('ArrowDown'); await pg.keyboard.up('Shift')
+    const b = await pos()
+    if (Math.abs(b.x - a.x - 0.01) > 1e-6 || Math.abs(b.z - a.z - 0.1) > 1e-6) problems.push(`${s} : les flèches déplacent le meuble de ${b.x - a.x}, ${b.z - a.z}`)
+    await click('#undoBtn'); await click('#undoBtn'); await wait(150)
+    if ((await etat()) !== e0) problems.push(`${s} : annuler ne défait pas les flèches`)
+    for (const k of ['porte', 'mur', 'piece', 'circuit']) {
+      await choisir(k)
+      for (const t of ['ArrowRight', 'ArrowDown']) { await pg.keyboard.down(t); await pg.keyboard.down(t); await pg.keyboard.down(t); if (t === 'ArrowDown') await shot(`02f-fleches-${k}`); await pg.keyboard.up(t) }
+      if ((await etat()) === e0) problems.push(`${s} : les flèches ne déplacent pas : ${k}`)
+      for (let i = 0; i < 2 && (await etat()) !== e0; i++) { await click('#undoBtn'); await wait(100) }
+      if ((await etat()) !== e0) problems.push(`${s} : annuler ne remet pas après les flèches : ${k}`)
+    }
+    await click('#elecBtn'); await choisir('prise'); const c = await pos()
+    await pg.evaluate(() => document.querySelector('#oDup').click()); await wait(200); await shot('02g-prise-dupliquee')
+    const d = await pos()
+    if (!d || Math.hypot(d.x - c.x, d.z - c.z) < 0.1) problems.push(`${s} : la prise n'est pas dupliquée à côté`)
+    await click('#undoBtn'); await wait(150)
+    await choisir('circuit'); await pg.evaluate(() => document.querySelector('#oDup').click()); await wait(200); await shot('02h-circuit-duplique')
+    await click('#undoBtn'); await wait(150)
+    if ((await etat()) !== e0) problems.push(`${s} : annuler ne retire pas la copie`)
+    await click('#elecBtn'); await pg.evaluate(() => window.__editor().select(null))
+  }
   const switchX = () => pg.evaluate(() => Math.round(document.querySelector('.tabs button[data-tab="view3d"]').getBoundingClientRect().x))
   const xPlan = await switchX()
   await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
@@ -272,6 +301,28 @@ for (const s of sizes) {
     for (let i = 0; i < 4 && (await lire()) !== r0; i++) { await pg.keyboard.down('Control'); await pg.keyboard.press('z'); await pg.keyboard.up('Control'); await wait(300) }
     if ((await lire()) !== r0) problems.push(`${s} : annuler ne remet pas les murs d'origine`)
     await pg.evaluate(() => window.__wall3d.active && document.querySelector('.w3d [data-a="ok"]').click()); await wait(200)
+  }
+  // pièce entière : déplacée, tournée, dupliquée, puis tout est annulé
+  {
+    const lire = () => pg.evaluate(() => { const p = window.__v3d.project; return JSON.stringify([p.rooms, p.furniture, p.equipments, p.networks]) })
+    const calme = async () => { await wait(300); await pg.waitForFunction(() => !window.__v3d.flying); await wait(200) }
+    const r0 = await lire()
+    const piece = await pg.evaluate(() => { const v = window.__v3d, r = v.project.rooms.find((x) => /chambre/i.test(x.name)) ?? v.project.rooms[0]; v.onWallPick(r.walls[0].id); return r.id })
+    await wait(300); await click('.ws-room'); await calme(); await shot('10t-3d-piece')
+    const tirer = async (k, dx, dy, nom) => {
+      const q = await (await pg.$(`.r3d [data-r="${k}"]`)).boundingBox(), x = q.x + q.width / 2, y = q.y + q.height / 2, a = await lire()
+      await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + dx, y + dy, { steps: 4 }); await wait(300); await shot(nom); await pg.mouse.up(); await wait(400)
+      if ((await lire()) === a) problems.push(`${s} : ${nom} ne change rien`)
+    }
+    await tirer('move', 40, -30, '10t2-3d-piece-deplacee')
+    await tirer('turn', -20, 36, '10t3-3d-piece-tournee')
+    await click('.r3d [data-a="undo"]'); await wait(300); await click('.r3d [data-a="undo"]'); await wait(300)
+    if ((await lire()) !== r0) problems.push(`${s} : annuler ne remet pas la pièce en place`)
+    await click('.r3d [data-a="dup"]'); await calme(); await shot('10t4-3d-piece-double')
+    if ((await pg.evaluate((id) => window.__v3d.project.rooms.length - window.__v3d.project.rooms.findIndex((r) => r.id === id), piece)) < 2) problems.push(`${s} : « Dupliquer » ne copie pas la pièce`)
+    await click('.toast .btn'); await wait(400)
+    if ((await lire()) !== r0) problems.push(`${s} : annuler ne retire pas la copie de la pièce`)
+    await pg.evaluate(() => window.__room3d.active && document.querySelector('.r3d [data-a="ok"]').click()); await wait(200)
   }
   // sortie d'évacuation : du sol au mur, tirée le long du mur, puis annulée ; nourrice : ajouter un départ
   {

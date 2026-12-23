@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import type { Network, Project } from './types'
 import type { Viewer3D } from './view3d'
 import { parseCm } from './edit3d'
-import type { Eq3DHooks } from './eq3d'
+import { isCopy, type Eq3DHooks } from './eq3d'
 import { ic } from './icons'
 import { numPad } from './numpad'
 import { SLOPE } from './plumbing'
@@ -89,7 +89,7 @@ export class Net3D {
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic(n.layer === 'elec' ? 'zap' : 'drop', 18)}<b></b></span>
       <button data-a="zoom" class="primary" title="Rapprocher la vue pour voir tous les points" aria-label="Zoom">${ic('zoomIn', 18)}<span>Zoom</span></button>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
-      <button data-a="del" class="danger" title="Supprimer tout le tracé" aria-label="Supprimer tout le tracé">${ic('trash', 18)}</button>
+      <button data-a="dup" title="Dupliquer (Ctrl+D)" aria-label="Dupliquer">${ic('copy', 18)}</button><button data-a="del" class="danger" title="Supprimer tout le tracé" aria-label="Supprimer tout le tracé">${ic('trash', 18)}</button>
       <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>
       <div class="e3d-row e3d-door"><button data-a="add" title="Ajouter un point à déplacer">${ic('plus', 15)}Point</button><button data-a="cut" title="Retirer le point choisi (Suppr)"${this.sel < 0 || n.points.length < 3 ? ' disabled' : ''}>${ic('x', 15)}Retirer</button>${n.type === 'drain'
         ? `<button data-a="less" title="Pente plus faible" aria-label="Pente plus faible"${s <= 1 ? ' disabled' : ''}>−</button><span class="q3d-n">${s.toLocaleString('fr-FR')} cm/m</span><button data-a="more" title="Pente plus forte" aria-label="Pente plus forte"${s >= 5 ? ' disabled' : ''}>+</button>`
@@ -100,7 +100,7 @@ export class Net3D {
     const act: Record<string, () => void> = {
       add: () => { this.sel = addPoint(n, this.sel >= 0 ? Math.min(this.sel, n.points.length - 2) : -1); this.on.commit() },
       cut: () => this.cut(), zoom: () => this.closer(), auto: () => { setRunHeight(p, n, null); this.on.commit() }, less: slope(-0.5), more: slope(0.5),
-      undo: () => this.on.undo(), redo: () => this.on.redo(), del: () => this.on.remove(n.id),
+      undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(n.id), del: () => this.on.remove(n.id),
       ok: () => { if (this.field) this.applyField(); this.on.close() },
     }
     this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = act[x.dataset.a!]))
@@ -266,6 +266,7 @@ export class Net3D {
     const eat = () => { k.preventDefault(); k.stopImmediatePropagation() }
     if (k.key === 'Escape') { eat(); if (this.drag) this.cancel(); else if (this.field) this.closeField(); else if (this.sel >= 0) { this.sel = -1; this.renderBar(); this.place() } else this.on.close() }
     else if (!this.drag && (k.key === 'Delete' || k.key === 'Backspace')) { eat(); if (this.sel >= 0) this.cut(); else this.on.remove(this.n.id) }
+    else if (!this.drag && isCopy(k)) { eat(); this.on.duplicate(this.n.id) }
   }
 
   // ---- affichage ----

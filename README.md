@@ -8,6 +8,7 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
   - Plan d'architecte : murs épais (épaisseur globale et par mur), portes avec débattement, fenêtres, chaînes de cotes, surfaces et HSP, dessin de pièces sans scan, outil de mesure, annuler/refaire.
   - Portes, fenêtres, baies, claustras et niches se glissent sur le plan le long de leur mur ou vers un autre, s'élargissent par leurs bords, se placent au centimètre dans la fiche et se dupliquent. Les lignes de coupe se déplacent, s'allongent et pivotent. Retoucher au même endroit passe à l'élément caché dessous.
   - Plusieurs éléments à la fois (meubles, équipements, tracés, photos) : bouton « Plusieurs », Maj + clic ou cadre tracé sur le plan, puis tout se déplace d'un bloc, sur le plan et dans la 3D. Murs, ouvertures et coupes restent un par un.
+  - Au clavier, sur le plan : flèches pour déplacer ce qui est choisi de 1 cm (10 cm avec Maj), Ctrl+D pour dupliquer, y compris une seule prise, un équipement d'eau ou un tracé.
   - Mobilier (28 meubles aimantés aux murs), calques électricité et plomberie, coupes et façades, tableau des menuiseries et métrés.
   - Meubles dans la 3D : toucher un meuble pour tirer ses faces, le déplacer, taper ses mesures ou changer son type. « Colonne de fours » remplace en un geste les éléments séparés par le scan.
   - Eau : sortie d'évacuation au sol ou à travers un mur (avec colonne de descente en façade), pente réglable et contrôlée jusqu'à chaque appareil, nourrices eau froide et eau chaude de 2 à 12 départs.

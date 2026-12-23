@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Equipment, Furniture, Project, Room } from '../src/types'
 import { makeSurface } from '../src/geometry'
-import { duplicateGroup, groupBox, groupNames, GroupMove, inBand, removeGroup, turnGroup } from '../src/group'
+import { duplicateGroup, duplicateOne, groupBox, groupNames, GroupMove, inBand, removeGroup, turnGroup } from '../src/group'
 
 const near = (a: number, b: number, tol = 1e-3, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
 function room(c: [number, number][]): Room {
@@ -70,4 +70,36 @@ test('cadre tracé : seulement ce qui est visible et dedans', () => {
   assert.deepEqual(inBand(p, { x: 4, z: 4 }, { x: 2, z: 1 }, () => true, true).sort(), ['a', 'b', 't'])
   assert.deepEqual(inBand(p, { x: 2, z: -1 }, { x: 4, z: 1 }, () => false, true), [])
   assert.equal(groupNames(p, ids), 'Table à manger, 2 × Chaise')
+})
+test('dupliquer une seule prise : la copie est à côté, sur le même mur, à la même hauteur', () => {
+  const p = salon(), eq = (id: string) => p.equipments!.find((x) => x.id === id)!
+  let last = 'p'
+  for (let k = 1; k < 4; k++) {
+    const c = duplicateOne(p, last)!, e = eq(c.id)
+    assert.equal(c.far, false); near(e.x, 3 + 0.25 * k); near(e.z, 0); near(e.h, 0.3)
+    last = c.id
+  }
+  assert.equal(p.networks![0].points[0].eq, 'p')
+})
+test('dupliquer une prise près d’une porte : la copie n’est pas dans la porte', () => {
+  const p = salon()
+  p.rooms[0].doors.push({ ...makeSurface('door', { x: 3.1, z: 0 }, { x: 4, z: 0 }, 2.04), id: 'd' })
+  const id = duplicateOne(p, 'p')!.id, e = p.equipments!.find((x) => x.id === id)!
+  assert.ok(e.x < 2.8 && e.x > 2.5, `${e.x}`)
+})
+test('dupliquer un plafonnier : la copie reste dans la pièce', () => {
+  const p = salon()
+  p.equipments!.push(E('l', 'light_ceiling', 5.9, 4.9, 2.5))
+  const id = duplicateOne(p, 'l')!.id, e = p.equipments!.find((x) => x.id === id)!
+  assert.ok(e.x > 0 && e.x < 6 && e.z > 0 && e.z < 5 && Math.hypot(e.x - 5.9, e.z - 4.9) > 0.25); near(e.h, 2.5)
+})
+test('dupliquer un circuit : la copie part du même tableau, à l’équerre, avec un nom à elle', () => {
+  const p = salon()
+  p.equipments!.push(E('T', 'panel', 0, 2, 1.5))
+  p.networks!.push({ id: 'c', layer: 'elec', type: 'sockets16', name: 'Prises 1', points: [{ x: 0, z: 2, eq: 'T' }, { x: 2, z: 2 }, { x: 2, z: 4 }] })
+  const id = duplicateOne(p, 'c')!.id, n = p.networks!.find((x) => x.id === id)!
+  assert.equal(n.name, 'Prises 1 (copie)'); assert.equal(n.points[0].eq, 'T')
+  near(n.points[0].x, 0); near(n.points[0].z, 2); near(n.points[1].z, 2); near(n.points[1].x, 2.3); near(n.points[2].x, 2.3); near(n.points[2].z, 4.3)
+  const again = duplicateOne(p, n.id)!.id
+  assert.equal(p.networks!.find((x) => x.id === again)!.name, 'Prises 1 (copie 2)')
 })
