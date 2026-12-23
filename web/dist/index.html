@@ -9,8 +9,8 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <meta name="theme-color" content="#0B2E35" />
   <title>3DBat · Préparation de chantier</title>
-  <script type="module" crossorigin src="./assets/index-Emlz_6VB.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-Cv7p0DUJ.css">
+  <script type="module" crossorigin src="./assets/index-DQP6zNHe.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-WwdgEERV.css">
 </head>
 <body>
   <header class="top">
@@ -33,12 +33,17 @@
   </header>
   <nav class="subbar">
     <div class="tabs">
-      <button data-tab="plan" class="active"><i data-ic="plan"></i><span class="lbl">Plan</span></button>
-      <button data-tab="view3d"><i data-ic="cube"></i><span class="lbl">3D</span></button>
-      <button data-tab="sections"><i data-ic="scissors"></i><span class="lbl">Coupes &amp; élévations</span></button>
-      <button data-tab="metres"><i data-ic="calc"></i><span class="lbl">Métrés</span></button>
-      <button data-tab="quote"><i data-ic="receipt"></i><span class="lbl">Devis</span></button>
-      <button data-tab="export"><i data-ic="download"></i><span class="lbl">Exports</span></button>
+      <div class="view-switch">
+        <button data-tab="plan" class="active"><i data-ic="plan"></i><span class="lbl">Plan</span></button>
+        <button data-tab="split" title="Plan et 3D côte à côte : ce que vous touchez d'un côté change de couleur de l'autre"><i data-ic="columns"></i><span class="lbl">Plan + 3D</span></button>
+        <button data-tab="view3d"><i data-ic="cube"></i><span class="lbl">3D</span></button>
+      </div>
+      <div class="doc-tabs">
+        <button data-tab="sections"><i data-ic="scissors"></i><span class="lbl">Coupes &amp; élévations</span></button>
+        <button data-tab="metres"><i data-ic="calc"></i><span class="lbl">Métrés</span></button>
+        <button data-tab="quote"><i data-ic="receipt"></i><span class="lbl">Devis</span></button>
+        <button data-tab="export"><i data-ic="download"></i><span class="lbl">Exports</span></button>
+      </div>
     </div>
   </nav>
 
@@ -56,7 +61,7 @@
         <div id="planHost" class="plan-host"></div>
         <div id="inspector" class="inspector"></div>
         <div class="plan-ctrl">
-          <button id="measureBtn" title="Mesurer une distance"><i data-ic="ruler"></i></button><span class="sep"></span><button id="furnBtn" class="lay on" title="Afficher ou masquer le mobilier"><i data-ic="sofa"></i><span>Mobilier</span></button><button id="elecBtn" class="lay" title="Afficher ou masquer l'électricité"><i data-ic="zap"></i><span>Élec</span></button><button id="plumbBtn" class="lay" title="Afficher ou masquer l'eau"><i data-ic="drop"></i><span>Eau</span></button>
+          <button id="multiBtn" title="Choisir plusieurs éléments pour les déplacer ensemble (ou Maj + clic)" aria-label="Choisir plusieurs éléments"><i data-ic="multi"></i></button><button id="measureBtn" title="Mesurer une distance"><i data-ic="ruler"></i></button><span class="sep"></span><button id="furnBtn" class="lay on" title="Afficher ou masquer le mobilier"><i data-ic="sofa"></i><span>Mobilier</span></button><button id="elecBtn" class="lay" title="Afficher ou masquer l'électricité"><i data-ic="zap"></i><span>Élec</span></button><button id="plumbBtn" class="lay" title="Afficher ou masquer l'eau"><i data-ic="drop"></i><span>Eau</span></button>
           <span class="sep"></span>
           <button id="undoBtn" title="Annuler (Ctrl+Z)" disabled><i data-ic="undo"></i></button><button id="redoBtn" title="Refaire (Ctrl+Y)" disabled><i data-ic="redo"></i></button>
           <span class="sep"></span>
@@ -70,20 +75,22 @@
       <div id="view3dHost" class="view3d"></div>
       <div id="v3dBadge" class="v3d-badge" hidden></div>
       <div class="v3d-bar">
-        <button data-mode="orbit" class="active"><i data-ic="orbit"></i>Maquette</button>
-        <button data-mode="walk"><i data-ic="walk"></i>Visite</button>
+        <button data-mode="orbit" class="active" title="Maquette : tourner autour du logement"><i data-ic="orbit"></i>Maquette</button>
+        <button data-mode="walk" title="Visite : marcher dans le logement"><i data-ic="walk"></i>Visite</button>
         <span class="sep"></span>
-        <button id="v3dTop"><i data-ic="grid"></i>Dessus</button>
-        <button id="v3dDims"><i data-ic="ruler"></i>Cotes</button>
-        <button id="v3dCut"><i data-ic="scissors"></i>Coupe</button>
-        <button id="v3dFurn" class="active"><i data-ic="sofa"></i>Mobilier</button>
-        <button id="v3dElec" class="active" title="Afficher ou cacher le réseau électrique"><i data-ic="zap"></i>Électricité</button>
+        <button id="v3dMulti" title="Choisir plusieurs éléments pour les déplacer ensemble (ou Maj + clic)"><i data-ic="multi"></i>Plusieurs</button>
+        <button id="v3dTop" title="Vue de dessus"><i data-ic="grid"></i>Dessus</button>
+        <button id="v3dDims" title="Afficher ou cacher les cotes"><i data-ic="ruler"></i>Cotes</button>
+        <button id="v3dRooms" title="Masquer des pièces ou n'en afficher qu'une"><i data-ic="rooms"></i>Pièces</button>
+        <button id="v3dCut" title="Couper la maquette"><i data-ic="scissors"></i>Coupe</button>
+        <button id="v3dFurn" class="active" title="Afficher ou cacher le mobilier"><i data-ic="sofa"></i>Mobilier</button>
+        <button id="v3dElec" class="active" title="Afficher ou cacher le réseau électrique"><i data-ic="zap"></i>Élec</button>
         <button id="v3dPlumb" class="active" title="Afficher ou cacher les réseaux d'eau et d'évacuation"><i data-ic="drop"></i>Eau</button>
-        <button id="v3dXray" title="Rendre les murs transparents pour voir les réseaux dedans"><i data-ic="eye"></i>Murs transparents</button>
+        <button id="v3dXray" class="active" title="Murs transparents ou pleins"><i data-ic="eye"></i>Transparence</button>
         <button id="v3dCompare" title="Comparer avant et après travaux sur la même vue"><i data-ic="flip"></i>Comparer</button>
         <button id="v3dAfter" title="Voir le logement avec les travaux choisis dans l'onglet Devis"><i data-ic="roller"></i>Après travaux</button>
         <button id="v3dFlat" hidden title="Carte de planéité des murs et des sols, d'après le maillage LiDAR"><i data-ic="scan"></i>Planéité</button>
-        <button id="v3dLidar" hidden><i data-ic="sparkles"></i>LiDAR</button>
+        <button id="v3dLidar" hidden title="Afficher le maillage LiDAR"><i data-ic="sparkles"></i>LiDAR</button>
         <span class="sep"></span>
         <button id="v3dShot" title="Enregistrer une image"><i data-ic="camera"></i>Image</button>
       </div>
@@ -99,17 +106,20 @@
         <input type="range" id="cutPos" min="0" max="1" step="0.01" value="0.5" />
         </div>
       </div>
+      <div id="roomPanel" class="cut-panel room-panel" aria-label="Pièces affichées"></div>
+      <div id="roomChip" class="room-chip" role="status" hidden></div>
       <div id="dimChip" class="dim-chip"></div>
       <div id="flatCard" class="flat-card" hidden></div>
       <aside id="wallSheet" class="wall-sheet" aria-label="Fiche du mur"></aside>
       <div id="walkHelp" class="walk-help">ZQSD ou flèches pour marcher, Maj pour courir, glisser pour regarder, molette pour reculer</div>
     </section>
+    <div id="splitBar" class="split-bar" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Largeur du plan et de la 3D" title="Glisser pour élargir le plan ou la 3D, double-clic pour partager à parts égales"></div>
     <section id="tab-sections" class="tab">
       <aside class="tools" id="secList"></aside>
       <div class="plan-wrap"><div id="secHost" class="plan-host sec-host"></div></div>
     </section>
     <section id="tab-metres" class="tab"><div id="metres" class="doc"></div></section>
-    <section id="tab-quote" class="tab"><div id="quote" class="doc wide"></div></section>
+    <section id="tab-quote" class="tab"><div id="quoteNote" class="doc wide"></div><div id="quote" class="doc wide"></div></section>
     <section id="tab-export" class="tab"><div id="exports" class="doc"></div></section>
     <div id="empty" class="empty">
       <div class="empty-in">

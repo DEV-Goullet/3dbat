@@ -1,10 +1,13 @@
 // Dessin d'architecte en SVG (texte) : plan coté, calques techniques, coupes, façades, impression à l'échelle.
+import { sectionDims, sectionName, setSection } from './planedit'
 import type { Project, Section, LayerKind } from './types'
+import { isFloorOut, plumbGlyph } from './plumbing'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { claustraOf, claustraPosts, doorIntoInside, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
+import { SEL_COLOR, claustraOf, claustraPosts, doorIntoInside, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
+import { piecesOfWall } from './wallinfo'
 import { DimLayout, textBox, textWidth } from './dimlayout'
 
 const n3 = (v: number) => +v.toFixed(4)
@@ -71,7 +74,8 @@ export function planSvg(p: Project, o: PlanOpts): string {
     const poly = roomPoly(r)
     if (!poly) return
     const fill = pr ? (o.tech ? '#fff' : '#fafafa') : ROOM_TINTS[i % ROOM_TINTS.length]
-    out.push(`<polygon ${o.ids ? `data-id="${r.id}" class="room"` : ''} points="${poly.map((c) => `${n3(c[0])},${n3(c[2])}`).join(' ')}" fill="${fill}" stroke="${r.id === o.sel ? '#1D8494' : 'none'}" stroke-width="${n3(fs * 0.15)}"/>`)
+    out.push(`<polygon ${o.ids ? `data-id="${r.id}" class="room"` : ''} points="${poly.map((c) => `${n3(c[0])},${n3(c[2])}`).join(' ')}" fill="${fill}" stroke="none"/>`)
+    if (r.id === o.sel) out.push(`<polygon pointer-events="none" points="${poly.map((c) => `${n3(c[0])},${n3(c[2])}`).join(' ')}" fill="${SEL_COLOR}" fill-opacity="0.16" stroke="${SEL_COLOR}" stroke-width="${n3(fs * 0.3)}"/>`)
   })
 
   // Mobilier (sous les murs)
@@ -89,18 +93,18 @@ export function planSvg(p: Project, o: PlanOpts): string {
   for (const list of polysByWall.values()) for (const q of list) out.push(`<polygon points="${pts(q)}"/>`)
   out.push('</g>')
   for (const [id, list] of polysByWall) {
-    const sel = id === o.sel
-    out.push(`<g ${o.ids ? `data-id="${id}" class="wall"` : ''} fill="${sel ? '#f59e0b' : wallFill}">`)
+    out.push(`<g ${o.ids ? `data-id="${id}" class="wall"` : ''} fill="${wallFill}">`)
     for (const q of list) out.push(`<polygon points="${pts(q)}"/>`)
     out.push('</g>')
   }
+  if (o.sel) for (const pc of piecesOfWall(p, o.sel)) for (const q of pieceOutlinePolys(pc)) out.push(`<polygon pointer-events="none" points="${pts(q)}" fill="${SEL_COLOR}"/>`)
 
   // Niches (renfoncements) creusées dans les murs, et corniches en pointillé (au-dessus du plan de coupe)
   for (const pc of pieces) for (const c of nichesOnPiece(p, pc)) {
     const o0 = c.side === 0 ? pc.off0 : pc.off1 - c.d, o1 = c.side === 0 ? pc.off0 + c.d : pc.off1
     const q = segQuad(pc, c.s0, c.s1, o0, o1)
     const sel = c.id === o.sel
-    out.push(`<polygon ${o.ids ? `data-id="${c.id}" class="niche"` : ''} points="${pts(q)}" fill="${pr ? '#fff' : '#F6F2EA'}" stroke="${sel ? '#1D8494' : wallStroke}" stroke-width="${n3(fs * (sel ? 0.12 : 0.05))}" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.12)}"/>`)
+    out.push(`<polygon ${o.ids ? `data-id="${c.id}" class="niche"` : ''} points="${pts(q)}" fill="${pr ? '#fff' : '#F6F2EA'}" stroke="${sel ? SEL_COLOR : wallStroke}" stroke-width="${n3(fs * (sel ? 0.12 : 0.05))}" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.12)}"/>`)
   }
   for (const f of frames) {
     const c = p.rooms[f.i].cornice
@@ -116,7 +120,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
     if (sg.kind === 'wall' || !sg.op) continue
     const op = sg.op
     const sel = op.id === o.sel
-    const col = sel ? '#1D8494' : opColor
+    const col = sel ? SEL_COLOR : opColor
     const g: string[] = []
     const jamb = (s: number) => { const a = at(pc, s, pc.off0), b = at(pc, s, pc.off1); g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}"/>`) }
     const quad = segQuad(pc, sg.s0, sg.s1)
@@ -129,6 +133,8 @@ export function planSvg(p: Project, o: PlanOpts): string {
         const a = at(pc, sg.s0, off), b = at(pc, sg.s1, off)
         g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}"/>`)
       }
+    } else if (sg.kind === 'door' && sg.dup) {
+      // battant dessiné sur l'autre face
     } else if (sg.kind === 'door') {
       const props = p.openingProps?.[op.id] ?? {}
       const intoInside = doorIntoInside(p, op, pc)
@@ -158,7 +164,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
         g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}" stroke-dasharray="${n3(fs * 0.3)} ${n3(fs * 0.2)}"/>`)
       }
     }
-    out.push(`<g ${o.ids ? `data-id="${op.id}" class="op"` : ''} stroke="${col}" stroke-width="${n3(sel ? thin * 2.5 : thin)}" fill="none">${g.join('')}</g>`)
+    out.push(`<g ${o.ids ? `data-id="${op.id}" class="op"` : ''} stroke="${col}" stroke-width="${n3(sel ? thin * 3.5 : thin)}" fill="none">${g.join('')}</g>`)
   }
 
   // Lignes de coupe (les façades se consultent dans leur onglet : leur repère n'encombre pas le plan)
@@ -498,6 +504,8 @@ export function techSvg(p: Project, layer: LayerKind, fs: number, pr = false) {
     if (e.layer !== layer) continue
     const def = eqDef(e.type)
     const r = fs * 0.75
+    const glyph = plumbGlyph(p, e, r, { sw: fs * 0.12 })
+    if (glyph) { out.push(`<g transform="translate(${n3(e.x)} ${n3(e.z)})">${glyph}</g>`); continue }
     const shape = e.layer === 'elec'
       ? `<circle r="${n3(r)}" fill="#fff" stroke="${def?.color ?? '#000'}" stroke-width="${n3(fs * 0.12)}"/>`
       : `<rect x="${n3(-r)}" y="${n3(-r)}" width="${n3(2 * r)}" height="${n3(2 * r)}" rx="${n3(r * 0.3)}" fill="#fff" stroke="${def?.color ?? '#000'}" stroke-width="${n3(fs * 0.12)}"/>`
@@ -836,8 +844,11 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
   const lay = new DimLayout()
   const HX = { x: 1, z: 0 }
   const furnTxt: { x: number; y0: number; h: number; w: number; txt: string }[] = []
-  // mobilier contre ce mur
+  // mobilier contre ce mur, dans la pièce regardée : celui qu'on devine derrière une baie n'en fait pas partie
+  const polys = p.rooms.map(roomPoly), inside = (i: number, q: P2) => { const pl = polys[i]; return !!pl && pointInPoly(q, pl) }
   for (const fu of p.furniture ?? []) {
+    if (!inside(f.i, fu) && polys.some((_, i) => i !== f.i && inside(i, fu))) continue
+    if ((fu.x - f.a.x) * f.n.x + (fu.z - f.a.z) * f.n.z > 0) continue
     const q = furnCorners(fu)
     const ds = q.map((c) => (c.x - f.a.x) * -f.n.x + (c.z - f.a.z) * -f.n.z)
     if (Math.min(...ds) > 0.6 || Math.max(...ds) < -0.05) continue
@@ -903,11 +914,17 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
   }
   // équipements électriques et plomberie posés sur ce mur
   const eqs: { s: number; h: number; x: number; y: number; r: number; col: string }[] = []
+  const others = wallFrames(p).filter((g) => g.w.id !== wallId)
+  /** un autre mur est plus près : l'équipement est posé sur lui */
+  const elsewhere = (e: P2, d: number) => others.some((g) => {
+    const s = (e.x - g.a.x) * g.u.x + (e.z - g.a.z) * g.u.z
+    return s > -0.02 && s < g.L + 0.02 && Math.abs((e.x - g.a.x) * g.n.x + (e.z - g.a.z) * g.n.z) < Math.abs(d) - 0.01
+  })
   for (const e of p.equipments ?? []) {
-    if (e.type === 'light_ceiling') continue
+    if (e.type === 'light_ceiling' || isFloorOut(e)) continue
     const d = (e.x - f.a.x) * f.n.x + (e.z - f.a.z) * f.n.z
     const s0 = (e.x - f.a.x) * f.u.x + (e.z - f.a.z) * f.u.z
-    if (Math.abs(d) > 0.3 || s0 < -0.05 || s0 > L + 0.05) continue
+    if (Math.abs(d) > 0.3 || s0 < -0.05 || s0 > L + 0.05 || elsewhere(e, d)) continue
     const def = eqDef(e.type)
     const r = fs * 0.6
     const col = def?.color ?? '#000'
@@ -929,7 +946,7 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
   out.push(dimSvg({ x: -0.2, z: 0 }, { x: -0.2, z: Y(H) }, { x: -1, z: 0 }, fs * 1.8, fs, dc, `HSP ${fm(H)}`, fs * 0.2))
   for (const o of ops) {
     const xl = Math.min(X(o.s0), X(o.s1)), xr = Math.max(X(o.s0), X(o.s1))
-    const xs = [{ x: xr + fs * 1.1, from: xr }, { x: xl - fs * 1.1, from: xl }, { x: xr - fs * 0.9, from: xr }, { x: xl + fs * 0.9, from: xl }, { x: (xl + xr) / 2, from: xr }].filter((c) => c.x > fs * 0.2 && c.x < L - fs * 0.2)
+    const xs = [{ x: xr + fs * 1.1, from: xr }, { x: xl - fs * 1.1, from: xl }, { x: xr - fs * 0.9, from: xr }, { x: xl + fs * 0.9, from: xl }, { x: (xl + xr) / 2, from: xr }].filter((c) => c.x > fs * 0.6 && c.x < L - fs * 0.6)
     if (!xs.length) xs.push({ x: xr + fs * 1.1, from: xr })
     if (o.y0 > 0.05) out.push(dimV(lay, xs, 0, Y(o.y0), fs * 0.85, dc))
     out.push(dimV(lay, xs, Y(o.y0), Y(o.y1), fs * 0.85, dc))
@@ -942,8 +959,10 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
     out.push(dimV(lay, [1.4, -1.4, 2.6, -2.6].map((k) => ({ x: e.x + e.r * k, from: e.x + e.r * k })), 0, e.y, fs * 0.8, e.col, fm(e.h)))
   }
   for (const m of furnTxt) {
-    if (textWidth(m.txt, fs * 0.6) > m.w + fs) continue
-    const y = [0.5, 0.25, 0.75].map((k) => Y(m.y0 + Math.min(m.h, 0.9) * k)).find((yy) => !lay.textBlocked(textBox({ x: m.x, z: yy }, HX, m.txt, fs * 0.6)) && !lay.textCrossings(textBox({ x: m.x, z: yy }, HX, m.txt, fs * 0.6)))
+    if (textWidth(m.txt, fs * 0.6) > m.w + fs * 0.2) continue
+    // une porte ou une baie dessinée par-dessus le meuble cache son nom
+    const seen = (yy: number) => !ops.some((o) => (o.kind === 'opening' || o.kind === 'door') && Math.min(X(o.s0), X(o.s1)) < m.x && Math.max(X(o.s0), X(o.s1)) > m.x && Y(o.y1) < yy && Y(o.y0) > yy)
+    const y = [0.5, 0.25, 0.75].map((k) => Y(m.y0 + Math.min(m.h, 0.9) * k)).find((yy) => seen(yy) && !lay.textBlocked(textBox({ x: m.x, z: yy }, HX, m.txt, fs * 0.6)) && !lay.textCrossings(textBox({ x: m.x, z: yy }, HX, m.txt, fs * 0.6)))
     if (y === undefined) continue
     lay.addText(textBox({ x: m.x, z: y }, HX, m.txt, fs * 0.6))
     out.push(`<text x="${n3(m.x)}" y="${n3(y)}" font-size="${n3(fs * 0.6)}" text-anchor="middle" dominant-baseline="central" fill="${pr ? '#333' : '#186A77'}">${esc(m.txt)}</text>`)
@@ -956,25 +975,79 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
 }
 
 /** Coupes et façades proposées automatiquement autour du bâti. */
+const SEC_OUT = 1.5
+const FACADE_OUT = 2.5
+/** Emprise des murs le long d'une direction. */
+function extent(p: Project, d: P2): [number, number] {
+  let lo = Infinity, hi = -Infinity
+  for (const pc of wallPieces(p)) for (const q of segQuad(pc, pc.s0, pc.s1)) { const k = q.x * d.x + q.z * d.z; lo = Math.min(lo, k); hi = Math.max(hi, k) }
+  return [lo, hi]
+}
+/**
+ * Position, le long de `n`, d'une ligne de direction `d` : au plus près de `c`, sans longer l'épaisseur d'un mur
+ * (la coupe montrerait un bloc plein).
+ */
+function clearOf(p: Project, d: P2, n: P2, c: number): number {
+  const [lo, hi] = extent(p, n), [start] = extent(p, d)
+  const quads = wallPieces(p).flatMap((pc) => pc.segs.filter((g) => g.kind === 'wall').map((g) => ({ q: segQuad(pc, g.s0, g.s1), t: pc.t })))
+  const from = (k: number): P2 => ({ x: n.x * k + d.x * start, z: n.z * k + d.z * start })
+  const along = (k: number) => quads.reduce((x, { q, t }) => { const r = clipLine(from(k), d, q); return x + (r ? Math.max(0, r[1] - r[0] - 1.6 * t) : 0) }, 0)
+  let best = c, bs = Infinity
+  for (let i = 0; i * 0.05 < (hi - lo) * 0.4; i++) for (const k of i ? [c + i * 0.05, c - i * 0.05] : [c]) {
+    if (k < lo || k > hi) continue
+    const s = Math.max(along(k), along(k - 0.04), along(k + 0.04))
+    if (s < bs - 0.01) { bs = s; best = k }
+    if (bs < 0.01) return best
+  }
+  return best
+}
+
+/** Remet une coupe ou une façade d'équerre avec les murs, en gardant son sens et, au mieux, sa place. */
+export function straightenSection(p: Project, s: Section) {
+  const { u, v } = mainAxis(wallFrames(p)), L = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z) || 1, w = { x: (s.b.x - s.a.x) / L, z: (s.b.z - s.a.z) / L }
+  const d = [u, v, { x: -u.x, z: -u.z }, { x: -v.x, z: -v.z }].reduce((m, q) => (q.x * w.x + q.z * w.z > m.x * w.x + m.z * w.z + 1e-9 ? q : m))
+  // vers l'arrière de la vue
+  const n = { x: -d.z, z: d.x }, m = { x: (s.a.x + s.b.x) / 2, z: (s.a.z + s.b.z) / 2 }
+  const [d0, d1] = extent(p, d), [n0, n1] = extent(p, n)
+  if (!isFinite(d0)) return
+  const k = s.kind === 'facade' ? n1 + FACADE_OUT : clearOf(p, d, n, Math.max(n0, Math.min(n1, m.x * n.x + m.z * n.z)))
+  const c = m.x * d.x + m.z * d.z, whole = s.kind === 'facade' || L > (d1 - d0) * 0.8
+  const [e0, e1] = whole ? [d0 - SEC_OUT, d1 + SEC_OUT] : [c - L / 2, c + L / 2]
+  const at0 = (e: number): P2 => ({ x: d.x * e + n.x * k, z: d.z * e + n.z * k })
+  s.a = at0(e0); s.b = at0(e1)
+}
+
+/** Copie parallèle, à 50 cm environ, là où elle ne longe pas l'épaisseur d'un mur. */
+export function duplicateSection(p: Project, id: string): Section | null {
+  const s = p.sections?.find((x) => x.id === id)
+  if (!s) return null
+  const c: Section = { ...s, id: crypto.randomUUID(), a: { ...s.a }, b: { ...s.b }, name: s.kind === 'facade' ? `${s.name} (copie)` : sectionName(p) }
+  const d = sectionDims(p, s), side = d.pos < d.max / 2 ? 1 : -1
+  let to = d.pos + 0.5 * side
+  // la position se compte depuis le bord du logement
+  if (s.kind !== 'facade') {
+    const [lo] = extent(p, d.n), ok = [0.5 * side, -0.5 * side, side, -side].filter((k) => d.pos + k > 0.1 && d.pos + k < d.max - 0.1).map((k) => clearOf(p, d.u, d.n, lo + d.pos + k) - lo)
+    to = ok.find((k) => Math.abs(k - d.pos) > 0.25) ?? to
+  }
+  setSection(p, c, 'pos', to)
+  p.sections = [...p.sections!, c]
+  return c
+}
+
 export function autoSections(p: Project): Section[] {
   // dans l'axe des murs : un logement scanné de travers n'est pas coupé en biais
-  const { u, v } = mainAxis(wallFrames(p))
-  let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity
-  for (const pc of wallPieces(p)) for (const q of segQuad(pc, pc.s0, pc.s1)) {
-    const a = q.x * u.x + q.z * u.z, b = q.x * v.x + q.z * v.z
-    a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b)
-  }
+  const { u, v } = mainAxis(wallFrames(p)), [a0, a1] = extent(p, u), [b0, b1] = extent(p, v)
   if (!isFinite(a0)) return []
   const W = (a: number, b: number): P2 => ({ x: u.x * a + v.x * b, z: u.z * a + v.z * b })
-  const ca = (a0 + a1) / 2, cb = (b0 + b1) / 2, m = 1.5
+  const m = SEC_OUT, f = FACADE_OUT, cb = clearOf(p, u, v, (b0 + b1) / 2), ca = clearOf(p, v, u, (a0 + a1) / 2)
   const id = () => crypto.randomUUID()
   return [
     { id: id(), name: 'A', a: W(a1 + m, cb), b: W(a0 - m, cb) },
     { id: id(), name: 'B', a: W(ca, b0 - m), b: W(ca, b1 + m) },
-    { id: id(), name: 'Façade sud', kind: 'facade', a: W(a0 - m, b1 + 2.5), b: W(a1 + m, b1 + 2.5) },
-    { id: id(), name: 'Façade nord', kind: 'facade', a: W(a1 + m, b0 - 2.5), b: W(a0 - m, b0 - 2.5) },
-    { id: id(), name: 'Façade est', kind: 'facade', a: W(a1 + 2.5, b1 + m), b: W(a1 + 2.5, b0 - m) },
-    { id: id(), name: 'Façade ouest', kind: 'facade', a: W(a0 - 2.5, b0 - m), b: W(a0 - 2.5, b1 + m) },
+    { id: id(), name: 'Façade sud', kind: 'facade', a: W(a0 - m, b1 + f), b: W(a1 + m, b1 + f) },
+    { id: id(), name: 'Façade nord', kind: 'facade', a: W(a1 + m, b0 - f), b: W(a0 - m, b0 - f) },
+    { id: id(), name: 'Façade est', kind: 'facade', a: W(a1 + f, b1 + m), b: W(a1 + f, b0 - m) },
+    { id: id(), name: 'Façade ouest', kind: 'facade', a: W(a0 - f, b0 - m), b: W(a0 - f, b1 + m) },
   ]
 }
 

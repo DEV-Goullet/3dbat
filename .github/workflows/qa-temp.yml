@@ -4,16 +4,16 @@ permissions: {contents: read}
 jobs:
   shots:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {n: tel, device: "iPhone 16 Pro", os: macos-15}
-          - {n: pad, device: "iPad Pro 11-inch (M4)", os: macos-26}
+          - {n: tel, device: "iPhone 16 Pro", os: macos-26-intel}
+          - {n: pad, device: "iPad Pro 11-inch (M4)", os: macos-26-intel}
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen || brew install xcodegen
+      - run: curl -fsSL -o $RUNNER_TEMP/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip && unzip -qo $RUNNER_TEMP/x.zip -d $RUNNER_TEMP && echo "$RUNNER_TEMP/xcodegen/bin" >> $GITHUB_PATH
       - run: |
           cd ios/QA && xcodegen generate
           U=$(xcrun simctl create d "${{ matrix.device }}"); xcrun simctl bootstatus $U -b >/dev/null
@@ -32,12 +32,12 @@ jobs:
           P
           exit $R
   app:
-    strategy: {fail-fast: false, matrix: {os: [macos-15-intel]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-26-intel]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen || brew install xcodegen
+      - run: curl -fsSL -o $RUNNER_TEMP/x.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip && unzip -qo $RUNNER_TEMP/x.zip -d $RUNNER_TEMP && echo "$RUNNER_TEMP/xcodegen/bin" >> $GITHUB_PATH
       - run: |
           cd ios && xcodegen generate
           set -o pipefail
