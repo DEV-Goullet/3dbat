@@ -28,7 +28,8 @@ jobs:
         run: |
           cd ios/QA && xcodegen generate
           set +e
-          (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO 2>&1 | grep -E "error: |BUILD")
+          (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+          [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
           FAIL=0
           for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
             N=${D%%:*}
