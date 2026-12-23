@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Furniture, Project, Room } from '../src/types'
 import { makeSurface } from '../src/geometry'
-import { ensureFurniture, furnCorners } from '../src/furniture'
+import { ensureFurniture, furnCorners, seatsAround } from '../src/furniture'
 import { applyBox, boxOf, depthSide, dragFace, isHung, liftFurn, moveFurn, setFurnDim, setFurnType, slideFurn, spinFurn, turnFurn } from '../src/furnedit'
 
 const near = (a: number, b: number, tol = 1e-3, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
@@ -129,4 +129,14 @@ test('scan : un rangement suspendu devient un meuble haut, y compris dans un anc
   p.furniture![0].type = 'counter'
   ensureFurniture(p)
   assert.equal(p.furniture![0].type, 'wall_cabinet')
+})
+test('table ronde : le diamètre reste rond, tiré ou changé de type ; places réparties autour', () => {
+  const f = F('t', 'dining_table', 2, 1.5, 1.3, 1.1, 0.75), p = kitchen(f)
+  setFurnType(p, f, 'round_table'); near(f.w, 1.2); near(f.d, 1.2)
+  const b = dragFace(p, f, boxOf(f), 's1', 0.3, 0).box
+  near(b.w, 1.5); near(b.d, 1.5); near(b.x - b.w / 2, 1.4); near(b.z, 1.5)
+  const t = dragFace(p, f, boxOf(f), 'd', -0.2, 0, -1).box; near(t.w, 1.4); near(t.z + t.d / 2, 2.1)
+  setFurnType(p, f, 'oval_table'); near(dragFace(p, f, boxOf(f), 's1', 0.3, 0).box.d, 1.2)
+  assert.equal(seatsAround(1.2, 1.2).length, 5)
+  for (const [w, d] of [[1.2, 1.2], [2.4, 1.1]]) { const s = seatsAround(w, d); for (let i = 0; i < s.length; i++) { const q = s[(i + 1) % s.length]; assert.ok(Math.hypot(q.x - s[i].x, q.z - s[i].z) > 0.5) } }
 })

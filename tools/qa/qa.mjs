@@ -358,6 +358,24 @@ for (const s of sizes) {
     if (Math.abs((await meuble()).h - 2.2) > 1e-6) problems.push(`${s} : hauteur tapée 220 cm, obtenue ${(await meuble()).h}`)
     for (let i = 0; i < 3; i++) { await click('.f3d [data-a="undo"]'); await wait(250) }
     if ((await etat()) !== f0) problems.push(`${s} : annuler ne remet pas les meubles comme avant`)
+    // tables : la table à manger devient ronde, puis ovale
+    {
+      await pg.evaluate(() => { const v = window.__v3d; v.onFurnPick(v.project.furniture.find((f) => f.type === 'coffee_table').id) }); await calme()
+      const table = () => pg.evaluate(() => { const f = window.__v3d.project.furniture.find((x) => x.id === window.__furn3d.id); return { type: f.type, w: f.w, d: f.d } })
+      for (const t of ['round_table', 'oval_table']) {
+        await pg.select('.f3d .e3d-kind', t); await calme()
+        if (t === 'round_table') {
+          await click('.f3d .e3d-c.w'); await wait(200)
+          if (await pg.$('.f3d .e3d-in')) { await pg.keyboard.type('130'); await pg.keyboard.press('Enter') } else for (const k of ['1', '3', '0', 'ok']) await click(`.f3d .e3d-pad [data-n="${k}"]`)
+          await wait(300)
+          const r = await table()
+          if (r.w !== 1.3 || r.d !== 1.3) problems.push(`${s} : table ronde de 130 cm, obtenu ${JSON.stringify(r)}`)
+        }
+        await click('.f3d [data-a="zoom"]'); await calme(); await shot(`10p-3d-${t}`)
+      }
+      for (let i = 0; i < 3; i++) { await click('.f3d [data-a="undo"]'); await wait(200) }
+      await pg.evaluate(() => window.__v3d.onFurnPick('qa-haut')); await calme()
+    }
     await click('.f3d [data-a="del"]'); await wait(300)
     if (await meuble() || await pg.evaluate(() => window.__furn3d.active)) problems.push(`${s} : le meuble supprimé reste là`)
   }
