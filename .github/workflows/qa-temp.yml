@@ -3,6 +3,7 @@ on: {push: {branches: [claude/project-thread-yp89hf]}}
 permissions: {contents: read}
 jobs:
   statique:
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 50
     strategy:
@@ -47,7 +48,7 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - run: |
           T=$(xcrun simctl list devicetypes | grep -E "^$DEV" | tail -1 | sed -E "s/.*\((com[^)]*)\).*/\1/"); echo "$T"
-          U=$(xcrun simctl create d "$T"); (xcrun simctl boot $U &)
+          U=$(xcrun simctl create d "$T")
           cd ios/QA && xcodegen generate
           xcrun simctl bootstatus $U -b >/dev/null
           set +e
@@ -65,6 +66,7 @@ jobs:
           P
           exit $R
   app:
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
