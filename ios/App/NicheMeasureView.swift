@@ -300,9 +300,10 @@ struct NicheMeasureView: View {
         ZStack {
             if phase == 1 { measureScreen } else {
                 Theme.background.ignoresSafeArea()
-                if phase == 0 { wallScreen } else { previewScreen }
+                Group { if phase == 0 { wallScreen } else { previewScreen } }.upright()
             }
         }
+        .tracksDeviceFlip()
         .onDisappear { ar.stop() }
     }
 
@@ -394,6 +395,7 @@ struct NicheMeasureView: View {
                 .controlSize(.large)
                 .padding(.horizontal).padding(.bottom, 30)
             }
+            .upright()
         }
     }
 

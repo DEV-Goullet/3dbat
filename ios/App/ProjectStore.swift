@@ -60,23 +60,37 @@ final class ProjectStore: ObservableObject {
         return try? Self.compact.encode(q)
     }
 
-    /// Range un objet scanné dans le projet.
-    func addObject(_ r: ScannedObjectResult, to p: inout Bat3DProject) {
+    /// Range un objet scanné dans le projet, à la place de `replaced` s'il s'agit d'un nouveau scan du même objet.
+    /// Le nouvel identifiant fait que la WebApp reçoit bien le nouveau modèle.
+    @discardableResult
+    func addObject(_ r: ScannedObjectResult, to p: inout Bat3DProject, replacing replaced: UUID? = nil) -> ScannedObject {
         let o = ScannedObject(id: UUID(), name: r.name, w: r.size.x, h: r.size.y, d: r.size.z, createdAt: Date())
         try? FileManager.default.createDirectory(at: folder(p), withIntermediateDirectories: true)
         try? r.glb.write(to: objectGLB(p, o.id), options: .atomic)
         try? FileManager.default.removeItem(at: objectUSDZ(p, o.id))
         try? FileManager.default.copyItem(at: r.usdz, to: objectUSDZ(p, o.id))
         try? FileManager.default.removeItem(at: r.usdz.deletingLastPathComponent())
-        p.objects = (p.objects ?? []) + [o]
+        var all = p.objects ?? []
+        if let replaced, let i = all.firstIndex(where: { $0.id == replaced }) {
+            all[i] = o
+            deleteObjectFiles(replaced, of: p)
+        } else {
+            all.append(o)
+        }
+        p.objects = all
         save(p)
+        return o
     }
 
     func removeObject(_ id: UUID, from p: inout Bat3DProject) {
-        try? FileManager.default.removeItem(at: objectGLB(p, id))
-        try? FileManager.default.removeItem(at: objectUSDZ(p, id))
+        deleteObjectFiles(id, of: p)
         p.objects?.removeAll { $0.id == id }
         save(p)
+    }
+
+    private func deleteObjectFiles(_ id: UUID, of p: Bat3DProject) {
+        let usdz = objectUSDZ(p, id)
+        for url in [objectGLB(p, id), usdz, ObjectThumbnailer.imageURL(for: usdz)] { try? FileManager.default.removeItem(at: url) }
     }
 
     func save(_ p: Bat3DProject) {

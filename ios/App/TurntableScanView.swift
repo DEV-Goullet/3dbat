@@ -4,6 +4,7 @@ import RealityKit
 
 /// Choix du mode de scan d'un meuble : tourner autour (Object Capture guidé) ou objet qui tourne (iPhone fixe).
 struct ObjectScanFlow: View {
+    var initialName = "Meuble"
     let onDone: (ScannedObjectResult) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var mode: Mode?
@@ -11,11 +12,16 @@ struct ObjectScanFlow: View {
     enum Mode { case orbit, turntable }
 
     var body: some View {
-        switch mode {
-        case .orbit: ObjectScanView(onDone: onDone)
-        case .turntable: TurntableScanView(onDone: onDone)
-        case nil: chooser
+        Group {
+            switch mode {
+            case .orbit: ObjectScanView(onDone: onDone, name: initialName)
+            case .turntable: TurntableScanView(onDone: onDone, name: initialName)
+            case nil: chooser
+            }
         }
+        // iPhone posé ou calcul en cours : l'écran ne doit pas se verrouiller.
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 
     private var chooser: some View {
@@ -43,7 +49,9 @@ struct ObjectScanFlow: View {
                 Spacer()
             }
             .padding(20)
+            .upright()
         }
+        .tracksDeviceFlip()
     }
 }
 
@@ -58,12 +66,15 @@ final class TurntableCamera: NSObject, ObservableObject, AVCapturePhotoCaptureDe
     private let queue = DispatchQueue(label: "turntable.camera")
     private var timer: Timer?
     private var folder: URL?
+    private var rotation: AVCaptureDevice.RotationCoordinator?
     @Published var count = 0
     @Published var running = false
     @Published var failed: String?
 
     func configure() {
         queue.async { [self] in
+            // Nouveau scan : la caméra est déjà réglée, il suffit de la relancer.
+            if rotation != nil { session.startRunning(); return }
             guard let device = AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back),
                   let input = try? AVCaptureDeviceInput(device: device) else {
                 DispatchQueue.main.async { self.failed = "Caméra LiDAR introuvable." }
@@ -76,6 +87,7 @@ final class TurntableCamera: NSObject, ObservableObject, AVCapturePhotoCaptureDe
             output.isDepthDataDeliveryEnabled = output.isDepthDataDeliverySupported
             output.maxPhotoQualityPrioritization = .quality
             session.commitConfiguration()
+            rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
             session.startRunning()
         }
     }
@@ -106,6 +118,11 @@ final class TurntableCamera: NSObject, ObservableObject, AVCapturePhotoCaptureDe
             settings.embedsDepthDataInPhoto = true
         }
         settings.photoQualityPrioritization = .balanced
+        // Photos enregistrées à l'endroit, même si l'appareil est tenu tête en bas.
+        if let angle = rotation?.videoRotationAngleForHorizonLevelCapture,
+           let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(angle) {
+            connection.videoRotationAngle = angle
+        }
         output.capturePhoto(with: settings, delegate: self)
     }
 
@@ -137,17 +154,16 @@ private struct CameraPreview: UIViewRepresentable {
 /// Scan d'un objet qui tourne devant l'iPhone fixe, puis calcul par photogrammétrie.
 struct TurntableScanView: View {
     let onDone: (ScannedObjectResult) -> Void
+    @State var name: String
     @Environment(\.dismiss) private var dismiss
     @StateObject private var cam = TurntableCamera()
     @State private var phase: Phase = .intro
     @State private var pass = 1
     @State private var work: URL?
-    @State private var progress: Double = 0
-    @State private var name = "Meuble"
-    @State private var error: String?
-    @State private var result: ScannedObjectResult?
+    @State private var outcome: ObjectOutcomeView.Stage?
+    @State private var job: Task<Void, Never>?
 
-    enum Phase { case intro, capture, between, processing, done }
+    enum Phase { case intro, capture, between }
 
     /// Une photo toutes les 1,5 s : environ 40 photos pour un tour d'une minute.
     private let interval: TimeInterval = 1.5
@@ -156,23 +172,18 @@ struct TurntableScanView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            switch phase {
-            case .intro: intro
-            case .capture, .between: capture
-            case .processing, .done: processing
-            }
+            if let outcome {
+                ObjectOutcomeView(stage: outcome, name: $name,
+                                  note: "Vérifiez aussi les dimensions : en cas d'écart, corrigez-les ensuite dans la WebApp.",
+                                  onKeep: { onDone($0); dismiss() },
+                                  onRetry: { discard(); prepare() },
+                                  onClose: cancel)
+            } else if phase == .intro { intro } else { capture }
         }
-        .onAppear {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("turntable-\(UUID().uuidString)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir.appendingPathComponent("Images"), withIntermediateDirectories: true)
-            work = dir
-            cam.configure()
-        }
+        .tracksDeviceFlip()
+        .onAppear { if work == nil { prepare() } }
         .onDisappear { cam.stop() }
-        .onChange(of: cam.failed) { _, f in if let f { error = f } }
-        .alert("Scan impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("Fermer") { cancel() }
-        } message: { Text(error ?? "") }
+        .onChange(of: cam.failed) { _, f in if let f { outcome = .failed(f, canRetry: false) } }
     }
 
     private var intro: some View {
@@ -190,6 +201,7 @@ struct TurntableScanView: View {
                     .buttonStyle(.candyLeaf).padding(.top, 6)
             }
             .padding(20)
+            .upright()
         }
     }
 
@@ -215,6 +227,7 @@ struct TurntableScanView: View {
                 actions.padding(.top, 6)
             }
             .padding(20)
+            .upright()
         }
     }
 
@@ -248,36 +261,6 @@ struct TurntableScanView: View {
         }
     }
 
-    private var processing: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: phase == .done ? "checkmark.seal.fill" : "cube.transparent")
-                .font(.system(size: 64)).foregroundStyle(phase == .done ? Theme.sky : .white)
-            Text(phase == .done ? "Objet prêt" : "Calcul du modèle 3D…").font(.title2.bold()).foregroundStyle(.white)
-            if phase == .processing {
-                ProgressView(value: progress).tint(Theme.sky).frame(maxWidth: 260)
-                Text("Gardez l'app ouverte, cela prend une à quelques minutes.").font(.footnote).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
-            }
-            if let r = result {
-                Text(String(format: "%.0f × %.0f × %.0f cm (L × P × H)", r.size.x * 100, r.size.z * 100, r.size.y * 100))
-                    .font(.headline).foregroundStyle(.white)
-                Text("Vérifiez les dimensions : en cas d'écart, corrigez-les ensuite dans la WebApp.")
-                    .font(.footnote).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
-            }
-            TextField("Nom de l'objet", text: $name)
-                .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12)).frame(maxWidth: 320)
-            if let r = result {
-                Button { onDone(ScannedObjectResult(name: name.isEmpty ? "Objet" : name, usdz: r.usdz, glb: r.glb, size: r.size)); dismiss() } label: {
-                    Label("Ajouter au projet", systemImage: "plus.circle.fill").frame(maxWidth: 280)
-                }
-                .buttonStyle(.candyLeaf)
-            }
-            Spacer()
-            Button("Annuler") { cancel() }.foregroundStyle(.white.opacity(0.8)).padding(.bottom, 20)
-        }
-        .padding(24)
-    }
-
     private var closeButton: some View {
         Button { cancel() } label: { Image(systemName: "xmark").font(.headline).foregroundStyle(.white).padding(12).background(.ultraThinMaterial, in: Circle()) }
     }
@@ -304,40 +287,47 @@ struct TurntableScanView: View {
     private func finish() {
         guard let work else { return }
         cam.stop()
-        phase = .processing
-        Task {
+        outcome = .processing(0)
+        job = Task {
             // laisse le temps à la dernière photo d'être écrite
             try? await Task.sleep(nanoseconds: 800_000_000)
             do {
-                let images = work.appendingPathComponent("Images", isDirectory: true)
-                let out = work.appendingPathComponent("objet.usdz")
+                try Task.checkCancellation()
                 var cfg = PhotogrammetrySession.Configuration()
                 cfg.sampleOrdering = .sequential
                 cfg.featureSensitivity = .high
                 cfg.isObjectMaskingEnabled = true
-                let ps = try PhotogrammetrySession(input: images, configuration: cfg)
-                try ps.process(requests: [.modelFile(url: out, detail: .reduced)])
-                outputs: for try await o in ps.outputs {
-                    switch o {
-                    case .requestProgress(_, let f): progress = f
-                    case .requestError(_, let e): throw e
-                    case .processingCancelled: return
-                    case .processingComplete: break outputs
-                    default: break
-                    }
-                }
-                let g = try GLBWriter.convert(usdz: out)
-                result = ScannedObjectResult(name: name, usdz: out, glb: g.data, size: g.size)
-                phase = .done
+                let r = try await reconstructObject(in: work, configuration: cfg, name: name) { outcome = .processing($0) }
+                outcome = .done(r)
             } catch {
-                self.error = "Le calcul du modèle a échoué : \(error.localizedDescription). Recommencez avec un fond plus uni, plus de lumière, et en tournant plus lentement."
+                if Task.isCancelled { return }
+                outcome = .failed("Le calcul du modèle a échoué : \(error.localizedDescription). Recommencez avec un fond plus uni, plus de lumière, et en tournant plus lentement.", canRetry: true)
             }
         }
     }
 
-    private func cancel() {
+    /// Nouveau dossier de photos, retour à la première étape.
+    private func prepare() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("turntable-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir.appendingPathComponent("Images"), withIntermediateDirectories: true)
+        work = dir
+        outcome = nil
+        phase = .intro
+        pass = 1
+        cam.count = 0
+        cam.configure()
+    }
+
+    /// Oublie le scan en cours et ses photos.
+    private func discard() {
+        job?.cancel()
         cam.stop()
-        if let work, result == nil { try? FileManager.default.removeItem(at: work) }
+        if let work { try? FileManager.default.removeItem(at: work) }
+        work = nil
+    }
+
+    private func cancel() {
+        discard()
         dismiss()
     }
 }
