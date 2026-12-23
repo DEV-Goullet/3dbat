@@ -429,6 +429,53 @@ for (const s of sizes) {
   await click('.tabs button[data-tab="metres"]'); await shot('30-metres')
   await click('.tabs button[data-tab="quote"]'); await shot('40-devis')
   await click('.tabs button[data-tab="export"]'); await shot('50-exports')
+  // sauvegarde : une photo et un objet scanné reviennent sur un navigateur vidé
+  {
+    const importer = (txt) => pg.evaluate(async (t) => {
+      window.confirm = () => true; window.alert = () => {}
+      const d = new DataTransfer(), i = document.querySelector('#importInput')
+      d.items.add(new File([t], 'essai.bat3d.json', { type: 'application/json' })); i.files = d.files; i.dispatchEvent(new Event('change'))
+    }, txt)
+    const vider = async () => {
+      await pg.evaluate(async () => {
+        for (const [n, st] of [['bat3d-photos', 'photo'], ['bat3d-objects', 'glb']]) await new Promise((ok, ko) => {
+          const r = indexedDB.open(n, 1)
+          r.onupgradeneeded = () => r.result.createObjectStore(st)
+          r.onerror = () => ko(r.error)
+          r.onsuccess = () => { const t = r.result.transaction(st, 'readwrite'); t.objectStore(st).clear(); t.oncomplete = () => { r.result.close(); ok() } }
+        })
+        localStorage.clear()
+      })
+      await pg.reload({ waitUntil: 'networkidle0' }); await wait(500)
+    }
+    const sauver = async () => {
+      await click('.tabs button[data-tab="export"]')
+      await pg.evaluate(() => { window.__blob = null; const f = URL.createObjectURL; URL.createObjectURL = (b) => { window.__blob = b; return f.call(URL, b) } })
+      await click('[data-x="json"]'); await pg.waitForSelector('.save-note', { timeout: 15000 })
+      return pg.evaluate(async () => ({ txt: await window.__blob.text(), warn: !!document.querySelector('.save-note.warn') }))
+    }
+    const source = await pg.evaluate(async () => {
+      const p = JSON.parse(JSON.stringify(window.__editor().project()))
+      const u = new Uint8Array(await (await fetch('demo/fauteuil-scanne.glb')).arrayBuffer())
+      let b = ''; for (let i = 0; i < u.length; i += 8192) b += String.fromCharCode(...u.subarray(i, i + 8192))
+      const c = document.createElement('canvas'); c.width = c.height = 40
+      return JSON.stringify({ ...p, id: 'qa-sauvegarde', name: 'Sauvegarde', objects: [{ id: 'qa-objet', name: 'Fauteuil', w: 0.8, h: 0.9, d: 0.8, glb: btoa(b) }], photos: [{ id: 'qa-photo', x: 3, z: 3, at: '2026-01-01T00:00:00Z', data: c.toDataURL('image/jpeg') }] })
+    })
+    const a = JSON.parse(source)
+    await importer(source); await wait(1500)
+    const f1 = await sauver(), j = JSON.parse(f1.txt); await pg.evaluate(() => document.querySelector('.save-note').scrollIntoView({ block: 'center' })); await shot('51-sauvegarde')
+    if (f1.warn || j.photos[0].data !== a.photos[0].data || j.objects.find((o) => o.id === 'qa-objet')?.glb !== a.objects[0].glb) problems.push(`${s} : la sauvegarde ne contient pas la photo et le modèle scanné`)
+    if (await pg.evaluate(() => /"(glb|data|mesh)":/.test(localStorage.getItem('bat3d.projects.v1')))) problems.push(`${s} : photos ou modèles restés dans le stockage du projet`)
+    await vider(); await importer(f1.txt); await wait(1500); await shot('52-sauvegarde-restauree')
+    const f2 = await sauver()
+    if (f2.warn || JSON.parse(f2.txt).photos[0].data !== a.photos[0].data) problems.push(`${s} : la photo ne revient pas après import de la sauvegarde`)
+    // ancienne sauvegarde, sans images : elle s'ouvre et le manque est annoncé
+    for (const x of [...j.photos, ...j.objects]) { delete x.data; delete x.glb }
+    delete j.backup
+    await vider(); await importer(JSON.stringify(j)); await wait(1500); await shot('53-ancienne-sauvegarde')
+    if (!(await pg.evaluate(() => window.__editor().project()?.id === 'qa-sauvegarde' && /incomplet/.test(document.querySelector('.toast')?.textContent ?? '')))) problems.push(`${s} : une ancienne sauvegarde ne s'ouvre pas ou ne signale pas ce qui manque`)
+    if (!(await sauver()).warn) problems.push(`${s} : une sauvegarde incomplète n'est pas signalée`)
+  }
   await pg.close()
 }
 await b.close()

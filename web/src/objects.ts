@@ -32,8 +32,6 @@ export function library(): ScanObject[] {
   return [...objectMeta.values()].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
 }
 
-const fromB64 = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0))
-
 /** Modèle GLB d'un objet : appareil, puis compte. */
 const bytesCache = new Map<string, Promise<Uint8Array | null>>()
 export function getGLB(id: string): Promise<Uint8Array | null> {
@@ -104,18 +102,23 @@ function simplify(h: [number, number][]): [number, number][] {
   return out.map(([x, z]) => [+x.toFixed(3), +z.toFixed(3)])
 }
 
-/** Range les modèles reçus de l'iPhone (base64 dans le JSON) et ne garde que les fiches dans le projet. */
-export async function stashObjects(p: Project) {
+/** Range les modèles joints au fichier (base64 dans le JSON) et ne garde que les fiches dans le projet. Rend les objets non enregistrés. */
+export async function stashObjects(p: Project): Promise<string[]> {
+  const failed: string[] = []
   for (const o of p.objects ?? []) {
     if (!o.glb) continue
-    const bytes = fromB64(o.glb)
-    delete o.glb
-    await idbPut(o.id, bytes).catch(() => {})
+    const glb = o.glb
+    delete o.glb // retiré dans tous les cas : trop lourd pour le stockage du projet
+    let bytes: Uint8Array
+    try { bytes = cloud.fromB64(glb) } catch { failed.push(o.id); continue }
+    await idbPut(o.id, bytes).catch(() => { failed.push(o.id) })
     bytesCache.set(o.id, Promise.resolve(bytes))
+    sceneCache.delete(o.id)
     try { const m = measure(await parse(bytes)); o.outline = m.outline } catch { /* modèle illisible : fiche gardée */ }
     if (cloud.user) cloud.pushObject(o.id, bytes).catch(() => {})
     objectMeta.set(o.id, o)
   }
+  return failed
 }
 
 /** Envoie dans le compte les modèles présents seulement sur cet appareil. */
@@ -178,6 +181,7 @@ export async function objectModel(id: string, w: number, h: number, d: number): 
       return wrap
     })().catch(() => null)
     sceneCache.set(id, pr)
+    pr.then((v) => { if (!v) sceneCache.delete(id) }) // modèle absent : on réessaiera, il peut arriver plus tard
   }
   const base = await pr
   if (!base) return null

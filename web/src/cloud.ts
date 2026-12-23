@@ -178,12 +178,12 @@ async function gzip(bytes: Uint8Array, mode: 'gzip-in' | 'gzip-out'): Promise<Ui
   const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(mode === 'gzip-in' ? new CompressionStream('gzip') : new DecompressionStream('gzip'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
-function toB64(u: Uint8Array) {
+export function toB64(u: Uint8Array) {
   let s = ''
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000))
   return btoa(s)
 }
-function fromB64(b: string) {
+export function fromB64(b: string) {
   const bin = atob(b)
   const u = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i)

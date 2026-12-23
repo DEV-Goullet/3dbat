@@ -16,6 +16,7 @@ import { autoSections, sectionSvg, printSheets, standardSheets, fm, planBox, pla
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
 import { setOnOutline, registerObjects, stashObjects, uploadMissingObjects, importGLB, library } from './objects'
+import { assetsText, isEmpty, makeBackup, restoreAssets, type Restored } from './backup'
 import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
@@ -483,10 +484,8 @@ function openProject(id: string | null) {
 function addProject(p: Project) {
   ensureFurniture(p)
   const i = projects.findIndex((x) => x.id === p.id)
-  if (i >= 0) {
-    if (!confirm(`Le projet « ${p.name} » existe déjà. Le remplacer par le fichier importé ?`)) return
-    projects[i] = p
-  } else projects.unshift(p)
+  if (i >= 0) projects[i] = p
+  else projects.unshift(p)
   openProject(p.id)
   persist()
 }
@@ -546,6 +545,15 @@ $('#newBtn').addEventListener('click', () => {
   renderTools()
 })
 $('#demoBtn2').addEventListener('click', openDemo)
+/** Dit ce qui est revenu avec le fichier, et surtout ce qui manque. */
+function tellRestored(p: Project, r: Restored) {
+  const lost = [
+    isEmpty(r.missing) ? '' : `Absent du fichier et de cet appareil : ${assetsText(r.missing, p)}. Refaites une sauvegarde depuis l’appareil d’origine.`,
+    isEmpty(r.unsaved) ? '' : `Non enregistré sur cet appareil (fichier abîmé ou mémoire pleine) : ${assetsText(r.unsaved, p)}.`,
+  ].filter(Boolean)
+  if (lost.length) toast(`« ${p.name} » est importé, mais incomplet. ${lost.join(' ')}`, null, 'alert', 60000)
+  else if (r.backup) toast(`« ${p.name} » est restauré${isEmpty(r.joined) ? '' : `, avec ${assetsText(r.joined)}`}.`, null, 'check', 8000)
+}
 const onImport = async (e: Event) => {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
@@ -553,13 +561,17 @@ const onImport = async (e: Event) => {
   if (!file) return
   try {
     const p = validateProject(JSON.parse(await file.text()))
-    await stashMesh(p).catch(() => { delete p.mesh })
-    await stashObjects(p).catch(() => {})
+    // la question vient avant de ranger quoi que ce soit : refuser ne change rien au projet présent
+    if (projects.some((x) => x.id === p.id) && !confirm(`Le projet « ${p.name} » existe déjà. Le remplacer par le fichier importé ?`)) return
+    const got = await restoreAssets(p)
+    thumbCache.clear()
     addProject(p)
+    tellRestored(p, got)
+    if (got.backup) return
     const big = p.rooms.length === 1 && (roomMetrics(p.rooms[0]).floorArea ?? 0) > 30
-    if (big || p.meshInfo) setTimeout(() => alert([
+    if (big || got.gotMesh) setTimeout(() => alert([
       big ? `Le scan contient une seule grande pièce. Touchez-la puis « Découper en pièces » pour la séparer en pièces.` : '',
-      p.meshInfo ? `Le maillage LiDAR est reçu. Dans Construire, touchez « Détecter niches et corniches ».` : '',
+      got.gotMesh ? `Le maillage LiDAR est reçu. Dans Construire, touchez « Détecter niches et corniches ».` : '',
     ].filter(Boolean).join('\n\n')), 300)
   } catch (err) {
     alert((err as Error).message)
@@ -1842,11 +1854,11 @@ function renderExports() {
   const host = $('#exports')
   if (!p) { host.innerHTML = ''; return }
   const items = [
-    { id: 'ifc', ico: 'building', title: 'IFC (SketchUp Pro, BIM)', text: 'Murs, portes et fenêtres reconnus comme tels. Dans SketchUp Pro : Fichier > Importer > IFC.' },
+    { id: 'ifc', ico: 'building', title: 'IFC (SketchUp Pro, BIM)', text: 'Murs, portes, fenêtres, sols et pièces (nom, surface, hauteur) reconnus comme tels. Sols de 20 cm par convention : le scan ne mesure pas leur épaisseur. Dans SketchUp Pro : Fichier > Importer > IFC.' },
     { id: 'obj', ico: 'cube', title: 'OBJ (SketchUp, Blender)', text: 'Modèle 3D simple en volumes. Dans SketchUp : Fichier > Importer > OBJ.' },
     { id: 'dxf', ico: 'compass', title: 'DXF (plan 2D)', text: 'Plan coté par calques (murs, ouvertures, électricité, plomberie). AutoCAD, LibreCAD, SketchUp Pro.' },
 
-    { id: 'json', ico: 'save', title: 'Sauvegarde du projet', text: 'Fichier .bat3d.json avec le scan et vos calques, à réimporter plus tard.' },
+    { id: 'json', ico: 'save', title: 'Sauvegarde du projet', text: 'Fichier .bat3d.json complet : plan, calques, photos, objets scannés et maillage LiDAR. À réimporter ici ou sur un autre appareil.' },
   ]
   const opt = (id: string, label: string, on = true) => `<label class="chk"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`
   host.innerHTML = `<h2>Plans à l'échelle</h2>
@@ -1876,10 +1888,38 @@ function renderExports() {
         case 'ifc': download(`${n}.ifc`, exportIFC(p)); break
         case 'obj': download(`${n}.obj`, exportOBJ(p)); break
         case 'dxf': download(`${n}.dxf`, exportDXF(p), 'application/dxf'); break
-        case 'json': download(`${n}.bat3d.json`, JSON.stringify(p, null, 2), 'application/json'); break
+        case 'json': saveBackup(p, b); break
       }
     }),
   )
+}
+
+/** Télécharge la sauvegarde complète et dit sous le bouton ce qu'elle contient et ce qui lui manque. */
+async function saveBackup(p: Project, b: HTMLButtonElement) {
+  const was = b.innerHTML, card = b.closest('.card')!
+  card.querySelector('.save-note')?.remove()
+  b.disabled = true
+  b.textContent = 'Préparation…'
+  const note = document.createElement('div')
+  note.className = 'save-note'
+  note.setAttribute('role', 'status')
+  try {
+    const { json, joined, missing } = await makeBackup(p)
+    const blob = new Blob([json], { type: 'application/json' })
+    download(`${safeName(p)}.bat3d.json`, blob)
+    const mo = blob.size / 1e6, size = mo < 0.1 ? `${Math.ceil(blob.size / 1e3)}\u00a0ko` : `${mo.toFixed(1).replace('.', ',')}\u00a0Mo`
+    if (isEmpty(missing)) note.innerHTML = `${ic('check', 16)}<span>Sauvegarde complète (${size})${isEmpty(joined) ? '' : `, avec ${esc(assetsText(joined))}`}.</span>`
+    else {
+      note.classList.add('warn')
+      note.innerHTML = `${ic('alert', 16)}<span>Sauvegarde incomplète (${size}). Absent de cet appareil : ${esc(assetsText(missing, p))}. ${cloud.user ? 'Refaites-la depuis l’appareil d’origine.' : 'Connectez-vous à votre compte ou refaites-la depuis l’appareil d’origine.'}</span>`
+    }
+  } catch (e) {
+    note.classList.add('warn')
+    note.innerHTML = `${ic('alert', 16)}<span>Sauvegarde impossible : ${esc((e as Error).message)}</span>`
+  }
+  b.disabled = false
+  b.innerHTML = was
+  card.append(note)
 }
 
 // ---------- Démarrage ----------
