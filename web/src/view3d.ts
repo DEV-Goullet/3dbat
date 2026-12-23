@@ -851,6 +851,8 @@ export class Viewer3D {
   onAdd: (id: string) => void = () => {}
   onPhotoPick: (id: string) => void = () => {}
   onRoomPick: (roomId: string | null) => void = () => {}
+  /** sol touché, sans rien devant : la pièce entière */
+  onFloorPick: (roomId: string) => void = () => {}
   private pickPhoto(cx: number, cy: number): string | null {
     const g = this.content?.getObjectByName('photos')
     if (!g || !g.visible || !g.children.length) return null
@@ -1402,6 +1404,7 @@ export class Viewer3D {
       const wall = hit?.kind === 'wall' ? hit.id : null
       this.highlight(wall)
       this.onWallPick(wall, hit?.at)
+      if (hit?.kind === 'room' && !this.dims) this.onFloorPick(hit.id)
     })
   }
 
