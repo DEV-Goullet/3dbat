@@ -69,6 +69,8 @@ struct RoomData: Codable, Identifiable, Hashable {
     var openings: [SurfaceData]
     var floors: [SurfaceData]
     var objects: [ObjectData]
+    /// Date du scan, pour que la WebApp reconnaisse une pièce ajoutée ou refaite après coup
+    var scannedAt: Date? = nil
 }
 
 struct SurfaceData: Codable, Identifiable, Hashable {
