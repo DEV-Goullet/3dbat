@@ -417,6 +417,45 @@ export function addWall(p: Project, a: P2, b: P2): string[] {
   })
 }
 
+/**
+ * Copie d'un mur, parallèle et dans la même pièce : même hauteur, même composition, mêmes ouvertures.
+ * La copie d'un mur extérieur est une cloison pleine. Rend null si la pièce n'a pas la place.
+ */
+export function duplicateWall(p: Project, id: string): string | null {
+  const f = frame(p, id), poly = f && roomPoly(p.rooms[f.i])
+  if (!f || !poly) return null
+  const r = p.rooms[f.i], ext = !f.w.free && !facing(p, f, 0, f.L).length
+  const near = wallFrames(p).filter((k) => k.i === f.i && Math.abs(cross(k.u, f.u)) < 0.1)
+  // à 60 cm, puis 120… en sautant la place d'une copie précédente ; plus près dans une petite pièce
+  const spots = [...[1, 2, 3, 4, 5, 6].map((k) => k * 0.6), 0.4, 0.3].flatMap((d) => (f.w.free ? [-d, d] : [-d])).filter((d) => {
+    const m = add(add(f.a, f.u, f.L / 2), f.n, d)
+    return pointInPoly(m, poly) && near.every((k) => { const s = dot(sub(m, k.a), k.u); return s < 0 || s > k.L || Math.abs(dot(sub(m, k.a), k.n)) > 0.24 })
+  })
+  if (!spots.length) return null
+  const a = add(f.a, f.n, spots[0]), b = add(f.b, f.n, spots[0]), h = f.w.height, y = f.w.transform[13] - h / 2
+  // la partie qui tient dans la pièce, celle du milieu
+  const made = new Set(addWall(p, a, b)), parts = wallFrames(p).filter((k) => made.has(k.w.id))
+  const main = parts.filter((k) => k.i === f.i).sort((x, z) => z.L - x.L)[0]
+  for (const q of p.rooms) q.walls = q.walls.filter((w) => !made.has(w.id) || w.id === main?.w.id)
+  if (!main) return null
+  const w = main.w, off = spots[0]
+  w.height = h; w.transform[13] = y + h / 2
+  if (p.wallThickness?.[id] != null) p.wallThickness[w.id] = p.wallThickness[id]
+  // la composition est la même ; les défauts relevés et les notes restent au mur d'origine
+  const info = p.wallInfo?.[id]
+  if (info) p.wallInfo![w.id] = JSON.parse(JSON.stringify({ layers: info.layers, bearing: 'no' }))
+  if (!ext) for (const { o, s } of opsOn(r, f)) {
+    const q = add(add(f.a, f.u, s), f.n, off), k = dot(sub(q, main.a), main.u)
+    if (k - o.width / 2 < 0.02 || k + o.width / 2 > main.L - 0.02) continue
+    const c: Surface = { ...o, id: crypto.randomUUID(), parentId: w.id, transform: [...o.transform] }
+    c.transform[12] = q.x; c.transform[14] = q.z
+    r[KINDS.find((x) => r[x].includes(o))!].push(c)
+    const props = p.openingProps?.[o.id]
+    if (props) { p.openingProps![c.id] = { ...props }; delete p.openingProps![c.id].outside }
+  }
+  return w.id
+}
+
 /** Cloison perpendiculaire partant du mur, à l'abscisse s, vers l'intérieur de la pièce. */
 export function addAcross(p: Project, wallId: string, s: number): string | null {
   const f = frame(p, wallId)

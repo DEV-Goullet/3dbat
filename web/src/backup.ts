@@ -8,7 +8,7 @@ import { encodeMesh, loadMesh, stashMesh } from './mesh'
 
 export interface Assets { photos: string[]; objects: string[]; mesh: boolean }
 
-const photoName = (p: Project, id: string) => p.photos?.find((x) => x.id === id)?.caption?.trim() || 'sans légende'
+const photoName = (p: Project, id: string) => p.photos?.find((x) => x.id === id)?.caption?.trim() ?? ''
 const objectName = (p: Project, id: string) => p.objects?.find((x) => x.id === id)?.name || 'Objet'
 /** Les objets de la démo sont livrés avec l'application. */
 const builtIn = (id: string) => id.startsWith('demo-')
@@ -19,7 +19,7 @@ const named = (names: string[]) => { const s = names.slice(0, 3).map((n) => `«\
 
 /** « 2 photos, 1 modèle d'objet et le maillage LiDAR », ou une chaîne vide. */
 export function assetsText(a: Assets, p?: Project): string {
-  const names = (ids: string[], of: (p: Project, id: string) => string) => (p && ids.length ? ` (${named(ids.map((id) => of(p, id)))})` : '')
+  const names = (ids: string[], of: (p: Project, id: string) => string) => { const l = p ? ids.map((id) => of(p, id)).filter(Boolean) : []; return l.length ? ` (${named(l)})` : '' }
   return list([
     a.photos.length ? plural(a.photos.length, 'photo', 'photos') + names(a.photos, photoName) : '',
     a.objects.length ? plural(a.objects.length, 'modèle d’objet', 'modèles d’objets') + names(a.objects, objectName) : '',

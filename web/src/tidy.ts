@@ -9,11 +9,11 @@ import { add, applyWall, connect, cross, dot, nextReach, opsOn, setWall, STILL, 
 
 const KINDS = ['doors', 'windows', 'openings'] as const
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v))
-const ringOf = (P: number[][]): Ring => P.map((v) => [v[0], v[2]])
-const areaOf = (r: Ring) => polygonArea(r.map((v) => [v[0], 0, v[1]]))
-const total = (m: MultiPolygon) => m.reduce((s, q) => s + areaOf(q[0]) - q.slice(1).reduce((a, h) => a + areaOf(h), 0), 0)
+export const ringOf = (P: number[][]): Ring => P.map((v) => [v[0], v[2]])
+export const areaOf = (r: Ring) => polygonArea(r.map((v) => [v[0], 0, v[1]]))
+export const total = (m: MultiPolygon) => m.reduce((s, q) => s + areaOf(q[0]) - q.slice(1).reduce((a, h) => a + areaOf(h), 0), 0)
 /** Opération sur des contours, au dixième de millimètre ; en cas de contours presque confondus, un second essai les décale d'un rien. */
-function op(k: 'intersection' | 'difference', a: Ring, ...b: Ring[]): MultiPolygon {
+export function op(k: 'intersection' | 'difference' | 'union', a: Ring, ...b: Ring[]): MultiPolygon {
   for (const j of [0, 1, 2, 3]) {
     const put = (r: Ring, n: number): [Ring] => [r.map(([x, z]) => [Math.round(x * 1e4) / 1e4 + j * n * 1.7e-5, Math.round(z * 1e4) / 1e4 + j * n * 2.3e-5])]
     try { return clip[k](put(a, 0), ...b.map((r, i) => put(r, i + 1))) } catch { /* essai suivant */ }
