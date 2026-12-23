@@ -2,8 +2,9 @@ import { eqDef } from './types'
 import { drainIssues, drainRuns, hasColumn, isManifold, isWallOut, manifoldIssues, outsOf } from './plumbing'
 import type { Project, Room, Network, Equipment } from './types'
 import { defaultSettings, netDef } from './types'
+import { openingTwins } from './edit'
 import { polygonArea, polylineLength, ceilingHeight } from './geometry'
-import { claustraOf, wallPieces } from './arch'
+import { at, CIRCULATION, claustraOf, doorIntoInside, pointInPoly, roomPoly, wallPieces } from './arch'
 
 export interface RoomMetrics {
   floorArea: number | null
@@ -176,7 +177,43 @@ export { netDef }
 
 export interface JoineryRow { ref: string; kind: string; room: string; w: number; h: number; sill: number; where: string }
 
+export interface DoorLead { outside: boolean; /** ce qui l'a fait reconnaître */ why: string }
+
+/**
+ * Où mène chaque porte : l'extérieur (ou le palier), ou une autre pièce, même si elle n'a pas été scannée.
+ * Un scan partiel laisse des portes intérieures sur le bord du plan : elles ne donnent pas pour autant dehors.
+ */
+export function doorLeads(p: Project): Map<string, DoorLead> {
+  const out = new Map<string, DoorLead>(), polys = p.rooms.map(roomPoly)
+  const open = new Map<number, { id: string; w: number; far: number }[]>()
+  let cx = 0, cz = 0, n = 0
+  for (const pl of polys) for (const q of pl ?? []) { cx += q[0]; cz += q[2]; n++ }
+  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+    const id = sg.op?.id
+    if (!id || sg.kind !== 'door' || sg.dup || out.has(id)) continue
+    const own = p.openingProps?.[id]?.outside, w = sg.op!.surf.width, mid = (sg.s0 + sg.s1) / 2, hall = CIRCULATION.test(p.rooms[pc.roomIdx]?.name ?? '')
+    if (own !== undefined) out.set(id, { outside: own, why: 'Choisi par vous.' })
+    else if (!pc.ext) out.set(id, { outside: false, why: 'Entre deux pièces.' })
+    else if ([0.3, 0.6, 0.9].some((d) => { const q = at(pc, mid, pc.off1 + d); return polys.some((pl, k) => k !== pc.roomIdx && pl && pointInPoly(q, pl)) })) out.set(id, { outside: false, why: 'Une pièce se trouve juste derrière.' })
+    else if (w < 0.78) out.set(id, { outside: false, why: `Porte intérieure supposée : ${Math.round(w * 100)} cm, c'est étroit pour une entrée.` })
+    else if (hall && !doorIntoInside(p, sg.op!, pc)) out.set(id, { outside: false, why: "Porte intérieure supposée : elle s'ouvre vers une pièce non scannée." })
+    else {
+      const c = at(pc, mid, 0)
+      out.set(id, { outside: true, why: '' })
+      if (hall) open.set(pc.roomIdx, [...(open.get(pc.roomIdx) ?? []), { id, w, far: Math.hypot(c.x - cx / n, c.z - cz / n) }])
+    }
+  }
+  // une entrée ou un couloir n'a qu'une porte d'entrée : la plus large, à largeur égale la plus loin du centre
+  for (const [k, l] of open) {
+    const r = p.rooms[k], known = [...out].some(([id, d]) => d.outside && p.openingProps?.[id]?.outside && r.doors.some((o) => o.id === id))
+    const wide = Math.max(...l.map((d) => d.w)), first = known ? undefined : l.filter((d) => d.w > wide - 0.03).sort((a, b) => b.far - a.far)[0]
+    for (const d of l) if (d !== first) out.set(d.id, { outside: false, why: "Porte intérieure supposée : une autre porte de cette pièce est l'entrée." })
+  }
+  return out
+}
+
 export function joinery(p: Project): JoineryRow[] {
+  const leads = doorLeads(p)
   const seen = new Set<string>()
   const rows: JoineryRow[] = []
   const count: Record<string, number> = { door: 0, window: 0, opening: 0 }
@@ -191,15 +228,16 @@ export function joinery(p: Project): JoineryRow[] {
       kind: k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : claustraOf(p, sg.op.id) ? `Claustra (${claustraOf(p, sg.op.id)!.posts} poteaux bois)` : 'Baie libre',
       room: room?.name ?? '',
       w: sg.s1 - sg.s0, h: sg.op.y1 - sg.op.y0, sill: Math.max(0, sg.op.y0),
-      where: (p.openingProps?.[sg.op.id]?.outside ?? pc.ext) ? 'extérieur' : 'cloison',
+      where: (leads.get(sg.op.id)?.outside ?? pc.ext) ? 'extérieur' : 'cloison',
     })
   }
   return rows
 }
 
-/** La porte donne-t-elle sur l'extérieur ou le palier : choix de la fiche, sinon d'après son mur. */
-export function givesOutside(p: Project, id: string): boolean {
-  return p.openingProps?.[id]?.outside ?? wallPieces(p).some((pc) => pc.ext && pc.segs.some((g) => g.op?.id === id))
+/** Où mène cette porte ; la copie scannée depuis la pièce voisine donne la même réponse. */
+export function doorLead(p: Project, id: string): DoorLead {
+  const all = doorLeads(p)
+  return all.get(id) ?? openingTwins(p, id).map((t) => all.get(t)).find((x) => !!x) ?? { outside: false, why: '' }
 }
 
 export function structureBom(p: Project): BomLine[] {

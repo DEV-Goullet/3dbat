@@ -864,6 +864,8 @@ export class Viewer3D {
   /** Vue double : un clic sélectionne n'importe quel élément, et la sélection est tenue par le plan. */
   linked = false
   onPick: (id: string | null) => void = () => {}
+  /** éléments superposés au dernier point touché en vue liée au plan */
+  stack: string[] = []
   private hiId: string | null = null
   private hiSaved = new Map<THREE.Mesh | THREE.Sprite, THREE.Material | THREE.Material[]>()
   private hiGroup: THREE.Group | null = null
@@ -1604,6 +1606,7 @@ export class Viewer3D {
       if (g) for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
     }
     const list = [...new Set([...solid, ...this.pickOpenings(cx, cy).map((o) => o.id), ...ghost])]
+    this.stack = list
     const view = this.viewKey()
     const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < 6
     this.lastPick = { x: cx, y: cy, view }
