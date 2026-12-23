@@ -9,6 +9,7 @@ import { addOpening } from '../src/edit'
 import { removeWall, strayWalls } from '../src/build'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls } from '../src/tidy'
 import { carried, dragWall, nextReach, connect, wallTarget } from '../src/walls'
+import { validateProject } from '../src/store'
 import { tangled } from './tangled'
 
 const near = (a: number, b: number, tol = 1e-6, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
@@ -130,4 +131,11 @@ test('« Raccorder » ne traverse pas un passage', () => {
   if (w) removeWall(p, 'S-bas')
   s.walls.push({ ...makeSurface('wall', { x: 5, z: 4 }, { x: 3, z: 4 }, 2.6), id: 'bas-1' }, { ...makeSurface('wall', { x: 2, z: 4 }, { x: 0, z: 4 }, 2.6), id: 'bas-2' })
   assert.equal(nextReach(p, T(p, 'bas-1'), 1), null); assert.equal(nextReach(p, T(p, 'bas-2'), 0), null)
+})
+
+test('ouverture d’un plan : une niche de 3 cm de haut disparaît des métrés, une vraie petite niche reste', () => {
+  const n = (id: string, w: number, h: number, d: number) => ({ id, wallId: 'S-gauche', s: 1.5, w, h, b: 0.8, d })
+  const p = validateProject({ ...tangled(), niches: [n('ratée', 0.51, 0.03, 0.03), n('mince', 0.05, 0.05, 0.02), n('vraie', 0.6, 0.4, 0.15)] })
+  assert.deepEqual(p.niches!.map((x) => x.id), ['mince', 'vraie'])
+  assert.deepEqual(validateProject(tangled()).niches, tangled().niches)
 })

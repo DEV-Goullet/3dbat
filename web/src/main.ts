@@ -3,7 +3,7 @@ import './style.css'
 import { ic, hydrateIcons } from './icons'
 import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings, unconnectedNetworks } from './types'
-import { loadProjects, saveProjects, validateProject } from './store'
+import { dropSpecks, loadProjects, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
 import { sectionDims, setSection, sideNames } from './planedit'
 import { PlanEditor } from './plan'
@@ -138,6 +138,7 @@ async function syncAll() {
     for (const r of remote) {
       const i = projects.findIndex((x) => x.id === r.id)
       ensureFurniture(r)
+      dropSpecks(r)
       if (upgradeDemo(r)) r.updatedAt = new Date().toISOString()
       if (i < 0) projects.push(r)
       else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) {
