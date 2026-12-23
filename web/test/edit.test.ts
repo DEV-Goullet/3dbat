@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import type { Project, Room } from '../src/types'
 import { makeSurface, endpoints } from '../src/geometry'
 import { wallPieces } from '../src/arch'
-import { givesOutside, joinery, roomMetrics } from '../src/metres'
-import { autoSections } from '../src/drawing'
-import { OpenDrag, rankHits, SectionDrag, sectionDims, setSection, sideNames, type Hit } from '../src/planedit'
+import { doorLead, joinery, roomMetrics } from '../src/metres'
+import { autoSections, duplicateSection, straightenSection } from '../src/drawing'
+import { OpenDrag, rankHits, sectionSkew, SectionDrag, sectionDims, setSection, sideNames, type Hit } from '../src/planedit'
 import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicate, duplicateNear, editTarget, handlesOf, moveToWall, noRoomFor, openingTwins, removeElement, setDim, setKind, surfaceOf, type Handle } from '../src/edit'
 
 const near = (a: number, b: number, tol = 1e-6, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
@@ -237,7 +237,7 @@ test('ajouter une porte : refusée sous 60 cm libres, avec la place qui reste', 
 test('porte : intérieure ou extérieure au choix dans les métrés', () => {
   const p = flat(), id = addOpening(p, 'A2', 2, 'door')!
   const where = () => joinery(p).find((r) => r.kind === 'Porte' && Math.abs(r.w - 0.83) < 1e-6)!.where
-  assert.equal(where(), 'extérieur'); assert.ok(givesOutside(p, id))
+  assert.equal(where(), 'extérieur'); assert.ok(doorLead(p, id).outside)
   p.openingProps = { [id]: { outside: false } }
   assert.equal(where(), 'cloison')
 })
@@ -246,4 +246,49 @@ for (const deg of [0, 33]) test(`coupe automatique : elle ne longe aucun mur, lo
   const p = flat(deg), b = autoSections(p).find((s) => s.name === 'B')!, w = wallPieces(p).find((pc) => pc.wallId === 'A1')!
   const u = w.u, d = (q: { x: number; z: number }) => (q.x - w.a.x) * w.n.x + (q.z - w.a.z) * w.n.z
   if (Math.abs((b.b.x - b.a.x) * u.x + (b.b.z - b.a.z) * u.z) > 1) assert.ok(d(b.a) < w.off0 - 0.02 || d(b.a) > w.off1 + 0.02, `${d(b.a)}`)
+})
+test('portes : un scan partiel ne compte qu’une porte d’entrée', () => {
+  const p = flat(); p.rooms[0].name = 'Entrée'; p.rooms[0].doors = []; p.rooms[1].doors = []; p.rooms[0].windows = []
+  const [a, b, c] = [addOpening(p, 'A2', 1, 'door')!, addOpening(p, 'A2', 3, 'door')!, addOpening(p, 'A3', 1.5, 'door')!]
+  const out = () => [a, b, c].filter((id) => doorLead(p, id).outside)
+  assert.equal(out().length, 1)
+  // une porte qui s'ouvre vers l'extérieur du plan mène à une pièce non scannée
+  p.openingProps = { [a]: { out: true }, [b]: { out: true } }
+  assert.deepEqual(out(), [c])
+  // le choix de la fiche l'emporte, et les autres suivent
+  p.openingProps = { [a]: { outside: true } }
+  assert.deepEqual(out(), [a])
+  // une pièce scannée un peu plus loin, sans mur commun
+  p.openingProps = {}
+  p.rooms.push(room('C', [[-3, 0], [-0.9, 0], [-0.9, 3], [-3, 3]]))
+  assert.ok(!doorLead(p, c).outside); assert.match(doorLead(p, c).why, /derrière/)
+})
+for (const deg of [0, 33]) test(`ouverture : elle glisse sur tout son mur, au-delà de la partie commune, ${deg}°`, () => {
+  // la pièce B ne longe que la moitié du mur A1
+  const t = (deg * Math.PI) / 180, R = (x: number, z: number): XZ => [x * Math.cos(t) - z * Math.sin(t), x * Math.sin(t) + z * Math.cos(t)]
+  const p = flat(deg); p.rooms[0].doors = []; p.rooms[1] = room('B', [R(4.1, 0), R(8.1, 0), R(8.1, 1.5), R(4.1, 1.5)])
+  const id = addOpening(p, 'A1', 0.75, 'opening', 2)!
+  const e = editTarget(p, id)!
+  near(e.lim.s1 - e.lim.s0, 3, 0.02)
+  const w = e.rect.s1 - e.rect.s0, r = dragRect(e, 'move', e.pc.u.x * (R(0, 1)[0] - R(0, 0)[0]) + e.pc.u.z * (R(0, 1)[1] - R(0, 0)[1]) > 0 ? 1.4 : -1.4, 0, 0, 0.001)
+  assert.equal(r.limit, null)
+  applyRect(p, e, r.rect)
+  const f = editTarget(p, id)!
+  near(f.rect.s1 - f.rect.s0, w, 1e-6)
+})
+for (const deg of [0, 33]) test(`coupes : copie parallèle, écart signalé puis redressé, ${deg}°`, () => {
+  const p = flat(deg); p.sections = autoSections(p)
+  for (const s of p.sections) near(sectionSkew(p, s), 0)
+  const ref = JSON.parse(JSON.stringify(p.sections)) as typeof p.sections, c = duplicateSection(p, p.sections[0].id)!
+  assert.equal(c.name, 'C'); assert.ok(Math.abs(sectionDims(p, c).pos - sectionDims(p, ref[0]).pos) > 0.25); near(sectionDims(p, c).angle, sectionDims(p, ref[0]).angle, 1e-6)
+  for (const [i, s] of p.sections.slice(0, 6).entries()) {
+    setSection(p, s, 'angle', sectionDims(p, s).angle + 20)
+    assert.ok(Math.abs(sectionSkew(p, s) - 20) < 0.01)
+    straightenSection(p, s)
+    near(sectionSkew(p, s), 0)
+    // une façade retrouve sa place, une coupe garde son sens
+    const o = ref[i], d = (q: typeof o) => { const L = Math.hypot(q.b.x - q.a.x, q.b.z - q.a.z); return [(q.b.x - q.a.x) / L, (q.b.z - q.a.z) / L] }
+    near(d(s)[0], d(o)[0], 1e-6); near(d(s)[1], d(o)[1], 1e-6)
+    if (s.kind === 'facade') for (const k of ['a', 'b'] as const) { near(s[k].x, o[k].x, 1e-6); near(s[k].z, o[k].z, 1e-6) }
+  }
 })

@@ -139,7 +139,7 @@ main { flex: 1; position: relative; min-height: 0; }
 .plan-wrap .inspector .ins-chev { display: inline-block; margin-left: auto; font-size: 12px; color: var(--ink-3); transition: transform .2s; }
 .plan-wrap .inspector.folded .ins-chev { transform: rotate(180deg); }
 .plan-wrap .inspector.folded { overflow: hidden; padding-bottom: 8px; }
-.plan-wrap .inspector.folded > :not(h4):not(.ins-close):not(.ins-acts):not(.wmode) { display: none; }
+.plan-wrap .inspector.folded > :not(h4):not(.ins-close):not(.ins-acts):not(.wmode):not(.ins-stack) { display: none; }
 .plan-wrap .inspector.folded h4 { margin-bottom: 4px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .grid2 label { margin: 6px 0 !important; }
@@ -933,3 +933,13 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
   .e3d-pad .keys button, .e3d-pad > button { min-height: 42px; }
 }
 @media (max-width: 760px) { .w3d .parts { display: grid; grid-template-columns: 1fr 1fr; } }
+.ins-stack { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
+.ins-stack > span { flex: 1 0 100%; font-size: 12px; font-weight: 550; color: var(--ink-3); }
+.ins-stack .chip { flex: none; max-width: 100%; min-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .ins-stack .chip { min-height: 38px; padding: 0 12px; font-size: 13px; } }
+.plan-wrap .inspector.folded > .ins-stack { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-bottom: 6px; }
+.plan-wrap .inspector.folded > .ins-stack::-webkit-scrollbar { display: none; }
+.plan-wrap .inspector.folded > .ins-stack > span { display: none; }
+.skew { display: flex; gap: 6px; align-items: flex-start; color: var(--cu-600) !important; }
+.skew .ic { flex: none; margin-top: 1px; }
+.skew-note { margin: 0 0 12px; }
