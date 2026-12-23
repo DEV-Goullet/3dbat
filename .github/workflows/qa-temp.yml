@@ -9,15 +9,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {n: tel, device: "iPhone 17 Pro", os: macos-26}
-          - {n: tel15, device: "iPhone 16 Pro", os: macos-15}
-          - {n: pad, device: "iPad Pro 11-inch (M4)", os: macos-15}
+          - {n: tel, device: "iPhone 1[67] Pro ", os: xcode-27}
+          - {n: tel2, device: "iPhone 1[67] Pro ", os: macos-26-intel}
+          - {n: pad, device: "iPad Pro 11-inch", os: macos-26}
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen || brew install xcodegen
       - run: |
           cd ios/QA && xcodegen generate
-          U=$(xcrun simctl create d "${{ matrix.device }}"); xcrun simctl bootstatus $U -b >/dev/null
+          T=$(xcrun simctl list devicetypes | grep -E "^${{ matrix.device }}" | tail -1 | sed -E "s/.*\((com[^)]*)\).*/\1/"); echo "$T"; U=$(xcrun simctl create d "$T"); xcrun simctl bootstatus $U -b >/dev/null
           set +e
           xcodebuild test -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build -resultBundlePath r.xcresult 2>&1 | grep -E "error: |BUILD|TEST|passed|failed"
           R=${PIPESTATUS[0]}
@@ -35,7 +35,7 @@ jobs:
   app:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    strategy: {fail-fast: false, matrix: {os: [macos-15-intel, macos-26]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-15-intel, macos-26-intel]}}
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen || brew install xcodegen
