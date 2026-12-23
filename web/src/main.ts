@@ -102,8 +102,8 @@ function restore(s: string) {
   renderTools()
 }
 
-function undo() { const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
-function redo() { const p = current(); if (!p || !redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()!) }
+function undo() { editor.settle(); const p = current(); if (!p || !undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()!) }
+function redo() { editor.settle(); const p = current(); if (!p || !redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()!) }
 function updateUndoButtons() {
   const u = document.getElementById('undoBtn') as HTMLButtonElement | null, r = document.getElementById('redoBtn') as HTMLButtonElement | null
   if (u) u.disabled = !undoStack.length
@@ -718,6 +718,7 @@ const techHooks: Eq3DHooks = {
   live: () => { if (tab === 'split') editor.render() },
   close: () => { editor.select(null); syncEdit() },
   remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
+  duplicate: (id) => { editor.select(id); editor.duplicateSelected(); refresh3d() },
   undo: () => undo(), redo: () => redo(),
   history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
 }
@@ -1359,7 +1360,8 @@ function renderInspector() {
       ${issues.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
       ${hasHeight(eq) ? `<label>Hauteur depuis le sol (cm) <input id="eH" type="number" inputmode="numeric" min="${wall || hub ? 5 : 0}" max="${cm(ceilingOver(p, eq))}" value="${cmR(eq.h)}"></label>` : ''}
       <label>Repère <input id="insL" value="${esc(eq.label ?? '')}" placeholder="ex. cuisine plan de travail"></label>
-      <button id="insDel" class="danger">Supprimer</button>`
+      <div class="row"><button id="oDup" title="Dupliquer (Ctrl+D)">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>`
+    $('#oDup').onclick = () => editor.duplicateSelected()
     const tap = (sel: string, fn: () => void) => { const b = host.querySelector<HTMLElement>(sel); if (b) b.onclick = () => { fn(); persist(); editor.render(); renderInspector() } }
     tap('#eFloor', () => setMount(p, eq, 'floor'))
     tap('#eWall', () => { if (!setMount(p, eq, 'wall')) toast("Dessinez d'abord une pièce : il n'y a pas encore de mur.", null, 'wall', 5000) })
@@ -1381,7 +1383,8 @@ function renderInspector() {
       <label>Points du tracé</label><div class="grid2"><button id="nAdd" title="Ajouter un point au milieu du tronçon">${ic('plus', 15)}Ajouter</button><button id="nCut" title="Retirer le point choisi sur le plan"${editor.vertex === null || net.points.length < 3 ? ' disabled' : ''}>${ic('x', 15)}Retirer</button></div>
       <p class="note">Sur le plan, tirez un rond pour déplacer un point, un trait pour décaler le tronçon.</p>
       ${checks.map((c) => `<div class="check ${c.level}">${esc(c.text)}</div>`).join('')}
-      <button id="insDel" class="danger">Supprimer le tracé</button>`
+      <div class="row"><button id="oDup" title="Dupliquer le tracé (Ctrl+D)">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger" title="Supprimer le tracé">Supprimer</button></div>`
+    $('#oDup').onclick = () => editor.duplicateSelected()
     typed('#nH', (v) => setRunHeight(p, net, v === null ? null : v / 100))
     $('#nAdd').onclick = () => { editor.vertex = addPoint(net, editor.vertex === null ? -1 : Math.min(editor.vertex, net.points.length - 2)); persist(); editor.render(); renderInspector() }
     $('#nCut').onclick = () => { if (editor.vertex !== null && removePoint(p, net, editor.vertex)) { editor.vertex = null; persist(); editor.render(); renderInspector() } }

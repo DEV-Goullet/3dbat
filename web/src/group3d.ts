@@ -2,11 +2,11 @@
 import * as THREE from 'three'
 import type { Project } from './types'
 import type { Viewer3D } from './view3d'
-import type { Eq3DHooks } from './eq3d'
+import { isCopy, type Eq3DHooks } from './eq3d'
 import { canTurn, groupKind, groupBox, GroupMove, groupNames } from './group'
 import { ic } from './icons'
 
-export interface Group3DHooks extends Omit<Eq3DHooks, 'remove'> {
+export interface Group3DHooks extends Omit<Eq3DHooks, 'remove' | 'duplicate'> {
   remove(): void
   duplicate(): void
   turn(): void
@@ -182,6 +182,7 @@ export class Group3D {
     const eat = () => { e.preventDefault(); e.stopImmediatePropagation() }
     if (e.key === 'Escape') { eat(); if (this.drag) this.cancel(); else this.on.close() }
     else if (!this.drag && this.ids.length && (e.key === 'Delete' || e.key === 'Backspace')) { eat(); this.on.remove() }
+    else if (!this.drag && this.ids.length && isCopy(e)) { eat(); this.on.duplicate() }
   }
 
   place() {

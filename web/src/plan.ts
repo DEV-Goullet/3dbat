@@ -1,17 +1,17 @@
 import type { Project, LayerKind, Equipment, Network, Room, Furniture } from './types'
 import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
-import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
+import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, frameAt, growManifold, isManifold, placeEquipment, placeOf, plumbGlyph, WALL_OUT_H } from './plumbing'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { duplicateSection, planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { furnCorners, isOval, isRound, newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
-import { addNiche, addOpening, duplicateNear, noRoomFor, editTarget, removeElement, surfaceOf } from './edit'
-import { OpenDrag, rankHits, SectionDrag, sectionDims, sectionName, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
+import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicateNear, noRoomFor, editTarget, removeElement, surfaceOf } from './edit'
+import { OpenDrag, rankHits, setSection, sideNames, SectionDrag, sectionDims, sectionName, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
 import { at, nearestWall, roomLabelPoint, roomPoly, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
-import { duplicateGroup, groupBox, groupKind, GroupMove, inBand, removeGroup, turnGroup } from './group'
+import { duplicateGroup, duplicateOne, groupBox, groupKind, GroupMove, inBand, removeGroup, turnGroup } from './group'
 import { RoomMove, roomPivot } from './rooms'
 import { addPoint, dragPoint, dragSegment, grab, legs, nearestSeg, removePoint, resetRoute, settle, type Grab } from './route'
 
@@ -27,6 +27,10 @@ export type Tool =
   | { kind: 'measure' }
   | { kind: 'niche' }
   | { kind: 'photo'; id: string }
+
+/** Déplacement demandé depuis le départ ; rend celui obtenu, et ce qu'on en dit. */
+type KeyMove = (x: number, z: number) => { x: number; z: number; text: string; stop?: boolean }
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 
 /** Poignées du meuble sur le plan : côtés gauche et droit, dos, devant, rotation. */
 type FurnKnob = 's0' | 's1' | 't0' | 't1' | 'r'
@@ -84,10 +88,12 @@ export class PlanEditor {
   private slide: { g: OpenDrag | SectionDrag; from: P2 } | null = null
   /** toucher en cours : tant que le doigt ne bouge pas, le relever peut choisir un autre élément au même endroit */
   private tap: { x: number; y: number; next: string | null; again: boolean } | null = null
-  /** toucher ou geste sur un groupe : le déplacer, tracer un cadre, ou déplacer la vue */
   /** pièce entière tirée par sa croix ou sa flèche */
   private room: { g: RoomMove; turn: boolean; from: P2; text: string; moved: boolean } | null = null
+  /** toucher ou geste sur un groupe : le déplacer, tracer un cadre, ou déplacer la vue */
   private press: { x: number; y: number; from: P2; at: P2; kind: 'move' | 'band' | 'pan'; moved: boolean; tap: () => void; add: string | null; g: GroupMove | null; text: string } | null = null
+  /** déplacement aux flèches, du premier appui jusqu'à ce que la touche soit relevée */
+  private keys: { on: string; x: number; z: number; go: KeyMove; at: () => P2 | null; text: string; stop: boolean } | null = null
   /** éléments superposés au dernier point touché, dans l'ordre où ils sont proposés ; vide après un déplacement */
   stack: string[] = []
   private lastTap: { x: number; y: number; at: number } | null = null
@@ -115,6 +121,14 @@ export class PlanEditor {
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
+      const arrow = ARROWS[e.key]
+      if (arrow && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !document.querySelector('.ne-back')) {
+        const m = e.shiftKey ? 0.1 : 0.01
+        if (this.nudge(arrow[0] * m, arrow[1] * m)) e.preventDefault()
+        return
+      }
+      if (e.key === 'Escape' && this.keys) { this.keys.go(0, 0); this.keys = null; this.render(); this.onDrag(); return }
+      if (e.key !== 'Shift') this.settle()
       if (e.key === 'Escape' && (this.wall || this.slide)) { this.dropWall(); this.dropSlide(); return }
       if (e.key === 'Escape' && this.press?.moved) { this.dropPress(); return }
       if (e.key === 'Escape' && this.size) { this.dropSize(); return }
@@ -132,6 +146,8 @@ export class PlanEditor {
       if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey) this.rotateSelected(e.shiftKey ? 15 : 90)
       if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.duplicateSelected() }
     })
+    window.addEventListener('keyup', (e) => { if (ARROWS[e.key]) this.settle() })
+    window.addEventListener('blur', () => this.settle())
     new ResizeObserver(() => this.render()).observe(host)
   }
 
@@ -213,6 +229,7 @@ export class PlanEditor {
   }
 
   private down(e: PointerEvent) {
+    this.settle()
     const p = this.project()
     if (!p) return
     if (e.pointerType === 'touch') {
@@ -449,6 +466,111 @@ export class PlanEditor {
     const again = !!t && Math.hypot(t.x - e.clientX, t.y - e.clientY) < r && Date.now() - t.at > 250
     const next = i < 0 ? null : again ? hits[(i + 1) % hits.length].id : hits[0].id
     return { x: e.clientX, y: e.clientY, next: next === this.selected ? null : next, again }
+  }
+
+  // ---- flèches du clavier ----
+
+  /** Déplace ce qui est choisi, en mètres. Rend faux si rien ne peut bouger ainsi. */
+  nudge(dx: number, dz: number): boolean {
+    const p = this.project()
+    if (!p || this.tool.kind !== 'select' || this.part || this.drag || this.wall || this.slide || this.size || this.route || this.room || this.press) return false
+    const on = this.multi.length ? this.multi.join() : `${this.selected}:${this.vertex}`
+    if (this.keys?.on !== on) {
+      this.settle()
+      const k = this.keyMove(p)
+      if (!k) return false
+      this.keys = { ...k, on, x: 0, z: 0, text: '', stop: false }
+    }
+    const k = this.keys!, r = k.go(k.x + dx, k.z + dz)
+    k.x = r.x; k.z = r.z; k.text = r.text; k.stop = !!r.stop
+    this.render()
+    this.onDrag()
+    return true
+  }
+  /** Enregistre le déplacement aux flèches : un seul « Annuler » le défait, même touche maintenue. */
+  settle() {
+    const k = this.keys, p = this.project(), n = this.selectedNet()
+    if (!k) return
+    this.keys = null
+    if (p && n && this.vertex !== null) { const o = settle(p, n, this.vertex); this.vertex = o.sel < 0 ? null : o.sel }
+    this.changed()
+    this.onSelect(this.selected)
+    this.render()
+  }
+  /** Façon de bouger de ce qui est choisi ; null s'il n'y a rien à déplacer. Une ouverture suit son mur, un mur et une coupe avancent de face. */
+  private keyMove(p: Project): { go: KeyMove; at: () => P2 | null } | null {
+    const id = this.selected, moved = (x: number, z: number) => `Déplacé de ${fm(Math.hypot(x, z))} m`
+    // composante du déplacement dans la seule direction possible ; à l'équerre de celle-ci, rien ne bouge
+    const along = (u: P2, x: number, z: number) => { const v = x * u.x + z * u.z; return Math.abs(v) < 0.35 * Math.hypot(x, z) ? 0 : Math.sign(v) * Math.hypot(x, z) }
+    const net = this.selectedNet()
+    if (net && this.vertex !== null) {
+      const g = grab(p, net), i = this.vertex, o = { ...net.points[i] }
+      return { go: (x, z) => { if (x || z) dragPoint(p, g, i, { x: o.x + x, z: o.z + z }, 0); else resetRoute(g); return { x, z, text: moved(x, z) } }, at: () => net.points[i] ?? null }
+    }
+    const ids = this.multi.length ? this.multi : id && groupKind(p, id) ? [id] : null
+    if (ids) {
+      const g = new GroupMove(p, ids), e = ids.length === 1 ? p.equipments?.find((q) => q.id === ids[0]) : undefined
+      const f = e && placeOf(p, e) === 'wall' ? frameAt(p, e, 0.25)?.f : undefined
+      // au mur, l'équipement glisse le long de celui-ci ; pour l'en détacher, on le tire
+      if (e && f) return {
+        go: (x, z) => {
+          const v = along(f.u, x, z), q = { x: f.u.x * v, z: f.u.z * v }
+          g.move(q.x, q.z, 0)
+          return { ...q, text: v ? moved(q.x, q.z) : 'Il glisse le long de son mur' }
+        },
+        at: () => e,
+      }
+      return {
+        go: (x, z) => { const r = g.move(x, z, 0); return { ...r.by, text: [moved(r.by.x, r.by.z), r.note].filter(Boolean).join(' · ') } },
+        at: () => { const b = groupBox(p, ids); return b && { x: (b.x0 + b.x1) / 2, z: b.z0 } },
+      }
+    }
+    if (!id) return null
+    if (p.rooms.some((r) => r.id === id && roomPoly(r))) {
+      const g = new RoomMove(p, id), c = g.pivot
+      return { go: (x, z) => { const { by } = g.move(x, z, 0); return { ...by, text: moved(by.x, by.z) } }, at: () => ({ x: c.x + g.step.by.x, z: c.z + g.step.by.z }) }
+    }
+    const t = editTarget(p, id)
+    if (t) {
+      const u = t.pc.u, n = sideNames(u)
+      let last = t.rect
+      return {
+        go: (x, z) => {
+          const r = dragRect(t, 'move', along(u, x, z), 0, 0, 0, last), v = r.rect.s0 - t.rect.s0, D = dimsOf(t, r.rect)
+          last = r.rect
+          applyRect(p, t, r.rect)
+          return { x: u.x * v, z: u.z * v, text: r.limit ?? `${n.l} ${Math.round(D.l * 100)} cm · ${n.r.toLowerCase()} ${Math.round(D.r * 100)} cm`, stop: !!r.limit }
+        },
+        at: () => at(t.pc, (last.s0 + last.s1) / 2, t.pc.off0),
+      }
+    }
+    const s = p.sections?.find((q) => q.id === id)
+    if (s) {
+      const d = sectionDims(p, s), a = { ...s.a }, b = { ...s.b }
+      return {
+        go: (x, z) => {
+          s.a = { ...a }; s.b = { ...b }
+          const limit = setSection(p, s, 'pos', d.pos + along(d.n, x, z)), c = sectionDims(p, s), v = c.pos - d.pos
+          return { x: d.n.x * v, z: d.n.z * v, text: limit ?? `À ${Math.round(c.pos * 100)} cm ${c.from === 'gauche' ? 'de la gauche' : 'du haut'}`, stop: !!limit }
+        },
+        at: () => ({ x: (s.a.x + s.b.x) / 2, z: (s.a.z + s.b.z) / 2 }),
+      }
+    }
+    const w = wallTarget(p, id, wallMode.alone)
+    if (!w) return null
+    let v = 0
+    return {
+      go: (x, z) => {
+        const r = dragWall(p, w, 'm', along(w.f.n, x, z), 0)
+        v = r.pose.d
+        return { x: w.f.n.x * v, z: w.f.n.z * v, text: r.limit ?? [moved(v, 0), carriedText(p, w)].filter(Boolean).join(' · '), stop: !!r.limit }
+      },
+      at: () => ({ x: (w.f.a.x + w.f.b.x) / 2 + w.f.n.x * v, z: (w.f.a.z + w.f.b.z) / 2 + w.f.n.z * v }),
+    }
+  }
+  private drawNudge() {
+    const k = this.keys, q = k?.text ? k.at() : null
+    if (q) this.pill(el('g', { 'pointer-events': 'none' }, this.svg), q, k!.text, k!.stop)
   }
 
   // ---- plusieurs éléments à la fois ----
@@ -1231,6 +1353,14 @@ export class PlanEditor {
       this.changed()
       return
     }
+    if (p && !f && this.selected && groupKind(p, this.selected)) {
+      const c = duplicateOne(p, this.selected)
+      if (!c) { this.onNotice('Une photo ne se duplique pas.'); return }
+      if (c.far) this.onNotice('Peu de place ici : la copie est posée au plus près. Glissez-la où vous voulez.')
+      this.select(c.id)
+      this.changed()
+      return
+    }
     if (!p || !f) return
     const c = { ...f, id: crypto.randomUUID(), x: f.x + 0.3, z: f.z + 0.3 }
     p.furniture = [...(p.furniture ?? []), c]
@@ -1386,6 +1516,7 @@ export class PlanEditor {
     this.drawRoomHandles(p)
     this.drawRouteHandles()
     if (this.multi.length || this.press) this.drawGroup(p)
+    this.drawNudge()
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
     const sx = this.vb.x + this.vb.w * 0.04, sy = this.vb.y + this.vb.h * 0.95
