@@ -9,7 +9,8 @@ import { parseCm } from './edit3d'
 import { ic } from './icons'
 import { numPad } from './numpad'
 import { partDepth, snapPart } from './build'
-import { carried, carriedText, connect, dragWall, nextReach, resetWall, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallDim, type WallEdit, type WallHandle, type WallTarget } from './walls'
+import { canTidy } from './tidy'
+import { canStraighten, carried, carriedText, connect, dragWall, nextReach, resetWall, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallDim, type WallEdit, type WallHandle, type WallTarget } from './walls'
 
 /** Partie de mur choisie : limites le long du mur (m). */
 export interface WallPart { s0: number; s1: number }
@@ -27,6 +28,8 @@ export interface Wall3DHooks {
   /** composition, porteur, ajouter une ouverture */
   sheet(id: string): void
   remove(id: string): void
+  /** remplace les petits murs de ce coin par un coin franc */
+  tidy(id: string): void
   /** ouvre le choix d'une partie du mur (null : revient au mur entier) */
   part(v: WallPart | 'start' | null, live?: boolean): void
   partAct(a: PartAct): void
@@ -151,18 +154,19 @@ export class Wall3D {
   private renderBar() {
     const t = this.now
     if (!t) return
-    const msg = Date.now() < this.note.until ? this.note.text : null, h = this.on.history(), off = wallDims(t).a !== null
+    const msg = Date.now() < this.note.until ? this.note.text : null, h = this.on.history(), off = !!this.p && canStraighten(this.p, t), small = !!this.p && canTidy(this.p, t.id)
     if (this.part) { this.partBar(msg); return }
     const far = this.reach()
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic('wall', 18)}<b></b></span>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
       <button data-a="sheet" title="Fiche du mur : ouvertures, composition" aria-label="Fiche du mur">${ic('layers', 18)}</button>
-      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${modeRow()}<div class="e3d-row e3d-door"><button data-a="del" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button data-a="part" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button data-a="join" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder</button>` : ''}</div>${off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
+      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${modeRow()}<div class="e3d-row e3d-door"><button data-a="del" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button data-a="part" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button data-a="join" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder</button>` : ''}</div>${small ? `<div class="e3d-row e3d-door"><button data-a="tidy" class="go" title="Remplacer les petits murs de ce coin par un coin franc">${ic('sparkles', 17)}Simplifier ce coin</button></div>` : off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     this.bar.querySelector('b')!.textContent = `Mur · ${t.roomName}`
     this.bar.querySelector('.e3d-msg')!.textContent = msg ?? (wallMode.alone ? 'Les autres murs gardent leur place.' : 'Les murs voisins suivent, la pièce reste fermée.')
     this.bar.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((x) => (x.onclick = () => this.on.mode(x.dataset.mode === '1')))
     const act: Record<string, () => void> = {
       del: () => this.on.remove(t.id), part: () => this.on.part('start'), join: () => { const r = this.reach(); if (r) this.run((p, x) => connect(p, x, r.e)) },
+      tidy: () => this.on.tidy(t.id),
       straight: () => this.run((p, x) => straighten(p, x)), undo: () => this.on.undo(), redo: () => this.on.redo(),
       sheet: () => this.on.sheet(t.id), ok: () => { if (this.field) this.applyField(); this.on.close() },
     }
@@ -242,6 +246,7 @@ export class Wall3D {
   /** Modification en une fois : enregistrée si elle change quelque chose. */
   private run(f: (p: Project, t: WallTarget) => WallEdit) {
     if (!this.t || !this.p) return
+    this.note = { text: '', until: 0 }
     const before = JSON.stringify(this.p.rooms), r = f(this.p, this.t)
     if (JSON.stringify(this.p.rooms) !== before) this.on.commit()
     if (r.limit) this.say(r.limit)
@@ -274,6 +279,7 @@ export class Wall3D {
     if (this.field) this.applyField()
     const origin = this.pos(h), dist = origin.distanceTo(this.v.camera.position)
     const pxm = (2 * dist * Math.tan((this.v.camera.fov * Math.PI) / 360)) / Math.max(1, this.host.clientHeight)
+    this.note = { text: '', until: 0 }
     this.drag = { h, pid: e.pointerId, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, ray0: this.rayAt(e.clientX, e.clientY), origin, pxm, tol: Math.min(0.08, pxm * 9), moved: false }
     if (h !== 'm' && h !== 'h') this.last = h[1] === '0' ? 0 : 1
     const b = this.knobs.get(h)!

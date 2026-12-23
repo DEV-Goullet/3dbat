@@ -1,12 +1,12 @@
 // Correction d'un meuble : tirer ses faces, le déplacer, taper ses mesures, changer son type. Calculs purs, sans affichage.
 // Repère du meuble : s le long de la largeur, t le long de la profondeur (dos en -, face en +), y depuis le sol.
 import type { Furniture, Project } from './types'
-import { wallFrames } from './arch'
+import { pointInPoly, roomPoly, wallFrames } from './arch'
 import type { P2 } from './geometry'
 import { furnCorners, furnDef, snapFurniture } from './furniture'
 
-export type FurnHandle = 's0' | 's1' | 'y0' | 'y1' | 'd' | 'move' | 'lift'
-export type FurnDim = 'w' | 'h' | 'd' | 'b'
+export type FurnHandle = 's0' | 's1' | 'y0' | 'y1' | 'd' | 'move' | 'lift' | 'turn'
+export type FurnDim = 'w' | 'h' | 'd' | 'b' | 'a'
 export type FurnBox = Pick<Furniture, 'x' | 'z' | 'w' | 'd' | 'h' | 'rot' | 'y'>
 export interface FurnEdit { box: FurnBox; note?: string; limit?: string }
 
@@ -65,7 +65,7 @@ export function depthSide(p: Project, b: FurnBox): 1 | -1 {
   return front < 0.15 && front < back - 0.02 ? -1 : 1
 }
 
-export const handlesOfFurn = (f: Furniture): FurnHandle[] => (f.type === 'rug' ? ['s0', 's1', 'd', 'move'] : f.type === 'mezzanine' ? ['s0', 's1', 'd', 'move', 'lift'] : ['s0', 's1', 'y0', 'y1', 'd', 'move', 'lift'])
+export const handlesOfFurn = (f: Furniture): FurnHandle[] => (f.type === 'rug' ? ['s0', 's1', 'd', 'move', 'turn'] : f.type === 'mezzanine' ? ['s0', 's1', 'd', 'move', 'lift', 'turn'] : ['s0', 's1', 'y0', 'y1', 'd', 'move', 'lift', 'turn'])
 export const dimsOfFurn = (f: Furniture): FurnDim[] => (f.type === 'mezzanine' ? ['w', 'd', 'b'] : f.type === 'rug' ? ['w', 'd'] : ['w', 'h', 'd', 'b'])
 
 interface Mark { at: number; label: string }
@@ -111,7 +111,7 @@ function stretch(b: FurnBox, axis: 'w' | 'd', side: 1 | -1, size: number): FurnB
 }
 
 /** Tire une face du meuble de `by` mètres vers l'extérieur du repère (s, y ou t croissant). tol : distance d'aimantation. */
-export function dragFace(p: Project, f: Furniture, b: FurnBox, h: Exclude<FurnHandle, 'move' | 'lift'>, by: number, tol: number): FurnEdit {
+export function dragFace(p: Project, f: Furniture, b: FurnBox, h: Exclude<FurnHandle, 'move' | 'lift' | 'turn'>, by: number, tol: number, deep: 1 | -1 = depthSide(p, b)): FurnEdit {
   const m = marksFor(p, f, b)
   const snap = (marks: Mark[], v: number) => { const n = nearest(marks, v, tol); return n ? { v: n.at, note: n.label } : { v: mm(v), note: undefined } }
   if (h === 'y0' || h === 'y1') {
@@ -122,14 +122,15 @@ export function dragFace(p: Project, f: Furniture, b: FurnBox, h: Exclude<FurnHa
     const box = h === 'y0' ? { ...b, y: v, h: y1 - v } : { ...b, h: v - y0 }
     return { box, note: out ? undefined : r.note, limit: !out ? undefined : v === 0 ? 'au sol' : v === top && h === 'y1' ? 'au plafond' : 'taille minimale' }
   }
-  const axis = h === 'd' ? 'd' : 'w', side = h === 'd' ? depthSide(p, b) : h === 's1' ? 1 : -1
+  const axis = h === 'd' ? 'd' : 'w', side = h === 'd' ? deep : h === 's1' ? 1 : -1
   const r = snap(h === 'd' ? m.t : m.s, (side * b[axis]) / 2 + by)
   const want = r.v * side + b[axis] / 2, size = Math.max(Math.min(MIN_SIDE, b[axis]), Math.min(MAX_SIDE, want))
   return { box: stretch(b, axis, side, size), note: size === want ? r.note : undefined, limit: size === want ? undefined : size < want ? 'taille maximale' : 'taille minimale' }
 }
 
-/** Mesure tapée. anchor : côté qui reste en place pour la largeur (0 : centre). */
+/** Mesure tapée, en mètres (degrés pour l'angle). anchor : côté qui reste en place pour la largeur (0 : centre). */
 export function setFurnDim(p: Project, b: FurnBox, k: FurnDim, v: number, anchor: -1 | 0 | 1 = 0, keepTop = false): FurnEdit {
+  if (k === 'a') return { box: { ...b, rot: norm(v) } }
   const y0 = b.y ?? 0, top = Math.max(ceilingAt(p, b), y0 + b.h)
   if (k === 'b') { const y = Math.max(0, Math.min(top - Math.min(b.h, top), v)); return { box: { ...b, y }, limit: y < v ? 'Le meuble toucherait le plafond.' : undefined } }
   if (k === 'h') {
@@ -141,13 +142,64 @@ export function setFurnDim(p: Project, b: FurnBox, k: FurnDim, v: number, anchor
   return { box: anchor ? stretch(b, 'w', -anchor as 1 | -1, size) : { ...b, w: size }, limit }
 }
 
-/** Déplace le meuble au sol. Il se plaque au mur proche, puis s'aligne sur ses voisins (free : aucun aimant). */
-export function moveFurn(p: Project, f: Furniture, b: FurnBox, dx: number, dz: number, tol: number, free = false): FurnEdit {
+/** Au-delà de cette distance derrière un mur, le meuble passe dans la pièce voisine. */
+const THROUGH = 0.35
+/** Murs pendant un déplacement. solid : infranchissables ; pass : franchis si on tire le meuble nettement dans une autre pièce ; open : sans effet. */
+export type Walls = 'solid' | 'pass' | 'open'
+/** Arrête le meuble `g`, parti de `b`, devant les murs. */
+function holdIn(p: Project, b: FurnBox, g: FurnBox, walls: Walls = 'solid'): boolean {
+  if (walls === 'open') return false
+  const fr = wallFrames(p), dn = (q: P2, f: (typeof fr)[number]) => -dot({ x: q.x - f.a.x, z: q.z - f.a.z }, f.n), at = (q: P2, f: (typeof fr)[number]) => dot({ x: q.x - f.a.x, z: q.z - f.a.z }, f.u)
+  const crossed = () => fr.filter((f) => {
+    const i = dn(b, f), o = dn(g, f)
+    if (i * o > 0 || Math.abs(i - o) < 1e-9) return false
+    const s = at(b, f) + ((at(g, f) - at(b, f)) * i) / (i - o)
+    return s >= -0.15 && s <= f.L + 0.15 // les murs d'un scan ne se touchent pas tout à fait dans les angles
+  })
+  let hits = crossed()
+  const inRoom = p.rooms.some((r) => { const q = roomPoly(r); return !!q && pointInPoly(g, q) })
+  const pass = walls === 'pass' && hits.length > 0 && inRoom && hits.every((f) => Math.abs(dn(g, f)) > THROUGH)
+  const { u, v } = furnAxes(g.rot), start = pass ? { x: g.x, z: g.z } : { x: b.x, z: b.z }
+  let held = false
+  for (let k = 0; k < 4; k++) {
+    let moved = false
+    for (const f of fr) {
+      const from = dn(start, f), hit = !pass && hits.includes(f), side = from < -0.02 ? -1 : 1
+      if (side < 0 && !hit) continue // vu de l'autre côté : c'est l'autre face du mur qui arrête
+      const half = (Math.abs(dot(u, f.n)) * g.w + Math.abs(dot(v, f.n)) * g.d) / 2, wide = (Math.abs(dot(u, f.u)) * g.w + Math.abs(dot(v, f.u)) * g.d) / 2
+      const s = at(g, f), o = dn(g, f) * side
+      if (!hit && (o < 0 || s + wide < 0.02 || s - wide > f.L - 0.02)) continue
+      // déjà engagé dans le mur au départ : il ne s'y enfonce pas davantage
+      const min = pass ? half : Math.min(half, Math.max(from * side, 0))
+      if (o >= min - 1e-6) continue
+      g.x -= f.n.x * (min - o) * side; g.z -= f.n.z * (min - o) * side; moved = held = true
+    }
+    if (!moved) break
+    if (!pass) hits = crossed()
+  }
+  // dans un angle étroit, repoussé d'un mur il peut en passer un autre : il revient vers son départ
+  if (!pass) for (let k = 0; k < 40 && crossed().some((f) => Math.abs(dn(b, f)) > 0.02); k++) { g.x = b.x + (g.x - start.x) * 0.85; g.z = b.z + (g.z - start.z) * 0.85; held = true }
+  return held
+}
+
+/** Déplace le meuble au sol. Il se plaque au mur proche, puis s'aligne sur ses voisins. free : aucun aimant. */
+export function moveFurn(p: Project, f: Furniture, b: FurnBox, dx: number, dz: number, tol: number, free = false, walls: Walls = 'solid'): FurnEdit {
   const g: Furniture = { ...f, ...b, x: mm(b.x + dx), z: mm(b.z + dz) }
-  if (free) return { box: boxOf(g) }
-  let note = snapFurniture(p, g, 0.2) ? 'contre le mur' : undefined
+  let note = holdIn(p, b, g, walls) ? 'contre le mur' : undefined
+  if (free) return { box: boxOf(g), note }
+  const at = boxOf(g)
+  if (snapFurniture(p, g, 0.2)) {
+    // un meuble déjà adossé garde son orientation tant qu'il reste dans les parages, même scanné à l'envers
+    const by = Math.abs(turn(g.rot, b.rot)), stay = by > 10 && Math.hypot(dx, dz) < 1 && wallLines(p, b).t.some((x) => Math.abs(Math.abs(x) - b.d / 2) < 0.25)
+    if (stay && by < 170) applyBox(g, at)
+    else {
+      note = 'contre le mur'
+      if (stay) g.rot = norm(g.rot + 180)
+    }
+  }
   const n = boxOf(g), side = slideSnap(p, f, n, tol)
   if (side) { const { u } = furnAxes(n.rot); n.x += u.x * side.by; n.z += u.z * side.by; note = side.label }
+  if (holdIn(p, b, n, walls)) note = 'contre le mur'
   return { box: n, note }
 }
 function slideSnap(p: Project, f: Furniture, b: FurnBox, tol: number) {
@@ -155,6 +207,23 @@ function slideSnap(p: Project, f: Furniture, b: FurnBox, tol: number) {
   const { s } = marksFor(p, f, b)
   for (const e of [-b.w / 2, b.w / 2]) { const m = nearest(s, e, tol); if (m && (!best || Math.abs(m.at - e) < Math.abs(best.by))) best = { by: m.at - e, label: m.label } }
   return best
+}
+
+/** Écart d'angle entre -180 et 180°. */
+const turn = (a: number, b: number) => ((((a - b) % 360) + 540) % 360) - 180
+/** Angle entre 0 et 360°, au centième. */
+export const norm = (a: number) => Math.round((((a % 360) + 360) % 360) * 100) / 100 % 360
+
+/** Tourne le meuble sur place jusqu'à `rot`. Il s'aligne sur les murs proches à `tol` degrés près. */
+export function spinFurn(p: Project, b: FurnBox, rot: number, tol: number): FurnEdit {
+  let best: { rot: number; d: number } | null = null
+  for (const f of wallFrames(p)) {
+    const s = Math.max(0, Math.min(f.L, dot({ x: b.x - f.a.x, z: b.z - f.a.z }, f.u))), far = Math.hypot(f.a.x + f.u.x * s - b.x, f.a.z + f.u.z * s - b.z)
+    if (far > 3) continue
+    const a = (Math.atan2(f.u.z, f.u.x) * 180) / Math.PI, to = a + Math.round((rot - a) / 90) * 90, d = Math.abs(to - rot)
+    if (d <= tol && (!best || d < best.d - 0.01)) best = { rot: to, d }
+  }
+  return { box: { ...b, rot: norm(best ? best.rot : rot) }, note: best ? 'aligné sur le mur' : undefined }
 }
 
 /** Meuble suspendu : glisse le long de son mur (ds) et en hauteur (dy). */
@@ -171,6 +240,7 @@ export function slideFurn(p: Project, f: Furniture, b: FurnBox, ds: number, dy: 
     if (v) { n.y! += v.by; note ??= v.label }
   }
   n.y = Math.max(0, Math.min(top - n.h, n.y!))
+  if (holdIn(p, b, n)) note = 'contre le mur'
   return { box: n, note }
 }
 /** Monte ou descend le meuble sans changer ses dimensions. Son haut ou son bas s'aligne sur les voisins, même en retour d'angle. */
@@ -194,10 +264,16 @@ export function liftFurn(p: Project, f: Furniture, b: FurnBox, dy: number, tol: 
   return { box: { ...b, y: v }, note: v === y ? note : undefined, limit: v === y ? undefined : v === 0 ? 'au sol' : 'au plafond' }
 }
 
-/** Suspendu et adossé à un mur : il se déplace dans le plan du mur. */
+/** Écart au mur toléré : un scan laisse souvent un meuble haut décollé de son mur, ou à cheval sur une cloison. */
+const OFF_WALL = 0.45
+/** Suspendu près d'un mur parallèle : il se déplace dans le plan de ce mur. */
 export function isHung(p: Project, f: Furniture) {
   if ((f.y ?? 0) < 0.3 || f.type === 'mezzanine') return false
-  return wallLines(p, f).t.some((t) => Math.abs(Math.abs(t) - f.d / 2) < 0.15)
+  const { u, v } = furnAxes(f.rot)
+  return wallFrames(p).some((k) => {
+    const a = { x: k.a.x - f.x, z: k.a.z - f.z }, e = { x: k.b.x - f.x, z: k.b.z - f.z }, s0 = dot(a, u), s1 = dot(e, u)
+    return Math.abs(dot(k.u, v)) < 0.1 && Math.min(s0, s1) < f.w / 2 && Math.max(s0, s1) > -f.w / 2 && Math.abs(dot(a, v) + dot(e, v)) / 2 < f.d / 2 + OFF_WALL
+  })
 }
 
 /** Quart de tour sur place ; adossé, le meuble reste contre son mur. */
