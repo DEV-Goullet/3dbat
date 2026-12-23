@@ -389,3 +389,643 @@ jobs:
         sleep 20
     needs: essai5
     if: ${{ !cancelled() && needs.essai5.result != 'success' }}
+  essai7:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai6
+    if: ${{ !cancelled() && needs.essai6.result != 'success' }}
+  essai8:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai7
+    if: ${{ !cancelled() && needs.essai7.result != 'success' }}
+  essai9:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai8
+    if: ${{ !cancelled() && needs.essai8.result != 'success' }}
+  essai10:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai9
+    if: ${{ !cancelled() && needs.essai9.result != 'success' }}
+  essai11:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai10
+    if: ${{ !cancelled() && needs.essai10.result != 'success' }}
+  essai12:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai11
+    if: ${{ !cancelled() && needs.essai11.result != 'success' }}
+  essai13:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai12
+    if: ${{ !cancelled() && needs.essai12.result != 'success' }}
+  essai14:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai13
+    if: ${{ !cancelled() && needs.essai13.result != 'success' }}
+  essai15:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai14
+    if: ${{ !cancelled() && needs.essai14.result != 'success' }}
+  essai16:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26-intel
+        - macos-26
+        - macos-15-intel
+        - macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+        echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/x.zip" | shasum -a 256 -c
+        unzip -qo "$RUNNER_TEMP/x.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+    - name: App
+      id: app
+      continue-on-error: true
+      run: |
+        cd ios && xcodegen generate
+        set -o pipefail
+        xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+    - name: Captures
+      id: shots
+      continue-on-error: true
+      run: |
+        cd ios/QA && xcodegen generate
+        set +e
+        (xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination 'generic/platform=iOS Simulator' -derivedDataPath build 2>&1 | grep -E "error: |BUILD")
+        [ -d build/Build/Products/Debug-iphonesimulator/QATests-Runner.app/PlugIns ] || exit 1
+        FAIL=0
+        for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
+          N=${D%%:*}
+          T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
+          U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -only-testing:QATests/Reprise -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+          [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
+          xcrun simctl shutdown $U
+          xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
+          N=$N python3 - <<'P'
+        import json,subprocess,base64,os
+        N=os.environ['N']
+        for t in json.load(open(N+'/manifest.json')):
+            for a in t['attachments']:
+                n=a['suggestedHumanReadableName']
+                if not n.startswith('SHOT_'): continue
+                subprocess.run(['sips','-Z','1300','-s','format','jpeg','-s','formatOptions','65',N+'/'+a['exportedFileName'],'--out','o.jpg'],stdout=subprocess.DEVNULL)
+                print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
+        P
+        done
+        exit $FAIL
+    - name: Bilan, puis libérer les autres machines
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        echo "RESULTAT app=${{ steps.app.outcome }} captures=${{ steps.shots.outcome }}"
+        gh api -X POST repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel || true
+        sleep 20
+    needs: essai15
+    if: ${{ !cancelled() && needs.essai15.result != 'success' }}
