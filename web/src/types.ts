@@ -35,6 +35,8 @@ export interface Room {
   objects: ObjectItem[]
   /** corniche au plafond : hauteur et débord (m) */
   cornice?: { h: number; d: number } | null
+  /** date du scan ou du placement sur l'iPhone, pour les pièces ajoutées ou refaites après coup */
+  scannedAt?: string
 }
 
 /** Renfoncement dans un mur (niche, coffrage creux). s = centre le long du mur depuis son début. */
@@ -143,6 +145,8 @@ export interface Project {
   backup?: boolean
   /** Empreinte du projet reçu de l'iPhone (envoi automatique), pour savoir s'il a été retouché */
   receivedSig?: string
+  /** pièces déjà reçues de l'iPhone et date de leur scan (id de la pièce -> date) */
+  receivedRooms?: Record<string, string>
   rooms: Room[]
   hasModel?: boolean
   equipments?: Equipment[]

@@ -1,28 +1,43 @@
 import SwiftUI
 import RoomPlan
 import ARKit
+import RealityKit
 
 /// Pilote RoomCaptureView. Les pièces sont scannées une par une dans la même session AR
 /// (même repère), pour que StructureBuilder puisse les assembler. Entre deux pièces,
 /// un passage « détails » enregistre le maillage LiDAR brut (niches, corniches).
-final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDelegate {
-    enum Phase { case scanning, processing, reviewing, details }
+final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
+    enum Phase { case locating, scanning, checking, processing, reviewing, details }
 
     @Published var phase: Phase = .scanning
-    @Published var rooms: [CapturedRoom] = []
-    @Published var names: [String] = []
+    /// Pièces validées pendant ce scan
+    @Published var rooms: [ScannedRoom] = []
+    /// Ce que RoomPlan reconnaît dans la pièce en cours
+    @Published var progress = RoomProgress()
+    @Published var restarting = false
     @Published var errorMessage: String?
-    @Published var meshTriangles = 0
+    /// Creux et niches repérés dans le relief, en coordonnées monde
+    @Published var nicheScan = NicheScan()
     @Published var tipIndex = 0
+    /// Largeur / hauteur de l'image de la caméra, en portrait
+    @Published var cameraAspect: CGFloat = 3 / 4
 
+    let resume: ScanResume?
     let arSession = ARSession()
+    /// L'iPhone s'est repéré dans les pièces déjà scannées
+    private(set) var located = false
+    private var locateTimer: Timer?
     private var meshAnchors: [UUID: ARMeshAnchor] = [:]
     private var meshTimer: Timer?
+    private let detectQueue = DispatchQueue(label: "bat3d.niches", qos: .userInitiated)
+    private var detecting = false
     private var tipTimer: Timer?
+    private var aspectTimer: Timer?
 
     lazy var captureView: RoomCaptureView = {
         let v = RoomCaptureView(frame: .zero, arSession: arSession)
         v.delegate = self
+        v.captureSession.delegate = self
         return v
     }()
 
@@ -30,15 +45,48 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
         "Faites lentement le tour de la pièce, l'iPhone à hauteur de poitrine.",
         "Visez aussi le haut des murs et le plafond.",
         "Approchez-vous des fenêtres et des portes une seconde.",
-        "Une pièce à la fois : touchez « Terminer cette pièce » avant de changer de pièce.",
+        "Une pièce à la fois : touchez « Pièce terminée » avant de changer de pièce.",
     ]
 
-    override init() { super.init() }
-    required init?(coder: NSCoder) { super.init() }
+    init(resume: ScanResume? = nil) {
+        self.resume = resume
+        super.init()
+    }
+    required init?(coder: NSCoder) { resume = nil; super.init() }
     func encode(with coder: NSCoder) {}
+
+    /// Premier scan, ou reprise : avec la carte des lieux, l'iPhone doit d'abord reconnaître l'endroit.
+    func begin() {
+        guard phase == .scanning, locateTimer == nil, tipTimer == nil else { return }
+        guard let map = resume?.map else { startRoom(); return }
+        phase = .locating
+        let config = ARWorldTrackingConfiguration()
+        config.initialWorldMap = map
+        config.planeDetection = [.horizontal, .vertical]
+        arSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+        locateTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            // Suivi normal : ARKit a retrouvé le repère de la carte.
+            guard let camera = self.arSession.currentFrame?.camera, case .normal = camera.trackingState else { return }
+            timer.invalidate()
+            self.located = true
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            self.startRoom()
+        }
+        readCameraAspect()
+    }
+
+    /// Reprise sans repère commun : nouvelle origine, les pièces seront placées à la main.
+    func skipLocating() {
+        locateTimer?.invalidate()
+        located = false
+        arSession.run(ARWorldTrackingConfiguration(), options: [.resetTracking, .removeExistingAnchors])
+        startRoom()
+    }
 
     func startRoom() {
         errorMessage = nil
+        progress = RoomProgress()
         captureView.captureSession.run(configuration: RoomCaptureSession.Configuration())
         phase = .scanning
         tipIndex = 0
@@ -47,16 +95,81 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
             guard let self else { return }
             self.tipIndex = (self.tipIndex + 1) % Self.tips.count
         }
+        readCameraAspect()
     }
 
-    func finishRoom() {
+    /// RoomPlan choisit lui-même le format vidéo : on lit ses proportions sur la première image.
+    private func readCameraAspect() {
+        aspectTimer?.invalidate()
+        aspectTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            guard let size = self.arSession.currentFrame?.camera.imageResolution, size.width > 0 else { return }
+            timer.invalidate()
+            let aspect = size.height / size.width // image livrée en paysage
+            if abs(aspect - self.cameraAspect) > 0.01 { self.cameraAspect = aspect }
+        }
+    }
+
+    /// Fin du tour : RoomPlan ne sait pas rouvrir une pièce close, le scan continue donc jusqu'à la validation.
+    func checkRoom() { phase = .checking }
+    func continueRoom() { phase = .scanning }
+
+    func validateRoom() {
         tipTimer?.invalidate()
         phase = .processing
         captureView.captureSession.stop(pauseARSession: false)
     }
 
-    func cancel() {
+    /// Oublie la pièce en cours et la recommence dans le même repère.
+    func restartRoom() {
         tipTimer?.invalidate()
+        restarting = true
+        phase = .processing
+        captureView.captureSession.stop(pauseARSession: false)
+        // Si RoomPlan n'a rien à rendre, il ne prévient pas de l'arrêt.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.restartNow() }
+    }
+
+    private func restartNow() {
+        guard restarting else { return }
+        restarting = false
+        startRoom()
+    }
+
+    /// Refait la dernière pièce validée.
+    func redoLastRoom() {
+        guard !rooms.isEmpty else { return }
+        rooms.removeLast()
+        startRoom()
+    }
+
+    /// Rien à perdre si l'écran est fermé maintenant.
+    var isBlank: Bool { rooms.isEmpty && progress.isEmpty }
+
+    /// Pièces validées, carte des lieux et dernière image, pour enregistrer et pouvoir reprendre plus tard.
+    @MainActor
+    func result() async -> ScanResult {
+        let map = try? await arSession.currentWorldMap()
+        // Le relief est enregistré à part : l'enlever allège beaucoup la carte.
+        map?.anchors = []
+        return ScanResult(rooms: rooms, mesh: exportMesh(), niches: nicheScan.niches,
+                          map: map, snapshot: snapshot(), located: located)
+    }
+
+    private func snapshot() -> Data? {
+        guard let buffer = arSession.currentFrame?.capturedImage else { return nil }
+        let image = CIImage(cvPixelBuffer: buffer).oriented(.right)
+        let scale = 640 / image.extent.height
+        let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = CIContext().createCGImage(small, from: small.extent) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.7)
+    }
+
+    func cancel() {
+        restarting = false
+        locateTimer?.invalidate()
+        tipTimer?.invalidate()
+        aspectTimer?.invalidate()
         meshTimer?.invalidate()
         captureView.captureSession.stop()
         arSession.pause()
@@ -78,6 +191,9 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
         meshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.collectMesh() }
     }
 
+    /// Murs des pièces déjà scannées, pour les retracer pendant le passage « détails ».
+    var wallFaces: [WallFace] { rooms.flatMap { WallFace.all(in: RoomData($0.room, name: "")) } }
+
     func finishDetails() {
         collectMesh()
         meshTimer?.invalidate()
@@ -87,7 +203,20 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
     private func collectMesh() {
         guard let anchors = arSession.currentFrame?.anchors else { return }
         for a in anchors { if let m = a as? ARMeshAnchor { meshAnchors[m.identifier] = m } }
-        meshTriangles = meshAnchors.values.reduce(0) { $0 + $1.geometry.faces.count }
+        guard !detecting, !meshAnchors.isEmpty else { return }
+        detecting = true
+        let anchorList = Array(meshAnchors.values)
+        let captured = rooms
+        detectQueue.async {
+            let faces = captured.flatMap { WallFace.all(in: RoomData($0.room, name: "")) }
+            let scan = NicheDetector.scan(faces: faces, relief: anchorList.flatMap { $0.reliefTriangles })
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.detecting = false
+                if scan.niches.count > self.nicheScan.niches.count { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                self.nicheScan = scan
+            }
+        }
     }
 
     /// Maillage fusionné en coordonnées monde, sommets regroupés sur une grille de 2 cm.
@@ -130,16 +259,33 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
                         positions: pData.base64EncodedString(), indices: iData.base64EncodedString())
     }
 
+    func captureSession(_ session: RoomCaptureSession, didUpdate room: CapturedRoom) {
+        let now = RoomProgress(walls: room.walls.count, doors: room.doors.count + room.openings.count,
+                               windows: room.windows.count, furniture: room.objects.count)
+        DispatchQueue.main.async {
+            guard !self.restarting, self.phase == .scanning || self.phase == .checking, self.progress != now else { return }
+            self.progress = now
+        }
+    }
+
     func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: Error?) -> Bool {
-        true
+        guard restarting else { return true }
+        DispatchQueue.main.async { self.restartNow() }
+        return false
     }
 
     func captureView(didPresent processedResult: CapturedRoom, error: Error?) {
         DispatchQueue.main.async {
+            guard self.phase == .processing, !self.restarting else { return }
             if let error { self.errorMessage = error.localizedDescription }
-            self.rooms.append(processedResult)
-            let guess = processedResult.sections.first.map { SectionData($0).frenchName } ?? "Pièce"
-            self.names.append(guess == "Pièce" ? "Pièce \(self.rooms.count)" : guess)
+            // Une pièce refaite garde son identifiant et son nom ; les suivantes sont de nouvelles pièces.
+            if self.rooms.isEmpty, let redo = self.resume?.redo {
+                self.rooms.append(ScannedRoom(id: redo.id, room: processedResult, name: redo.name))
+            } else {
+                let guess = processedResult.sections.first.map { SectionData($0).frenchName } ?? "Pièce"
+                let number = (self.resume?.roomCount ?? 0) + self.rooms.count + (self.resume?.redo == nil ? 1 : 0)
+                self.rooms.append(ScannedRoom(room: processedResult, name: guess == "Pièce" ? "Pièce \(number)" : guess))
+            }
             self.phase = .reviewing
         }
     }
@@ -151,32 +297,76 @@ struct RoomCaptureRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: RoomCaptureView, context: Context) {}
 }
 
-struct ScanResult {
-    var rooms: [CapturedRoom]
-    var names: [String]
-    var mesh: MeshData?
+/// Image de la caméra pendant le passage « détails », avec les murs, les creux et les niches repérés.
+/// La vue de RoomPlan reste dessous : une fois la pièce terminée, elle n'affiche plus que la maquette.
+struct DetailsCameraView: UIViewRepresentable {
+    let session: ARSession
+    let walls: [WallFace]
+    let scan: NicheScan
+
+    final class Coordinator {
+        let walls = NicheOutline()
+        let niches = NicheOutline()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> ARView {
+        let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        view.session = session
+        view.scene.addAnchor(context.coordinator.walls.anchor)
+        view.scene.addAnchor(context.coordinator.niches.anchor)
+        context.coordinator.walls.show(walls.flatMap { NicheShape.loop($0.corners, width: 0.004) })
+        return view
+    }
+
+    func updateUIView(_ uiView: ARView, context: Context) {
+        context.coordinator.niches.show(scan.niches.flatMap { NicheShape.segments($0) })
+        context.coordinator.niches.show(tiles: scan.tiles)
+    }
+
+    /// La session sert encore aux pièces suivantes : la vue la rend avant de disparaître.
+    static func dismantleUIView(_ uiView: ARView, coordinator: Coordinator) {
+        uiView.session = ARSession()
+    }
 }
 
 struct RoomScanView: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var controller = RoomScanController()
+    @StateObject private var controller: RoomScanController
     @State private var saving = false
-    @State private var showHelp = true
+    @State private var showHelp: Bool
+    @State private var confirmClose = false
     @FocusState private var typing: Bool
-    let onSave: (ScanResult) async -> Void
+    private let onSave: (ScanResult) async -> Void
+
+    init(resume: ScanResume? = nil, onSave: @escaping (ScanResult) async -> Void) {
+        _controller = StateObject(wrappedValue: RoomScanController(resume: resume))
+        _showHelp = State(initialValue: resume == nil)
+        self.onSave = onSave
+    }
 
     private let presets = ["Séjour", "Cuisine", "Chambre", "Salle de bain", "WC", "Entrée", "Couloir", "Bureau", "Buanderie"]
 
     var body: some View {
         ZStack {
-            RoomCaptureRepresentable(controller: controller)
-                .ignoresSafeArea()
+            FullCameraFrame(aspect: controller.cameraAspect) {
+                ZStack {
+                    RoomCaptureRepresentable(controller: controller)
+                    if controller.phase == .locating {
+                        DetailsCameraView(session: controller.arSession, walls: [], scan: NicheScan())
+                    }
+                    if controller.phase == .details {
+                        DetailsCameraView(session: controller.arSession, walls: controller.wallFaces, scan: controller.nicheScan)
+                    }
+                }
+            }
+            .ignoresSafeArea(.keyboard)
 
             VStack(spacing: 12) {
                 HStack {
                     Button {
-                        controller.cancel()
-                        dismiss()
+                        if controller.isBlank { close() } else { confirmClose = true }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.headline.bold())
@@ -184,6 +374,8 @@ struct RoomScanView: View {
                             .background(.white, in: Circle())
                             .foregroundStyle(Theme.bark)
                     }
+                    .accessibilityLabel("Fermer")
+                    .disabled(saving)
                     Spacer()
                     HStack(spacing: 6) {
                         Text("🏠")
@@ -195,13 +387,7 @@ struct RoomScanView: View {
                 }
                 .padding(.horizontal)
 
-                if controller.phase == .scanning {
-                    coach(icon: "lightbulb.fill", text: RoomScanController.tips[controller.tipIndex])
-                        .animation(.easeInOut, value: controller.tipIndex)
-                }
-                if controller.phase == .details {
-                    coach(icon: "sparkles", text: "Balayez lentement le haut des murs (corniches) et les renfoncements, à 1 m environ. \(controller.meshTriangles / 1000) k triangles.")
-                }
+                if !coachBelow { coaching }
                 if let msg = controller.errorMessage {
                     Text(msg).font(.footnote.bold()).padding(10)
                         .background(Theme.coral, in: RoundedRectangle(cornerRadius: 14))
@@ -210,21 +396,22 @@ struct RoomScanView: View {
 
                 Spacer()
 
+                if coachBelow { coaching }
                 Group {
+                    if saving { working("J'enregistre le projet…") } else {
                     switch controller.phase {
+                    case .locating:
+                        LocateCard(snapshot: controller.resume?.snapshot) { controller.skipLocating() }
                     case .scanning:
-                        Button { controller.finishRoom() } label: {
-                            Label("Terminer cette pièce", systemImage: "checkmark.circle.fill")
+                        Button { controller.checkRoom() } label: {
+                            Label("Pièce terminée", systemImage: "checkmark.circle.fill")
                         }
                         .buttonStyle(.candySun)
+                    case .checking:
+                        RoomCheckCard(progress: controller.progress, onContinue: { controller.continueRoom() },
+                                      onRestart: { controller.restartRoom() }, onValidate: { controller.validateRoom() })
                     case .processing:
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Je dessine la pièce…").font(.headline)
-                        }
-                        .padding(18)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 22))
-                        .foregroundStyle(Theme.bark)
+                        working(controller.restarting ? "Je recommence la pièce…" : "Je dessine la pièce…")
                     case .details:
                         Button { controller.finishDetails() } label: {
                             Label("Détails terminés", systemImage: "checkmark.circle.fill")
@@ -233,23 +420,75 @@ struct RoomScanView: View {
                     case .reviewing:
                         reviewCard
                     }
+                    }
                 }
                 .controlSize(.large)
-                .padding(.bottom, 30)
+                .padding(.bottom, coachBelow ? 12 : 30)
                 .padding(.horizontal)
             }
             .upright()
         }
         .tracksDeviceFlip(paused: typing)
-        .onAppear { controller.startRoom() }
+        .keepsScreenAwake()
+        .onAppear { controller.begin() }
+        .confirmationDialog(controller.rooms.isEmpty ? "Quitter sans garder cette pièce ?" : "Quitter le scan ?",
+                            isPresented: $confirmClose, titleVisibility: .visible) {
+            if !controller.rooms.isEmpty {
+                Button(controller.rooms.count > 1 ? "Enregistrer les \(controller.rooms.count) pièces validées" : "Enregistrer la pièce validée") { finish() }
+            }
+            Button("Quitter sans enregistrer", role: .destructive) { close() }
+            Button("Continuer le scan", role: .cancel) {}
+        }
         .sheet(isPresented: $showHelp) { ScanHelpSheet() }
     }
 
+    private func close() {
+        controller.cancel()
+        dismiss()
+    }
+
+    /// Enregistre les pièces validées dans le projet, qui reste ouvert à d'autres scans.
+    private func finish() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            await onSave(await controller.result())
+            close()
+        }
+    }
+
+    private func working(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text(text).font(.headline)
+        }
+        .padding(18)
+        .background(.white, in: RoundedRectangle(cornerRadius: 22))
+        .foregroundStyle(Theme.bark)
+    }
+
+    /// Sur iPhone, les conseils vont dans la bande libre sous l'image, pour ne rien masquer.
+    private var coachBelow: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    @ViewBuilder private var coaching: some View {
+        if controller.phase == .scanning {
+            coach(icon: "lightbulb.fill", text: RoomScanController.tips[controller.tipIndex])
+                .animation(.easeInOut, value: controller.tipIndex)
+        }
+        if controller.phase == .details {
+            NicheScanCoach(niches: controller.nicheScan.niches, hasTiles: !controller.nicheScan.tiles.isEmpty)
+        }
+    }
+
     private var counterText: String {
-        let n = controller.rooms.count
+        let before = controller.resume?.roomCount ?? 0
+        let n = before + controller.rooms.count - (controller.resume?.redo == nil || controller.rooms.isEmpty ? 0 : 1)
         switch controller.phase {
-        case .scanning, .processing: return "Pièce \(n + 1) en cours"
-        default: return n <= 1 ? "\(n) pièce scannée" : "\(n) pièces scannées"
+        case .locating: return before <= 1 ? "\(before) pièce au projet" : "\(before) pièces au projet"
+        case .scanning, .checking, .processing:
+            if let redo = controller.resume?.redo, controller.rooms.isEmpty { return "À refaire : \(redo.name)" }
+            return "Pièce \(n + 1) en cours"
+        default: return n <= 1 ? "\(n) pièce au projet" : "\(n) pièces au projet"
         }
     }
 
@@ -271,25 +510,38 @@ struct RoomScanView: View {
                 HStack {
                     Text("✅").font(.title2)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Pièce \(i + 1) enregistrée").font(.headline)
+                        Text("Pièce validée").font(.headline)
                         Text("Comment s'appelle-t-elle ?").font(.subheadline).foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    Button { controller.redoLastRoom() } label: {
+                        Label("Refaire", systemImage: "arrow.counterclockwise").font(.subheadline.bold())
+                            .padding(.horizontal, 12).frame(height: 44)
+                            .background(Theme.sand2, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Refaire cette pièce")
                 }
-                TextField("Nom de la pièce", text: Binding(get: { controller.names[i] }, set: { controller.names[i] = $0 }))
+                TextField("Nom de la pièce", text: Binding(get: { controller.rooms[i].name }, set: { controller.rooms[i].name = $0 }))
                     .focused($typing)
                     .padding(10)
                     .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(presets, id: \.self) { p in
-                            Button("\(roomEmoji(p)) \(p)") { controller.names[i] = p }
+                            Button("\(roomEmoji(p)) \(p)") { controller.rooms[i].name = p }
                                 .font(.subheadline.bold())
                                 .padding(.horizontal, 12).padding(.vertical, 8)
-                                .background(controller.names[i] == p ? Theme.sun : Theme.sand2, in: Capsule())
+                                .background(controller.rooms[i].name == p ? Theme.sun : Theme.sand2, in: Capsule())
                                 .foregroundStyle(Theme.bark)
                         }
                     }
                 }
+            }
+            if !controller.nicheScan.niches.isEmpty {
+                let n = controller.nicheScan.niches.count
+                Label(n > 1 ? "\(n) niches repérées, ajoutées au plan" : "1 niche repérée, ajoutée au plan", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold()).foregroundStyle(Theme.leaf)
             }
             Button { controller.startDetails() } label: {
                 Label("Ajouter les détails (niches, corniches)", systemImage: "sparkles")
@@ -302,20 +554,15 @@ struct RoomScanView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.candySun)
-                Button {
-                    saving = true
-                    Task {
-                        await onSave(ScanResult(rooms: controller.rooms, names: controller.names, mesh: controller.exportMesh()))
-                        controller.cancel()
-                        dismiss()
-                    }
-                } label: {
-                    Label(saving ? "…" : "Terminer", systemImage: "checkmark")
+                Button { finish() } label: {
+                    Label("Terminer", systemImage: "checkmark")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.candyLeaf)
                 .disabled(saving || controller.rooms.isEmpty)
             }
+            Text("Terminer enregistre le projet. Vous pourrez y ajouter d'autres pièces plus tard.")
+                .font(.caption).foregroundStyle(Theme.bark.opacity(0.65))
         }
         .padding(16)
         .background(.white, in: RoundedRectangle(cornerRadius: 26))
@@ -327,10 +574,10 @@ struct RoomScanView: View {
 struct ScanHelpSheet: View {
     @Environment(\.dismiss) private var dismiss
     private let steps: [(String, String, String)] = [
-        ("1", "Une pièce à la fois", "Placez-vous dans la pièce, faites-en lentement le tour, puis touchez « Terminer cette pièce »."),
-        ("2", "Nommez-la", "Choisissez son nom d'un toucher : Séjour, Chambre, Cuisine…"),
-        ("3", "Les détails si besoin", "« Ajouter les détails » enregistre les niches et les corniches que le scan simple ignore."),
-        ("4", "Pièce suivante", "Passez dans la pièce voisine sans couper : l'app les assemble toutes seules."),
+        ("1", "Une pièce à la fois", "Placez-vous dans la pièce, faites-en lentement le tour, puis touchez « Pièce terminée »."),
+        ("2", "Vérifiez", "Continuez le scan s'il manque un mur, recommencez la pièce ou validez-la."),
+        ("3", "Pièce suivante", "Donnez un nom à la pièce, puis passez dans la voisine sans couper : l'app les assemble toute seule."),
+        ("4", "Terminez quand vous voulez", "Le projet reste ouvert : vous pourrez y ajouter des pièces un autre jour."),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {

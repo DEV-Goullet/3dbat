@@ -88,10 +88,8 @@ struct Plan2DView: View {
                     let pts = room.walls.map { tr(CGPoint(x: CGFloat($0.center.x), y: CGFloat($0.center.z))) }
                     c = CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
                 }
-                let w = CGFloat(room.name.count) * 7 + 16
-                if fits(CGRect(x: c.x - w / 2, y: c.y - 10, width: w, height: 20)) {
-                    ctx.draw(Text(room.name).font(.caption.bold()).foregroundColor(Theme.skyInk), at: c)
-                }
+                let name = RoomNameLabel(room.name, at: c, walls: room.walls.map { (tr($0.endpoints2D.0), tr($0.endpoints2D.1)) })
+                if fits(name.frame) { name.draw(in: ctx) }
             }
             if showDimensions {
                 for w in walls.sorted(by: { $0.width > $1.width }) where w.width >= 0.4 {
@@ -137,4 +135,37 @@ private func objectOutline(_ o: ObjectData, _ tr: (CGPoint) -> CGPoint) -> Path?
     path.addLines(pts)
     path.closeSubpath()
     return path
+}
+
+/// Nom d'une pièce sur un plan, sur deux lignes quand la pièce est trop étroite pour le tenir sur une seule.
+struct RoomNameLabel {
+    private let lines: [String]
+    private let center: CGPoint
+
+    init(_ name: String, at center: CGPoint, walls: [(CGPoint, CGPoint)]) {
+        self.center = center
+        var left = -CGFloat.infinity, right = CGFloat.infinity
+        for (a, b) in walls where (a.y - center.y) * (b.y - center.y) < 0 {
+            let x = a.x + (b.x - a.x) * (center.y - a.y) / (b.y - a.y) - center.x
+            if x < 0 { left = max(left, x) } else { right = min(right, x) }
+        }
+        let words = name.split(separator: " ").map(String.init)
+        guard Self.width(name) > 2 * min(-left, right), words.count > 1 else { lines = [name]; return }
+        let cuts = (1..<words.count).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+        lines = cuts.min { max($0[0].count, $0[1].count) < max($1[0].count, $1[1].count) } ?? [name]
+    }
+
+    private static func width(_ text: String) -> CGFloat { CGFloat(text.count) * 7 + 16 }
+
+    var frame: CGRect {
+        let w = lines.map(Self.width).max() ?? 0, h = CGFloat(lines.count) * 14 + 6
+        return CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+    }
+
+    func draw(in ctx: GraphicsContext) {
+        for (i, line) in lines.enumerated() {
+            let y = center.y + (CGFloat(i) - CGFloat(lines.count - 1) / 2) * 14
+            ctx.draw(Text(line).font(.caption.bold()).foregroundColor(Theme.skyInk), at: CGPoint(x: center.x, y: y))
+        }
+    }
 }

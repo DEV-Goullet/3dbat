@@ -4,11 +4,16 @@ import RoomPlan
 
 struct ContentView: View {
     @EnvironmentObject private var store: ProjectStore
+    @State private var path = NavigationPath()
     @State private var scanning = false
+    @State private var pickScanProject = false
     @State private var measuring = false
     @State private var pickObjectProject = false
     @State private var objectTarget: Bat3DProject?
     @State private var viewed: ProjectObject?
+
+    /// Projet à ouvrir directement sur la reprise du scan.
+    private struct ResumeRoute: Hashable { let project: Bat3DProject }
 
     /// Objet scanné et le projet qui le contient.
     private struct ProjectObject: Identifiable {
@@ -24,7 +29,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -40,12 +45,21 @@ struct ContentView: View {
                     }
                     .padding(.top, 8)
 
-                    Button { scanning = true } label: {
+                    Button {
+                        if store.projects.isEmpty { scanning = true } else { pickScanProject = true }
+                    } label: {
                         BigTile(title: "Scanner", subtitle: "Une pièce ou tout le logement",
                                 symbol: "camera.viewfinder", color: Theme.skyDeep, shadow: Theme.skyInk)
                     }
                     .buttonStyle(.plain)
                     .disabled(!RoomCaptureSession.isSupported)
+                    .confirmationDialog("Que voulez-vous scanner ?", isPresented: $pickScanProject, titleVisibility: .visible) {
+                        Button("Nouveau projet") { scanning = true }
+                        ForEach(store.projects.prefix(6)) { p in
+                            Button("Compléter « \(p.name) »") { path.append(ResumeRoute(project: p)) }
+                        }
+                        Button("Annuler", role: .cancel) {}
+                    }
 
                     Button { measuring = true } label: {
                         BigTile(title: "Mesurer", subtitle: "D'un point à un autre",
@@ -159,10 +173,14 @@ struct ContentView: View {
             .navigationDestination(for: Bat3DProject.self) { p in
                 ProjectDetailView(project: p)
             }
+            .navigationDestination(for: ResumeRoute.self) { r in
+                ProjectDetailView(project: r.project, scanOnAppear: true)
+            }
             .fullScreenCover(isPresented: $scanning) {
                 RoomScanView { result in
                     let name = "Scan du \(frenchDate(Date()))"
-                    _ = await store.create(name: name, result: result)
+                    // Le projet s'ouvre : on y voit les pièces et on peut reprendre le scan.
+                    path.append(await store.create(name: name, result: result))
                 }
             }
             .fullScreenCover(isPresented: $measuring) {

@@ -107,39 +107,169 @@ final class ProjectStore: ObservableObject {
         load()
     }
 
-    /// Crée un projet à partir d'une ou plusieurs pièces scannées.
-    /// Plusieurs pièces sont fusionnées dans un même repère avec StructureBuilder.
+    // MARK: Scans, en une ou plusieurs fois
+
+    private func archive(_ p: Bat3DProject) -> ScanArchive { ScanArchive(folder: folder(p)) }
+
+    /// De quoi reprendre le scan d'un projet, avec la carte des lieux si le dernier scan en a laissé une.
+    func resume(_ p: Bat3DProject, redo: RoomData? = nil) -> ScanResume {
+        let a = archive(p)
+        let map = a.memory().mapBlock == nil ? nil : a.map()
+        return ScanResume(map: map, snapshot: map == nil ? nil : a.snapshot, roomCount: p.rooms.count, redo: redo)
+    }
+
+    /// Crée un projet à partir des pièces scannées.
     func create(name: String, result: ScanResult) async -> Bat3DProject {
-        let rooms = result.rooms
         var project = Bat3DProject(id: UUID(), name: name, createdAt: Date(), rooms: [], hasModel: false)
-        project.mesh = result.mesh
-        project.zones = rooms.flatMap { $0.sections.map(SectionData.init) }
+        await add(result, to: &project)
+        return project
+    }
+
+    /// Ajoute des pièces scannées au projet, ou remplace celles qui ont été refaites.
+    /// Renvoie les pièces à placer à la main, quand l'iPhone n'a pas pu se repérer.
+    @discardableResult
+    func add(_ result: ScanResult, to project: inout Bat3DProject) async -> Set<UUID> {
+        guard !result.rooms.isEmpty else { return [] }
         try? FileManager.default.createDirectory(at: folder(project), withIntermediateDirectories: true)
-        var finalRooms = rooms
-        if rooms.count > 1 {
-            do {
-                let builder = StructureBuilder(options: [.beautifyObjects])
-                let structure = try await builder.capturedStructure(from: rooms)
-                try structure.export(to: modelURL(project))
-                project.hasModel = true
-                if !structure.rooms.isEmpty { finalRooms = structure.rooms }
-            } catch {
-                print("StructureBuilder: \(error)")
-            }
-        } else if let room = rooms.first {
-            do {
-                try room.export(to: modelURL(project))
-                project.hasModel = true
-            } catch {
-                print("Export USDZ: \(error)")
+        let files = archive(project)
+        var memory = files.memory()
+        let before = project.rooms
+        let ids = result.rooms.map(\.id)
+        let replaced = before.first { ids.contains($0.id) }
+
+        // Une pièce refaite quitte son ancien groupe
+        for i in memory.blocks.indices { memory.blocks[i].rooms.removeAll { ids.contains($0) } }
+        for r in result.rooms { files.save(r.room, id: r.id) }
+
+        let known = result.located ? memory.blocks.firstIndex { $0.id == memory.mapBlock } : nil
+        let index: Int
+        if let known {
+            index = known
+            memory.blocks[index].rooms += ids
+        } else {
+            memory.blocks.append(ScanMemory.Block(rooms: ids))
+            index = memory.blocks.count - 1
+        }
+        let block = memory.blocks[index]
+        var captures = result.rooms.map { ($0.id, $0.room) }
+        for id in block.rooms where !ids.contains(id) { if let r = files.capture(id) { captures.append((id, r)) } }
+        captures.sort { (block.rooms.firstIndex(of: $0.0) ?? 0) < (block.rooms.firstIndex(of: $1.0) ?? 0) }
+
+        let others = before.filter { r in !block.rooms.contains(r.id) }
+        let assembled = await assemble(captures, exportTo: others.isEmpty ? modelURL(project) : nil)
+        project.hasModel = others.isEmpty && assembled.exported
+        if !project.hasModel { try? FileManager.default.removeItem(at: modelURL(project)) }
+
+        // Sans repère commun avec le plan existant, une première position est proposée, à ajuster ensuite
+        let toPlace = known == nil && !others.isEmpty
+        if toPlace {
+            memory.blocks[index].placement = RoomAlignment.firstGuess(assembled.rooms, beside: others, replacing: replaced)
+        }
+        let placement = memory.blocks[index].placement
+
+        let now = Date()
+        var rooms = before
+        for fresh in assembled.rooms {
+            var room = fresh.placed(placement)
+            if let i = rooms.firstIndex(where: { $0.id == room.id }) {
+                room = room.keepingIDs(of: rooms[i])
+                room.name = result.rooms.first { $0.id == room.id }?.name ?? rooms[i].name
+                room.scannedAt = ids.contains(room.id) ? now : rooms[i].scannedAt
+                rooms[i] = room
+            } else {
+                room.name = result.rooms.first { $0.id == room.id }?.name ?? "Pièce \(rooms.count + 1)"
+                room.scannedAt = now
+                rooms.append(room)
             }
         }
-        project.rooms = finalRooms.enumerated().map { i, r in
-            let n = i < result.names.count && finalRooms.count == result.names.count ? result.names[i] : "Pièce \(i + 1)"
-            return RoomData(r, name: n)
+        project.rooms = rooms
+
+        project.niches = RoomAlignment.reattach(project.niches ?? [], from: before, to: rooms)
+        let detected = result.niches.compactMap { $0.placed(placement).data(in: rooms.filter { ids.contains($0.id) }) }
+        project.niches = (project.niches ?? []) + detected
+        if project.niches?.isEmpty ?? true { project.niches = nil }
+
+        let zones = result.rooms.flatMap { $0.room.sections.map(SectionData.init) }.map { $0.placed(placement) }
+        let kept = (project.zones ?? []).filter { z in
+            guard let replaced, z.center.count == 3 else { return true }
+            return !replaced.covers(SIMD3(z.center[0], z.center[1], z.center[2]))
+        }
+        project.zones = kept + zones
+        if let mesh = result.mesh {
+            project.mesh = project.mesh?.merged(with: mesh, placed: placement) ?? mesh.merged(placed: placement)
+        }
+
+        if let map = result.map, files.save(map: map, snapshot: result.snapshot) { memory.mapBlock = memory.blocks[index].id }
+        memory.blocks.removeAll { $0.rooms.isEmpty && $0.id != memory.mapBlock }
+        files.save(memory)
+        save(project)
+        return toPlace ? Set(block.rooms) : []
+    }
+
+    /// Réunit des pièces d'un même repère avec StructureBuilder. Chaque pièce garde l'identifiant de sa capture.
+    private func assemble(_ captures: [(UUID, CapturedRoom)], exportTo url: URL?) async -> (rooms: [RoomData], exported: Bool) {
+        let raw = captures.map { id, room in RoomData(room, name: "", id: id) }
+        guard captures.count > 1 else {
+            guard let url, let room = captures.first?.1 else { return (raw, false) }
+            do { try room.export(to: url); return (raw, true) } catch { print("Export USDZ: \(error)"); return (raw, false) }
+        }
+        do {
+            let structure = try await StructureBuilder(options: [.beautifyObjects]).capturedStructure(from: captures.map { $0.1 })
+            var exported = false
+            if let url { do { try structure.export(to: url); exported = true } catch { print("Export USDZ: \(error)") } }
+            // Les pièces réunies en une seule par l'assemblage restent séparées : on garde alors les scans d'origine.
+            guard structure.rooms.count == captures.count else { return (raw, exported) }
+            let byID = Dictionary(structure.rooms.map { ($0.identifier, $0) }, uniquingKeysWith: { a, _ in a })
+            let sameIDs = captures.allSatisfy { byID[$0.1.identifier] != nil }
+            return (captures.enumerated().map { i, c in RoomData(sameIDs ? byID[c.1.identifier]! : structure.rooms[i], name: "", id: c.0) }, exported)
+        } catch {
+            print("StructureBuilder: \(error)")
+            return (raw, false)
+        }
+    }
+
+    /// Dernières pièces ajoutées sans repère commun : elles peuvent être déplacées sur le plan.
+    func movableRooms(_ p: Bat3DProject) -> Set<UUID> {
+        let here = Set(p.rooms.map(\.id))
+        guard let last = archive(p).memory().blocks.last(where: { !here.isDisjoint(with: $0.rooms) }) else { return [] }
+        let ids = here.intersection(last.rooms)
+        return ids.count < here.count ? ids : []
+    }
+
+    /// Déplace un groupe de pièces sur le plan.
+    func move(_ ids: Set<UUID>, by step: Placement, in project: inout Bat3DProject) {
+        let files = archive(project)
+        var memory = files.memory()
+        for i in memory.blocks.indices where !ids.isDisjoint(with: memory.blocks[i].rooms) {
+            memory.blocks[i].placement = memory.blocks[i].placement.followed(by: step)
+        }
+        files.save(memory)
+        let moved = project.rooms.filter { ids.contains($0.id) }
+        project.zones = project.zones?.map { z in
+            z.center.count == 3 && moved.contains { $0.covers(SIMD3(z.center[0], z.center[1], z.center[2])) } ? z.placed(step) : z
+        }
+        project.rooms = project.rooms.map { r in
+            guard ids.contains(r.id) else { return r }
+            var r = r.placed(step)
+            r.scannedAt = Date() // la WebApp reprend la nouvelle position
+            return r
         }
         save(project)
-        return project
+    }
+
+    /// Retire une pièce du projet. Le modèle à projeter ne correspond plus : il est refait au prochain scan.
+    func removeRoom(_ id: UUID, from project: inout Bat3DProject) {
+        let files = archive(project)
+        var memory = files.memory()
+        for i in memory.blocks.indices { memory.blocks[i].rooms.removeAll { $0 == id } }
+        files.save(memory)
+        files.removeCapture(id)
+        let before = project.rooms
+        project.rooms.removeAll { $0.id == id }
+        project.niches = project.niches.map { RoomAlignment.reattach($0, from: before, to: project.rooms) }
+        project.hasModel = false
+        try? FileManager.default.removeItem(at: modelURL(project))
+        save(project)
     }
 
     /// Copie le JSON dans un fichier temporaire au nom lisible, pour le partage.

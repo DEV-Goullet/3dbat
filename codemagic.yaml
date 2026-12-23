@@ -1,0 +1,33 @@
+# Second fournisseur de Mac, quand ceux de GitHub manquent (250 minutes gratuites par mois, compte personnel).
+# Lancé seulement par .github/scripts/codemagic.py, jamais à chaque envoi, pour ménager ces minutes.
+workflows:
+  ios:
+    name: App iPhone (compilation et contrôle)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 26.4
+    scripts:
+      - name: XcodeGen
+        script: |
+          set -e
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/xcodegen.zip" | shasum -a 256 -c
+          unzip -qo /tmp/xcodegen.zip -d /tmp
+          echo "PATH=/tmp/xcodegen/bin:$PATH" >> "$CM_ENV"
+      - name: Compiler
+        script: |
+          set -o pipefail
+          cd ios && xcodegen generate
+          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee xcodebuild-complet.txt | grep -E "error: |BUILD|App/.*warning" | tee compilation.txt
+      - name: Emballer
+        script: .github/scripts/ios_emballer.sh
+      - name: Contrôler les écrans
+        script: |
+          set -o pipefail
+          [ ! -f ios/QA/essai.sh ] || bash ios/QA/essai.sh 2>&1 | tee ios/essai.txt | grep -v "^SHOT "
+    artifacts:
+      - ios/3DBat.ipa
+      - ios/compilation.txt
+      - ios/essai.txt
+      - ios/QA/captures/*.jpg
