@@ -74,23 +74,34 @@ struct Scene3D: UIViewRepresentable {
         let v = ARView(frame: .zero)
         v.environment.background = .color(.init(white: 0.55, alpha: 1))
         let root = AnchorEntity(world: .zero)
-        for (n, white) in [(SIMD3<Float>(0, 0, 1), 0.9), ([1, 0, 0], 0.68), ([-1, 0, 0], 0.74), ([0, 1, 0], 0.8), ([0, -1, 0], 0.62)] as [(SIMD3<Float>, Double)] {
+        let sides: [(V, Double)] = [(V(0, 0, 1), 0.9), (V(1, 0, 0), 0.68), (V(-1, 0, 0), 0.74), (V(0, 1, 0), 0.8), (V(0, -1, 0), 0.62)]
+        for (n, white) in sides {
             let list = tris.filter { simd_dot($0.normal, n) > 0.9 }
             guard !list.isEmpty else { continue }
-            var d = MeshDescriptor(); d.positions = MeshBuffer(list.flatMap { [$0.a, $0.b, $0.c] })
-            d.primitives = .triangles((0..<UInt32(list.count)).flatMap { [$0*3, $0*3+1, $0*3+2, $0*3, $0*3+2, $0*3+1] })
+            var positions: [V] = [], indices: [UInt32] = []
+            for t in list {
+                let k = UInt32(positions.count)
+                positions.append(t.a); positions.append(t.b); positions.append(t.c)
+                for o in [0, 1, 2, 0, 2, 1] as [UInt32] { indices.append(k + o) }
+            }
+            var d = MeshDescriptor()
+            d.positions = MeshBuffer(positions)
+            d.primitives = .triangles(indices)
             root.addChild(ModelEntity(mesh: try! .generate(from: [d]), materials: [UnlitMaterial(color: .init(white: white, alpha: 1))]))
         }
         let cam = PerspectiveCamera(); cam.camera.fieldOfViewInDegrees = 60
-        cam.look(at: scene.hasPrefix("p") && scene != "partiel" ? [-0.9, 0.9, -1.5] : [-0.45, 1.1, -1.5], from: scene.hasPrefix("p") && scene != "partiel" ? [-0.4, 1.4, 1.3] : [0.1, 1.45, 0.6], relativeTo: nil)
+        let measuring = scene.hasPrefix("p") && scene != "partiel"
+        let aim: V = measuring ? V(-0.9, 0.9, -1.5) : V(-0.45, 1.1, -1.5)
+        let eye: V = measuring ? V(-0.4, 1.4, 1.3) : V(0.1, 1.45, 0.6)
+        cam.look(at: aim, from: eye, relativeTo: nil)
         root.addChild(cam); v.scene.addAnchor(root)
         let walls = NicheOutline(), niche = NicheOutline()
         v.scene.addAnchor(walls.anchor); v.scene.addAnchor(niche.anchor)
         let A = SIMD3<Float>(-2, 0, -1.5), B = SIMD3<Float>(N.x0, N.y0, -1.5), C = SIMD3<Float>(N.x1, N.y1, -1.5)
         switch scene {
         case "p1": niche.show(NicheShape.segments(points: [A], target: B))
-        case "p2": niche.show(NicheShape.segments(points: [A, B], target: C - SIMD3(0.1, 0.05, 0)))
-        case "p3": niche.show(NicheShape.segments(points: [A, B, C], target: SIMD3(-0.5, 1.3, -1.68)))
+        case "p2": niche.show(NicheShape.segments(points: [A, B], target: C - V(0.1, 0.05, 0)))
+        case "p3": niche.show(NicheShape.segments(points: [A, B, C], target: V(-0.5, 1.3, -1.68)))
         default:
             walls.show(faces.flatMap { NicheShape.loop($0.corners, width: 0.004) })
             niche.show(result.niches.flatMap { NicheShape.segments($0) }); niche.show(tiles: result.tiles)
