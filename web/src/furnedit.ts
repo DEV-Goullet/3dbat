@@ -88,7 +88,7 @@ function apart(p: Project, b: FurnBox, o: Furniture) {
 }
 
 /** Repères d'aimantation : murs, sol, plafond et meubles voisins alignés. */
-function marksFor(p: Project, f: Furniture, b: FurnBox) {
+export function marksFor(p: Project, f: Furniture, b: FurnBox) {
   const w = wallLines(p, b)
   const s: Mark[] = w.s.map((at) => ({ at, label: 'contre le mur' })), t: Mark[] = w.t.map((at) => ({ at, label: 'contre le mur' }))
   const y: Mark[] = [{ at: 0, label: 'au sol' }, { at: ceilingAt(p, b), label: 'au plafond' }]
@@ -154,7 +154,7 @@ const THROUGH = 0.35
 /** Murs pendant un déplacement. solid : infranchissables ; pass : franchis si on tire le meuble nettement dans une autre pièce ; open : sans effet. */
 export type Walls = 'solid' | 'pass' | 'open'
 /** Arrête le meuble `g`, parti de `b`, devant les murs. */
-function holdIn(p: Project, b: FurnBox, g: FurnBox, walls: Walls = 'solid'): boolean {
+export function holdIn(p: Project, b: FurnBox, g: FurnBox, walls: Walls = 'solid'): boolean {
   if (walls === 'open') return false
   const fr = wallFrames(p), dn = (q: P2, f: (typeof fr)[number]) => -dot({ x: q.x - f.a.x, z: q.z - f.a.z }, f.n), at = (q: P2, f: (typeof fr)[number]) => dot({ x: q.x - f.a.x, z: q.z - f.a.z }, f.u)
   const crossed = () => fr.filter((f) => {

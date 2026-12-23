@@ -5,7 +5,7 @@ import {
   Building2, Rotate3d, Footprints, Camera, Waypoints, Eye, Pencil, Split, ArrowLeftRight, RefreshCw, Printer, FileBox, Save,
   X, ChevronDown, Check, BrickWall, Smartphone, Grid2x2, ScanLine, DraftingCompass, Cuboid, Spline, FileDown, Layers, Frame,
   FlipHorizontal2, Cloud, PencilRuler, EyeOff, Sofa, ReceiptEuro, Briefcase, PaintRoller, Hammer, ClipboardList,
-  Mail, Link, Columns4, Columns2, Copy, Move, RotateCw, Microwave, ArrowDownToLine, MoveVertical,
+  Mail, Link, Columns4, Columns2, Copy, Move, RotateCw, Microwave, ArrowDownToLine, MoveVertical, SquareDashedMousePointer,
 } from 'lucide'
 
 type Node = [string, Record<string, string | number>][]
@@ -17,7 +17,7 @@ const ICONS: Record<string, Node> = {
   pencil: Pencil, split: Split, flip: ArrowLeftRight, refresh: RefreshCw, print: Printer, filebox: FileBox, save: Save, x: X,
   chevron: ChevronDown, check: Check, wall: BrickWall, phone: Smartphone, grid: Grid2x2, scan: ScanLine, compass: DraftingCompass,
   cube: Cuboid, columns: Columns2, spline: Spline, filedown: FileDown, layers: Layers, frame: Frame, swap: FlipHorizontal2, cloud: Cloud, plan: PencilRuler, eyeOff: EyeOff, sofa: Sofa,
-  receipt: ReceiptEuro, briefcase: Briefcase, roller: PaintRoller, hammer: Hammer, clipboard: ClipboardList, mail: Mail, link: Link, copy: Copy, move: Move, rotate: RotateCw, oven: Microwave, floor: ArrowDownToLine, updown: MoveVertical,
+  receipt: ReceiptEuro, briefcase: Briefcase, roller: PaintRoller, hammer: Hammer, clipboard: ClipboardList, mail: Mail, link: Link, copy: Copy, move: Move, rotate: RotateCw, oven: Microwave, floor: ArrowDownToLine, updown: MoveVertical, multi: SquareDashedMousePointer,
 } as unknown as Record<string, Node>
 
 export function ic(name: string, size = 18, cls = '') {

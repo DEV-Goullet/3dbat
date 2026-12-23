@@ -54,7 +54,7 @@ export const furnDef = (type: string): FurnDef => {
 /** Meuble rond : largeur et profondeur sont son diamètre. */
 export const isRound = (type: string) => type === 'round_table' || type === 'round_coffee'
 /** Plateau rond ou ovale. */
-const isOval = (type: string) => isRound(type) || type === 'oval_table'
+export const isOval = (type: string) => isRound(type) || type === 'oval_table'
 
 /** Places autour d'un plateau rond ou ovale, à écart régulier. a : angle vers l'extérieur, en radians. */
 export function seatsAround(W: number, D: number): { x: number; z: number; a: number }[] {

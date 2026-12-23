@@ -32,6 +32,8 @@ import { Eq3D, type Eq3DHooks } from './eq3d'
 import { Net3D } from './net3d'
 import { addPoint, hasRunHeight, removePoint, setRunHeight } from './route'
 import { Furn3D } from './furn3d'
+import { Group3D } from './group3d'
+import { canTurn, groupKind, groupNames } from './group'
 import { applyBox, boxOf, canBeColumn, columnNote, keepRound, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
 import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, outside, outsOf, placeEquipment, setHeight, setMount, SLOPE, usedOuts } from './plumbing'
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
@@ -81,7 +83,7 @@ function restore(s: string) {
   const p = JSON.parse(s) as Project
   const i = projects.findIndex((x) => x.id === p.id)
   if (i < 0) return
-  const keep = editor.selected
+  const keep = editor.selected, group = editor.multi, mode = editor.multiMode
   projects[i] = p
   lastSnap = s
   p.updatedAt = new Date().toISOString()
@@ -90,6 +92,7 @@ function restore(s: string) {
   editor.select(null)
   // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
   if (keep && (editTarget(p, keep) || wallTarget(p, keep) || [...(p.equipments ?? []), ...(p.networks ?? [])].some((e) => e.id === keep) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
+  if (group.length || mode) editor.setGroup(group, mode)
   updateUndoButtons()
   refreshTab()
   renderTools()
@@ -605,12 +608,14 @@ function refresh3d() {
     eq3d = new Eq3D(viewer, $('#view3dHost'), techHooks)
     net3d = new Net3D(viewer, $('#view3dHost'), techHooks)
     furn3d = makeFurn3D(viewer)
-    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place() }
-    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d })
+    group3d = makeGroup3D(viewer)
+    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place(); group3d!.place() }
+    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d, __group3d: group3d })
+    viewer.onAdd = (id) => { renderWallSheet($('#wallSheet'), null); editor.toggle(id); syncEdit() }
     viewer.onTechPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onFurnPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onOpPick = (id) => {
-      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active) return // un mur en cours de correction : onWallPick décide
+      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active && !group3d?.active) return // un mur en cours de correction : onWallPick décide
       if (id) renderWallSheet($('#wallSheet'), null)
       editor.select(id)
       syncEdit(true)
@@ -635,7 +640,7 @@ function refresh3d() {
   viewer.show(p, changedProj)
   viewerProject = p?.id ?? null
   // l'élément choisi sur le plan reste mis en valeur en 3D
-  if (tab === 'split' || !$('#wallSheet').classList.contains('show')) viewer.highlight(editor.selected)
+  if (tab === 'split' || !$('#wallSheet').classList.contains('show')) viewer.highlight(picked())
   syncEdit()
   const lb = $<HTMLButtonElement>('#v3dLidar')
   lb.hidden = !p?.meshInfo
@@ -652,6 +657,9 @@ let wall3d: Wall3D | null = null
 let eq3d: Eq3D | null = null
 let net3d: Net3D | null = null
 let furn3d: Furn3D | null = null
+let group3d: Group3D | null = null
+/** Élément choisi, ou liste des éléments choisis ensemble. */
+const picked = () => (editor.multi.length ? editor.multi : editor.selected)
 /** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
 let wallTouch: { id: string; at: { x: number; z: number } } | null = null
 
@@ -706,9 +714,32 @@ function makeFurn3D(v: Viewer3D) {
     close: () => { editor.select(null); syncEdit() },
     remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d(); toast('Meuble supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) },
     duplicate: (id) => { editor.select(id); editor.duplicateSelected(); redraw() },
+    more: multiUI,
     undo, redo,
     history: () => ({ undo: !!undoStack.length, redo: !!redoStack.length }),
   })
+}
+
+function makeGroup3D(v: Viewer3D) {
+  return new Group3D(v, $('#view3dHost'), {
+    commit: techHooks.commit, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
+    remove: removeMulti,
+    busy: () => editor.grouping,
+    duplicate: () => { editor.duplicateSelected(); refresh3d() },
+    turn: () => { editor.rotateSelected(90); refresh3d() },
+  })
+}
+function removeMulti() {
+  const n = editor.multi.length
+  editor.deleteSelected()
+  if (tab !== 'plan') refresh3d()
+  toast(`${n > 1 ? `${n} éléments supprimés` : 'Élément supprimé'}.`, undo, 'trash', 8000, 'Annuler')
+}
+/** Bouton « Plusieurs » : commence le choix, ou l'arrête. */
+function multiUI() {
+  if (editor.multiMode) editor.select(null)
+  else { renderWallSheet($('#wallSheet'), null); editor.startMulti() }
+  syncEdit()
 }
 
 /** Passe de la fiche du mur à ses poignées, dans la 3D. */
@@ -873,7 +904,7 @@ function cleanUI() {
 
 /** Montre les poignées de l'élément choisi, ou les retire. */
 function syncEdit(focus = false) {
-  if (!viewer || !edit3d || !wall3d || !eq3d || !net3d || !furn3d) return
+  if (!viewer || !edit3d || !wall3d || !eq3d || !net3d || !furn3d || !group3d) return
   const on = (tab === 'view3d' || tab === 'split') && viewer.mode === 'orbit' && !viewer.after && viewer.split == null
   const p = current(), id = on ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
   edit3d.target(p, wall ? null : id, focus)
@@ -882,7 +913,9 @@ function syncEdit(focus = false) {
   eq3d.target(p, id, focus)
   net3d.target(p, id, focus)
   furn3d.target(p, id, focus)
-  const editing = edit3d.active || wall3d.active || eq3d.active || net3d.active || furn3d.active
+  group3d.target(p, on ? editor.multi : [], on && editor.multiMode)
+  viewer.multi = editor.multiMode
+  const editing = edit3d.active || wall3d.active || eq3d.active || net3d.active || furn3d.active || group3d.active
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
   viewer.setDimsHidden(editing)
 }
@@ -949,10 +982,12 @@ function leaveSplit() {
 /** Élément choisi sur le plan ou en 3D : sa fiche s'ouvre et il change de couleur des deux côtés. */
 function onSelection() {
   renderInspector()
-  if (tab === 'view3d' && viewer) viewer.highlight(editor.selected)
+  updateHint()
+  for (const [sel, on] of [['#multiBtn', 'on'], ['#v3dMulti', 'active']]) $(sel).classList.toggle(on, editor.multiMode)
+  if (tab === 'view3d' && viewer) viewer.highlight(picked())
   if (tab !== 'split' || !viewer) return
   viewer.select(editor.selected)
-  viewer.revealSelection()
+  if (editor.multi.length) viewer.highlight(editor.multi); else viewer.revealSelection()
   syncEdit()
   // après travaux : une pièce ouvre ses finitions
   const room = viewer.after && viewer.split == null ? current()?.rooms.find((r) => r.id === editor.selected) : undefined
@@ -1118,12 +1153,21 @@ function updateHint() {
               ? `Cliquez pour poser : ${furnDef(t.type).label}. Il se plaque contre le mur proche (Maj pour le poser librement).`
               : t.kind === 'photo'
                 ? 'Cliquez sur le plan à l\u2019endroit où la photo a été prise.'
+                : editor.multiMode && !editor.multi.length ? 'Cliquez les éléments à déplacer ensemble, ou tracez un cadre autour.'
                 : ''
   h.textContent = matchMedia('(pointer: coarse)').matches ? msg.replace(/Cliquez sur/g, 'Touchez').replace(/Cliquez/g, 'Touchez').replace(/cliquez/g, 'touchez').replace(/Recliquez/g, 'Retouchez').replace(/double-cliquez ou Entrée/g, 'touchez deux fois').replace(/Double-clic ou Entrée/g, 'Touchez deux fois') : msg
   h.classList.toggle('show', !!msg)
 }
 
 $('#undoBtn').addEventListener('click', undo)
+$('#multiBtn').addEventListener('click', multiUI)
+$('#v3dMulti').addEventListener('click', () => {
+  if (!viewer) return
+  if (v3().mode !== 'orbit') $('.v3d-bar [data-mode="orbit"]').click()
+  if (v3().split != null) setCompare(false)
+  if (v3().after) $('#v3dAfter').click()
+  multiUI()
+})
 $('#measureBtn').addEventListener('click', () => {
   editor.setTool(editor.tool.kind === 'measure' ? { kind: 'select' } : { kind: 'measure' })
   $('#measureBtn').classList.toggle('on', editor.tool.kind === 'measure')
@@ -1164,10 +1208,25 @@ function corIcon(c: { h: number; d: number } | null) {
   return `<svg viewBox="0 0 40 30"><path d="M4 4H36M4 4V28" stroke="#78350f" stroke-width="3" fill="none"/><path d="M5 5H${5 + 18 * k}Q${5 + 10 * k} ${5 + 6 * k} 5 ${5 + 20 * k}Z" fill="#fbbf24" stroke="#b45309" stroke-width="1.5"/></svg>`
 }
 
+/** Fiche de plusieurs éléments choisis ensemble. */
+function groupInspector(p: Project, host: HTMLElement) {
+  const l = editor.multi, n = l.length, touch = matchMedia('(pointer: coarse)').matches, turn = canTurn(p, l)
+  host.innerHTML = `<button class="ins-close" title="Fermer">${ic('x', 16)}</button><h4>${ic('multi')}${n > 1 ? `${n} éléments choisis` : '1 élément choisi'}<span class="ins-chev">${ic('chevron', 16)}</span></h4>
+    <div class="ins-acts"><button id="gDup" title="Dupliquer (Ctrl+D)">${ic('copy', 16)}Dupliquer</button>${turn ? `<button id="gTurn" title="Tourner le groupe d'un quart de tour (R)">${ic('rotate', 16)}Tourner</button>` : ''}<button id="gDel" class="danger" title="Supprimer (Suppr)">${ic('trash', 16)}Supprimer</button></div>
+    <p>${esc(groupNames(p, l))}</p>
+    <p class="note">Tirez la croix ou l'un des éléments : tout le groupe suit. ${editor.multiMode ? `${touch ? 'Touchez' : 'Cliquez'} un élément pour l'ajouter ou le retirer, ou tracez un cadre.` : 'Maj + clic pour ajouter ou retirer un élément.'}</p>`
+  host.querySelector<HTMLButtonElement>('.ins-close')!.onclick = (e) => { e.stopPropagation(); editor.select(null) }
+  $('#gDup').onclick = () => editor.duplicateSelected()
+  $('#gDel').onclick = removeMulti
+  if (turn) $('#gTurn').onclick = () => editor.rotateSelected(90)
+  if (lastInspected !== 'multi') { lastInspected = 'multi'; host.classList.toggle('folded', isPhone()) }
+}
+
 function renderInspector() {
   const host = $('#inspector')
   const p = current()
   const id = editor.selected
+  if (p && editor.multi.length) { groupInspector(p, host); return }
   if (!p || !id) { host.innerHTML = ''; return }
   const eq = p.equipments?.find((e) => e.id === id)
   const net = p.networks?.find((n) => n.id === id)
@@ -1428,6 +1487,15 @@ function renderInspector() {
     if (sb) sb.onclick = () => { flipSide(p, id); persist(); editor.render(); renderInspector() }
   } else { host.innerHTML = ''; return }
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
+  if (del && groupKind(p, id)) {
+    const more = document.createElement('button')
+    more.className = 'btn secondary wide ins-more'
+    more.innerHTML = `${ic('multi', 16)}Choisir d'autres éléments`
+    more.title = 'Pour les déplacer ensemble'
+    more.onclick = () => { editor.startMulti(); syncEdit() }
+    const d = $('#insDel')
+    ;(d.closest('.row') ?? d).before(more)
+  }
   const x = document.createElement('button')
   x.className = 'ins-close'
   x.innerHTML = ic('x', 16)
