@@ -1,6 +1,6 @@
 import XCTest
 final class Tests: XCTestCase {
-    let app = XCUIApplication()
+    var app = XCUIApplication(bundleIdentifier: "qa.plan")
     func open(_ s: String) { app.launchEnvironment = ["SCENE": s]; app.launch(); sleep(5) }
     func shot(_ n: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "SHOT_" + n; a.lifetime = .keepAlways; add(a)
@@ -33,5 +33,19 @@ final class Tests: XCTestCase {
     }
     func testObjet() {
         open("objet"); shot("objet"); app.buttons["Forme"].tap(); sleep(1); shot("objet-forme")
+    }
+    func testNiche() {
+        app = XCUIApplication(bundleIdentifier: "qa.niche")
+        for s in ["murs", "partiel", "trouvee", "sol", "p1", "p2", "p3"] {
+            open(s)
+            let l = app.staticTexts["log"].label
+            print("LOG \(s) \(l)")
+            XCTAssertFalse(l.contains("KO"), l)
+            shot("niche-" + s)
+        }
+    }
+    func testCadre() {
+        app = XCUIApplication(bundleIdentifier: "qa.cadre")
+        for s in 0...4 { open("\(s)"); shot("cadre-\(s)") }
     }
 }

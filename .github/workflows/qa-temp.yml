@@ -18,7 +18,9 @@ jobs:
           cd ios/QA && xcodegen generate
           U=$(xcrun simctl create d "${{ matrix.device }}"); xcrun simctl bootstatus $U -b >/dev/null
           set +e
-          xcodebuild test -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build -resultBundlePath r.xcresult 2>&1 | grep -E "error: |BUILD|TEST|passed|failed"
+          xcodebuild build-for-testing -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build 2>&1 | grep -E "error: |BUILD"
+          for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre}.app; do xcrun simctl install $U $a; done
+          xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build -resultBundlePath r.xcresult 2>&1 | grep -E "error: |BUILD|TEST|passed|failed|COTES|LOG "
           R=${PIPESTATUS[0]}
           xcrun xcresulttool export attachments --path r.xcresult --output-path shots
           python3 - <<'P'
