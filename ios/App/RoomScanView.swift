@@ -147,6 +147,7 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
     var isBlank: Bool { rooms.isEmpty && progress.isEmpty }
 
     /// Pièces validées, carte des lieux et dernière image, pour enregistrer et pouvoir reprendre plus tard.
+    @MainActor
     func result() async -> ScanResult {
         let map = try? await arSession.currentWorldMap()
         // Le relief est enregistré à part : l'enlever allège beaucoup la carte.
