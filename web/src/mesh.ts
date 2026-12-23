@@ -13,6 +13,11 @@ function b64(s: string) {
   return out.buffer
 }
 
+export function encodeMesh(m: Mesh): MeshData {
+  const b = (a: Float32Array | Uint32Array) => cloud.toB64(new Uint8Array(a.buffer, a.byteOffset, a.byteLength))
+  return { vertexCount: m.positions.length / 3, triangleCount: m.indices.length / 3, positions: b(m.positions), indices: b(m.indices) }
+}
+
 export function decodeMesh(m: MeshData): Mesh {
   return { positions: new Float32Array(b64(m.positions)), indices: new Uint32Array(b64(m.indices)) }
 }
