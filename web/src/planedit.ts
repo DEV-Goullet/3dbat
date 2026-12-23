@@ -55,8 +55,10 @@ export class OpenDrag {
     const q = { x: w.x - t.pc.a.x, z: w.z - t.pc.a.z }, s = dot(q, t.pc.u), o = dot(q, t.pc.n)
     return s > t.lim.s0 - leave && s < t.lim.s1 + leave && o > t.pc.off0 - leave && o < t.pc.off1 + leave
   }
+  private full(t: EditTarget) { return t.lim.s1 - t.lim.s0 < t.rect.s1 - t.rect.s0 + 0.02 }
   private changeWall(w: P2, px: number): boolean {
-    const leave = Math.max(0.35, 22 * px)
+    // qui remplit son mur ne peut qu'en sortir : il s'en détache tout de suite
+    const leave = this.full(this.t) ? Math.max(0.12, 8 * px) : Math.max(0.35, 22 * px)
     if (this.onWall(this.t, w, leave)) return true
     const back = this.onWall(this.home.t, w, 0.05), nw = back ? null : nearestWall(this.p, w, Math.max(0.2, 14 * px))
     if (!back && (!nw || nw.f.w.id === this.host)) return true
@@ -83,7 +85,7 @@ export class OpenDrag {
     const D = dimsOf(t, r.rect), n = sideNames(t.pc.u), left = n.l === 'À gauche' || n.l === 'En haut'
     const ends = [`${n.l} ${cmTxt(D.l)}`, `${n.r.toLowerCase()} ${cmTxt(D.r)}`]
     if (!left) { ends[0] = `${n.r} ${cmTxt(D.r)}`; ends[1] = `${n.l.toLowerCase()} ${cmTxt(D.l)}` }
-    const limit = fits ? r.limit : 'Pas assez de place sur ce mur'
+    const limit = !fits ? 'Pas assez de place sur ce mur' : r.limit && this.h === 'move' && this.full(t) ? 'Remplit tout le mur : tirez vers un autre mur' : r.limit
     this.text = [this.h === 'move' ? ends.join(' · ') : `Largeur ${cmTxt(D.w)}`, limit ?? r.guides[0]?.label].filter(Boolean).join(' · ')
     this.stop = !!limit
   }
@@ -108,6 +110,18 @@ export function sectionDims(p: Project, s: Section) {
   const raw = mainAxis(wallFrames(p)) ?? 0, axis = raw - (Math.PI / 2) * Math.round(raw / (Math.PI / 2))
   const angle = ((((Math.atan2(u.z, u.x) - axis) / DEG) % 180) + 180) % 180
   return { L, u, n, pos: dot(s.a, n) - lo, max: hi - lo, from: side ? 'gauche' : 'haut', angle: angle > 179.95 ? 0 : angle, axis }
+}
+
+/** Écart, en degrés, d'une coupe ou d'une façade avec les murs du logement ; 0 si elle est d'équerre. */
+export function sectionSkew(p: Project, s: Section): number {
+  const a = sectionDims(p, s).angle % 90, d = Math.min(a, 90 - a)
+  return d > 1 && wallFrames(p).length ? d : 0
+}
+
+/** Première lettre libre pour nommer une coupe. */
+export function sectionName(p: Project): string {
+  const used = new Set((p.sections ?? []).map((s) => s.name))
+  return 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((c) => !used.has(c)) ?? 'Z'
 }
 
 export function setSection(p: Project, s: Section, k: 'pos' | 'len' | 'angle', v: number): string | null {

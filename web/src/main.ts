@@ -5,14 +5,14 @@ import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings, unconnectedNetworks } from './types'
 import { loadProjects, mend, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
-import { sectionDims, setSection, sideNames } from './planedit'
+import { sectionDims, sectionSkew, setSection, sideNames } from './planedit'
 import { PlanEditor } from './plan'
 import { Viewer3D, networkClashes } from './view3d'
-import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, givesOutside } from './metres'
+import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, doorLead } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
-import { autoSections, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
+import { autoSections, duplicateSection, straightenSection, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
 import { setOnOutline, registerObjects, stashObjects, uploadMissingObjects, importGLB, library } from './objects'
@@ -40,6 +40,8 @@ import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifold
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, closeRooms, detach, duplicateWall, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { fitFloors } from './floors'
+import { Room3D } from './room3d'
+import { duplicateRoom, moveRoom, roomContent, roomSpan } from './rooms'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
@@ -611,13 +613,14 @@ function refresh3d() {
     net3d = new Net3D(viewer, $('#view3dHost'), techHooks)
     furn3d = makeFurn3D(viewer)
     group3d = makeGroup3D(viewer)
-    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place(); group3d!.place() }
-    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d, __group3d: group3d })
+    room3d = makeRoom3D(viewer)
+    viewer.onFrame = () => { edit3d!.place(); wall3d!.place(); eq3d!.place(); net3d!.place(); furn3d!.place(); group3d!.place(); room3d!.place() }
+    Object.assign(window, { __edit3d: edit3d, __wall3d: wall3d, __eq3d: eq3d, __net3d: net3d, __furn3d: furn3d, __group3d: group3d, __room3d: room3d })
     viewer.onAdd = (id) => { renderWallSheet($('#wallSheet'), null); editor.toggle(id); syncEdit() }
     viewer.onTechPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onFurnPick = (id) => { renderWallSheet($('#wallSheet'), null); editor.select(id); syncEdit(true) }
     viewer.onOpPick = (id) => {
-      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active && !group3d?.active) return // un mur en cours de correction : onWallPick décide
+      if (!id && !edit3d?.active && !eq3d?.active && !net3d?.active && !furn3d?.active && !group3d?.active && !room3d?.active) return // un mur en cours de correction : onWallPick décide
       if (id) renderWallSheet($('#wallSheet'), null)
       editor.select(id)
       syncEdit(true)
@@ -628,9 +631,14 @@ function refresh3d() {
       wallTouch = id && at ? { id, at } : null
       renderWallSheet($('#wallSheet'), id)
     }
+    let idle = true
+    $('#view3dHost').addEventListener('pointerdown', () => { idle = !anyEdit() && !$('#wallSheet').classList.contains('show') }, true)
+    // toucher le sol referme d'abord ce qui est ouvert ; sinon il choisit la pièce
+    viewer.onFloorPick = (id) => { if (idle && tab === 'view3d') { editor.select(id); syncEdit() } }
     viewer.onPhotoPick = (id) => { openPhotoViewer(id) }
     viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id)
     viewer.onPick = (id) => {
+      editor.stack = viewer!.stack.filter((x) => !current()?.rooms.some((r) => r.id === x))
       editor.select(id)
       const c = viewer!.selectionCenter()
       if (c) editor.reveal(c)
@@ -663,6 +671,8 @@ let eq3d: Eq3D | null = null
 let net3d: Net3D | null = null
 let furn3d: Furn3D | null = null
 let group3d: Group3D | null = null
+let room3d: Room3D | null = null
+const anyEdit = () => [edit3d, wall3d, eq3d, net3d, furn3d, group3d, room3d].some((x) => x?.active)
 /** Élément choisi, ou liste des éléments choisis ensemble. */
 const picked = () => (editor.multi.length ? editor.multi : editor.selected)
 /** Dernier mur touché en 3D, et l'endroit : une ouverture ajoutée se place là. */
@@ -734,6 +744,36 @@ function makeGroup3D(v: Viewer3D) {
     duplicate: () => { editor.duplicateSelected(); refresh3d() },
     turn: () => { editor.rotateSelected(90); refresh3d() },
   })
+}
+function makeRoom3D(v: Viewer3D) {
+  return new Room3D(v, $('#view3dHost'), {
+    commit: techHooks.commit, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
+    remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d() },
+    duplicate: dupRoom, turn: turnRoom,
+  })
+}
+
+// ---------- Pièce entière ----------
+
+/** Une pièce déplacée change ce qui se recouvre : le sol et les avertissements sont recalculés. */
+function roomDone(id: string, msg: string, icon: 'copy' | 'rotate') {
+  persist()
+  editor.select(id)
+  renderTools()
+  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit() }
+  toast(msg, undo, icon, 8000, 'Annuler')
+}
+function dupRoom(id: string) {
+  const p = current(), n = p && duplicateRoom(p, id)
+  if (!p || !n) return
+  roomDone(n, `Copie créée : «\u00a0${p.rooms.find((r) => r.id === n)!.name}\u00a0». Tirez la croix pour la placer.`, 'copy')
+  editor.showRoom(n)
+  if (room3d?.active) room3d.focus()
+}
+function turnRoom(id: string, deg: number) {
+  const p = current()
+  if (!p || !moveRoom(p, id, { x: 0, z: 0 }, deg)) return
+  roomDone(id, `Pièce tournée de ${deg}°.`, 'rotate')
 }
 function removeMulti() {
   const n = editor.multi.length
@@ -937,8 +977,9 @@ function syncEdit(focus = false) {
   net3d.target(p, id, focus)
   furn3d.target(p, id, focus)
   group3d.target(p, on ? editor.multi : [], on && editor.multiMode)
+  room3d?.target(p, id, focus)
   viewer.multi = editor.multiMode
-  const editing = edit3d.active || wall3d.active || eq3d.active || net3d.active || furn3d.active || group3d.active
+  const editing = anyEdit()
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
   viewer.setDimsHidden(editing)
 }
@@ -1206,6 +1247,8 @@ $('#fitBtn').addEventListener('click', () => editor.fit())
 editor.onSelect = onSelection
 editor.onPart = (v, live) => { editor.part = v; setPart(v, live) }
 editor.onWallDuplicate = dupWall
+editor.onRoomDuplicate = dupRoom
+editor.onRoomTurn = turnRoom
 editor.onWallDelete = (id) => { if (editor.part) partDo('cut'); else wallDo(id, 'del') }
 editor.onDrag = () => { if (tab === 'split') sync3d() }
 editor.onToolDone = () => { renderTools() }
@@ -1244,6 +1287,33 @@ function groupInspector(p: Project, host: HTMLElement) {
   $('#gDel').onclick = removeMulti
   if (turn) $('#gTurn').onclick = () => editor.rotateSelected(90)
   if (lastInspected !== 'multi') { lastInspected = 'multi'; host.classList.toggle('folded', isPhone()) }
+}
+
+/** Nom court d'un élément du plan, pour le proposer dans une liste. */
+function shortName(p: Project, id: string): string {
+  const f = p.furniture?.find((x) => x.id === id), e = p.equipments?.find((x) => x.id === id), s = p.sections?.find((x) => x.id === id), n = p.networks?.find((x) => x.id === id)
+  if (f) return f.label || furnDef(f.type).label
+  if (e) return e.label || eqDef(e.type)?.label || 'Équipement'
+  if (n) return n.name || 'Tracé'
+  if (s) return s.kind === 'facade' ? s.name : `Coupe ${s.name}-${s.name}`
+  if (p.rooms.some((r) => r.walls.some((w) => w.id === id))) return 'Mur'
+  return p.photos?.some((x) => x.id === id) ? 'Photo' : editTarget(p, id)?.name ?? 'Ouverture'
+}
+/** Éléments superposés au point touché : un bouton chacun, pour ne pas avoir à retoucher plusieurs fois. */
+function stackRow(p: Project, host: HTMLElement, id: string) {
+  const l = editor.stack
+  if (l.length < 2 || !l.includes(id)) return
+  const names = l.map((x) => shortName(p, x)), row = document.createElement('div')
+  row.className = 'ins-stack'
+  row.setAttribute('role', 'group')
+  row.setAttribute('aria-label', 'Au même endroit')
+  row.innerHTML = `<span>Au même endroit</span>${l.map((x, i) => {
+    // deux éléments du même nom se distinguent par un numéro
+    const same = names.filter((n) => n === names[i]).length > 1 ? ` ${names.slice(0, i + 1).filter((n) => n === names[i]).length}` : ''
+    return `<button class="chip${x === id ? ' active' : ''}" aria-pressed="${x === id}" data-pick="${x}">${esc(names[i])}${same}</button>`
+  }).join('')}`
+  row.querySelectorAll<HTMLButtonElement>('[data-pick]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); editor.select(b.dataset.pick!) } })
+  host.querySelector('h4')?.after(row)
 }
 
 function renderInspector() {
@@ -1369,13 +1439,17 @@ function renderInspector() {
         <label>Longueur (cm)<input id="sL" type="number" min="50" value="${cm(sd.L)}"></label>
         <label>Angle (°)<input id="sA" type="number" step="15" value="${Math.round(sd.angle * 10) / 10}"></label>
       </div>
+      ${sectionSkew(p, sec) ? `<p class="note skew">${ic('alert', 15)}De travers : ${Math.round(sectionSkew(p, sec))}° avec les murs. Leurs épaisseurs paraissent plus grandes.</p><button id="sFix" class="btn secondary wide">${ic('ruler', 16)}Redresser</button>` : ''}
       <p class="note">Glissez la ligne pour la déplacer, tirez un bout pour l'allonger ou la faire pivoter.</p>
-      <div class="ins-acts more"><button id="sTurn">${ic('rotate', 16)}Tourner 90°</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
+      <div class="ins-acts more"><button id="sDup">${ic('copy', 16)}Dupliquer</button><button id="sTurn" title="Tourner de 90°">${ic('rotate', 16)}Tourner</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
     $<HTMLInputElement>('#sN').onchange = (e) => { sec.name = (e.target as HTMLInputElement).value || sec.name; persist(); editor.render() }
     num('#sP', (v) => secSet('pos', v / 100))
     num('#sL', (v) => secSet('len', v / 100))
     num('#sA', (v) => secSet('angle', v))
     $('#sTurn').onclick = () => { secSet('angle', sd.angle + 90); persist(); editor.render(); renderInspector() }
+    $('#sDup').onclick = () => editor.duplicateSelected()
+    const fix = host.querySelector<HTMLButtonElement>('#sFix')
+    if (fix) fix.onclick = () => { straightenSection(p, sec); persist(); editor.render(); renderInspector() }
     $('#sFlip').onclick = () => { const a = sec.a; sec.a = sec.b; sec.b = a; persist(); editor.render() }
     $('#sSee').onclick = () => { selectedSection = sec.id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
   } else if (niche) {
@@ -1400,11 +1474,13 @@ function renderInspector() {
     num('#nD', (v) => dim('d', v))
     placeActs()
   } else if (room) {
-    const m = roomMetrics(room)
+    const m = roomMetrics(room), span = roomSpan(p, room.id), inside = roomContent(p, room.id), nIn = inside.furniture.size + inside.equipments.size
     host.innerHTML = `<h4>${ic('square')}${esc(room.name)}</h4>
+      <div class="ins-acts"><button id="rDup" title="Dupliquer la pièce et son contenu (Ctrl+D)">${ic('copy', 16)}Dupliquer</button><button id="rTurn" title="Tourner la pièce d'un quart de tour (R)">${ic('rotate', 16)}Tourner 90°</button></div>
+      <p class="note">Tirez la croix pour déplacer toute la pièce${nIn ? `, avec ses ${nIn > 1 ? `${nIn} éléments` : 'meubles et équipements'}` : ''}. La flèche ronde la fait tourner.</p>
       <label>Nom <input id="rN" value="${esc(room.name)}"></label>
       <label>Hauteur sous plafond (cm)<input id="rH" type="number" value="${cm(m.height)}"></label>
-      <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
+      <p>${m.floorArea != null ? `Surface : <b>${nf(m.floorArea)} m²</b><br>` : ''}${span ? `Hors tout : ${nf(span[0])} × ${nf(span[1])} m<br>` : ''}Périmètre : ${nf(m.perimeter)} m<br>Murs nets : ${nf(m.wallNet)} m²</p>
       <div class="sub-title">Corniche au plafond</div>
       <div class="cor-chips">${CORNICES.map((c, k) => `<button data-c="${k}" class="${(c ? room.cornice && Math.abs(room.cornice.h - c.h) < 0.005 && Math.abs(room.cornice.d - c.d) < 0.005 : !room.cornice) ? 'active' : ''}">${corIcon(c)}<span>${c ? c.label : 'Aucune'}</span></button>`).join('')}</div>
       ${room.cornice ? `<details class="ne-exact"${CORNICES.some((c) => c && Math.abs(room.cornice!.h - c.h) < 0.005 && Math.abs(room.cornice!.d - c.d) < 0.005) ? '' : ' open'}><summary>Mesures exactes</summary><div class="grid2"><label>Hauteur (cm)<input id="rCh" type="number" value="${cm(room.cornice.h)}"></label><label>Saillie (cm)<input id="rCd" type="number" value="${cm(room.cornice.d)}"></label></div></details>` : ''}
@@ -1414,6 +1490,8 @@ function renderInspector() {
     host.querySelectorAll<HTMLButtonElement>('.cor-chips button').forEach((b) => (b.onclick = () => { const c = CORNICES[+b.dataset.c!]; room.cornice = c ? { h: c.h, d: c.d } : null; persist(); editor.render(); renderInspector() }))
     num('#rCh', (v) => { room.cornice = { ...room.cornice!, h: Math.max(0.02, v / 100) } })
     num('#rCd', (v) => { room.cornice = { ...room.cornice!, d: Math.max(0.01, v / 100) } })
+    $('#rDup').onclick = () => dupRoom(room.id)
+    $('#rTurn').onclick = () => turnRoom(room.id, 90)
     const spb = host.querySelector<HTMLButtonElement>('#rSplit')
     if (spb) spb.onclick = () => splitRoomUI(room.id)
     num('#rH', (v) => {
@@ -1481,7 +1559,7 @@ function renderInspector() {
     const fy = Math.min(...p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2)))
     const bottom = o.transform[13] - o.height / 2 - fy
     const props = (p.openingProps ??= {})[id] ?? {}
-    const isCl = o.category === 'opening' && !!props.posts
+    const isCl = o.category === 'opening' && !!props.posts, lead = o.category === 'door' ? doorLead(p, id) : null
     const title = o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : isCl ? ic('claustra') + 'Claustra (poteaux bois)' : ic('bay') + 'Baie libre'
     host.innerHTML = `<h4>${title}</h4>
       <div class="grid2">
@@ -1492,7 +1570,7 @@ function renderInspector() {
       </div>
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
       ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>
-      <label class="check-row"><input id="oExt" type="checkbox"${givesOutside(p, id) ? ' checked' : ''}> Donne sur l'extérieur ou le palier</label>` : ''}
+      <label class="check-row"><input id="oExt" type="checkbox"${lead!.outside ? ' checked' : ''}> Donne sur l'extérieur ou le palier</label>${lead!.why && props.outside === undefined ? `<p class="note">${esc(lead!.why)}</p>` : ''}` : ''}
       ${placeRow()}
       <div class="row"><button id="oDup">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>
       <p class="note">Glissez sur le plan pour déplacer, même jusqu'à un autre mur.</p>`
@@ -1512,6 +1590,7 @@ function renderInspector() {
     if (sb) sb.onclick = () => { flipSide(p, id); persist(); editor.render(); renderInspector() }
   } else { host.innerHTML = ''; return }
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
+  stackRow(p, host, id)
   if (del && groupKind(p, id)) {
     const more = document.createElement('button')
     more.className = 'btn secondary wide ins-more'
@@ -1816,7 +1895,7 @@ function renderSections() {
     <div class="group-title">Coupes</div>${cuts.map(btn).join('') || '<p class="note">Aucune coupe.</p>'}
     <button id="autoSec" class="btn secondary wide">${ic('refresh', 16)}Recalculer coupes et façades</button>
     <p class="note">Coupe sur mesure : onglet Plan, outil « Ligne de coupe ».</p>
-    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : `<button id="secMove" class="btn secondary wide">${ic('move', 16)}Déplacer sur le plan</button><button id="secDel" class="danger wide">Supprimer</button>`}` : ''}`
+    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : `<button id="secMove" class="btn secondary wide">${ic('move', 16)}Déplacer sur le plan</button><button id="secDup" class="btn secondary wide">${ic('copy', 16)}Dupliquer</button><button id="secDel" class="danger wide">Supprimer</button>`}` : ''}`
   list.querySelectorAll<HTMLButtonElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => { selectedSection = b.dataset.sec!; renderSections(); if (window.innerWidth <= 760) host.scrollIntoView({ behavior: 'smooth' }) }))
   $('#autoSec').onclick = () => {
     const auto = autoSections(p)
@@ -1842,11 +1921,16 @@ function renderSections() {
   if (pb && sec) pb.onclick = () => printSheets(p, [{ title: sec.kind === 'facade' ? sec.name : `Coupe ${sec.name}-${sec.name}`, kind: 'section', build: (z) => sectionSvg(p, sec, z, true) }], 'A4')
   const mb = list.querySelector<HTMLButtonElement>('#secMove')
   if (mb && sec) mb.onclick = () => { document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')!.click(); document.querySelector<HTMLButtonElement>('.tabs button[data-tab="plan"]')!.click(); editor.select(sec.id) }
+  const dup = list.querySelector<HTMLButtonElement>('#secDup')
+  if (dup && sec) dup.onclick = () => { const c = duplicateSection(p, sec.id); if (c) { selectedSection = c.id; persist(); renderSections() } }
   const db = list.querySelector<HTMLButtonElement>('#secDel')
   if (db && sec) db.onclick = () => { p.sections = secs.filter((x) => x.id !== sec.id); persist(); renderSections() }
   if (!sec) { host.innerHTML = `<div class="sec-empty">${ic('scissors', 40)}<br>Choisissez une vue</div>`; return }
-  const r = sectionSvg(p, sec, fs)
-  host.innerHTML = `<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Inter Variable, Inter, sans-serif">${r.body}</svg>`
+  const r = sectionSvg(p, sec, fs), skew = sectionSkew(p, sec), all = secs.filter((x) => sectionSkew(p, x))
+  host.innerHTML = `${skew ? `<div class="overlap-note skew-note"><p>${ic('alert', 18)}<span><b>${sec.kind === 'facade' ? 'Cette façade est vue' : 'Cette coupe est'} de travers</b>, à ${Math.round(skew)}° des murs : les longueurs et les épaisseurs sont faussées.</span></p><button id="secFix" class="btn primary">Redresser</button>${all.length > 1 ? `<button id="secFixAll" class="btn secondary">Tout redresser (${all.length})</button>` : ''}</div>` : ''}<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Inter Variable, Inter, sans-serif">${r.body}</svg>`
+  const mend = (l: Section[]) => { for (const x of l) straightenSection(p, x); persist(); renderSections() }
+  host.querySelector<HTMLButtonElement>('#secFix')?.addEventListener('click', () => mend([sec]))
+  host.querySelector<HTMLButtonElement>('#secFixAll')?.addEventListener('click', () => mend(all))
   attachPanZoom(host.querySelector<SVGSVGElement>('svg.plan')!)
 }
 
@@ -1997,7 +2081,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const opt = (v: string, l: string, sel: boolean) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(l)}</option>`
   host.innerHTML = `<div class="ws-head"><div><h4>${ic('wall', 18)}${esc(title)}</h4><p>${esc(sub)} · ${fm(w.width)} × ${fm(w.height)} m · ${fm(w.width * w.height)} m²</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
     <div class="ws-body">
-      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
+      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><button class="btn wide ws-room">${ic('square', 17)}Choisir toute la pièce</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
       <div class="ws-sec"><h5>Composition</h5>
         ${info.layers.length ? wallSectionSvg(info.layers) : '<p class="ws-empty">Composition non renseignée. Choisissez un modèle courant ou ajoutez les couches une à une, de la pièce vers l\u2019autre face.</p>'}
         <label class="ws-row"><span>Modèle</span><select class="ws-preset"><option value="">${info.layers.length ? 'Remplacer par un modèle…' : 'Choisir un modèle…'}</option>${presets.map((x) => opt(x.id, x.label, false)).join('')}</select></label>
@@ -2021,6 +2105,8 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   q<HTMLButtonElement>('.ws-x').onclick = () => { host.classList.remove('show'); host.innerHTML = ''; viewer?.highlight(null); onClose?.() }
   const mv = host.querySelector<HTMLButtonElement>('.ws-move')
   if (mv) mv.onclick = () => editWall3d(wallId)
+  const all = host.querySelector<HTMLButtonElement>('.ws-room')
+  if (all) all.onclick = () => { const r = p.rooms.find((x) => x.walls.some((k) => k.id === wallId)); if (r) editWall3d(r.id) }
   const kill = host.querySelector<HTMLButtonElement>('.ws-kill')
   if (kill) kill.onclick = () => { renderWallSheet(host, null); wallDo(wallId, 'del') }
   host.querySelectorAll<HTMLButtonElement>('[data-add3d]').forEach((b) => (b.onclick = () => addOnWall3d(b.dataset.add3d as 'window', wallId)))

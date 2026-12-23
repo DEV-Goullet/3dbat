@@ -371,7 +371,7 @@ export function nichesOnPiece(p: Project, pc: WallPiece): NicheCut[] {
 
 // ---- Sens d'ouverture des portes ----
 
-const CIRCULATION = /couloir|dégagement|degagement|entrée|entree|hall|palier|circulation|corridor/i
+export const CIRCULATION = /couloir|dégagement|degagement|entrée|entree|hall|palier|circulation|corridor/i
 
 /** La porte s'ouvre-t-elle du côté de la face intérieure du tronçon (pièce pc.roomIdx) ? */
 export function doorIntoInside(p: Project, op: OpeningInfo, pc: WallPiece): boolean {

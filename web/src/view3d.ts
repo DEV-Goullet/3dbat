@@ -868,6 +868,8 @@ export class Viewer3D {
   onAdd: (id: string) => void = () => {}
   onPhotoPick: (id: string) => void = () => {}
   onRoomPick: (roomId: string | null) => void = () => {}
+  /** sol touché, sans rien devant : la pièce entière */
+  onFloorPick: (roomId: string) => void = () => {}
   private pickPhoto(cx: number, cy: number): string | null {
     const g = this.content?.getObjectByName('photos')
     if (!g || !g.visible || !g.children.length) return null
@@ -879,6 +881,8 @@ export class Viewer3D {
   /** Vue double : un clic sélectionne n'importe quel élément, et la sélection est tenue par le plan. */
   linked = false
   onPick: (id: string | null) => void = () => {}
+  /** éléments superposés au dernier point touché en vue liée au plan */
+  stack: string[] = []
   private hiId: string | null = null
   private hiSaved = new Map<THREE.Mesh | THREE.Sprite, THREE.Material | THREE.Material[]>()
   private hiGroup: THREE.Group | null = null
@@ -1580,6 +1584,7 @@ export class Viewer3D {
       const wall = hit?.kind === 'wall' ? hit.id : null
       this.highlight(wall)
       this.onWallPick(wall, hit?.at)
+      if (hit?.kind === 'room' && !this.dims) this.onFloorPick(hit.id)
     })
   }
 
@@ -1734,7 +1739,7 @@ export class Viewer3D {
       if (o?.userData.wallId) {
         return { kind: 'wall', id: this.wallSide(o.userData.wallId, h.point), at: { x: h.point.x, z: h.point.z } }
       }
-      const room = p.rooms.find((rm) => { const q = roomPoly(rm); return q && pointInPoly({ x: h.point.x, z: h.point.z }, q) })
+      const room = p.rooms.find((rm) => { if (this.hidden.has(rm.id)) return false; const q = roomPoly(rm); return q && pointInPoly({ x: h.point.x, z: h.point.z }, q) })
       if (room) return { kind: 'room', id: room.id }
     }
     return null
@@ -1784,6 +1789,7 @@ export class Viewer3D {
       if (g) for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
     }
     const list = [...new Set([...solid, ...this.pickOpenings(cx, cy).map((o) => o.id), ...ghost])]
+    this.stack = list
     const view = this.viewKey()
     const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < 6
     this.lastPick = { x: cx, y: cy, view }
