@@ -198,6 +198,7 @@ final class NicheARModel: ObservableObject {
     @Published var live: String = ""
     @Published var error: String?
     private var anchors: [AnchorEntity] = []
+    private let outline = NicheOutline()
     private var timer: Timer?
 
     func start() {
@@ -205,11 +206,17 @@ final class NicheARModel: ObservableObject {
         config.planeDetection = [.horizontal, .vertical]
         if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) { config.sceneReconstruction = .mesh }
         arView.session.run(config)
-        tracker.start(arView)
+        if outline.anchor.scene == nil { arView.scene.addAnchor(outline.anchor) }
+        tracker.start(arView) { [weak self] target in self?.drawOutline(to: target) }
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateLive() }
     }
 
     func stop() { timer?.invalidate(); timer = nil; tracker.stop(); arView.session.pause() }
+
+    /// Le contour suit le point visé, pour voir ce qui sera retenu avant de valider.
+    private func drawOutline(to target: SIMD3<Float>?) {
+        outline.show(NicheShape.segments(points: points, target: target))
+    }
 
     private func updateLive() {
         guard let p = tracker.aim()?.point else { live = ""; return }
@@ -218,6 +225,9 @@ final class NicheARModel: ObservableObject {
         switch n {
         case 1: live = "À \(cm(horiz(points[0], p))) cm du coin, \(cm(p.y - points[0].y)) cm du sol"
         case 2: live = "Largeur ≈ \(cm(horiz(points[1], p))) cm, hauteur ≈ \(cm(p.y - points[1].y)) cm"
+        case 3:
+            let shape = NicheMeasure(points + [p])
+            live = shape.map { "Profondeur ≈ \(cm($0.d)) cm" } ?? ""
         default: live = ""
         }
     }
@@ -232,6 +242,7 @@ final class NicheARModel: ObservableObject {
         arView.scene.addAnchor(anchor)
         anchors.append(anchor)
         points.append(p)
+        drawOutline(to: nil)
         return true
     }
 
@@ -239,6 +250,7 @@ final class NicheARModel: ObservableObject {
         guard !points.isEmpty else { return }
         points.removeLast()
         if let a = anchors.popLast() { arView.scene.removeAnchor(a) }
+        drawOutline(to: nil)
     }
 
     func reset() { while !points.isEmpty { undo() } }
@@ -285,9 +297,9 @@ struct NicheMeasureView: View {
 
     private let steps: [(String, String)] = [
         ("Le coin du mur, au ras du sol", "Placez-vous face au mur. Visez le coin à gauche du mur, tout en bas, là où le mur touche le sol."),
-        ("Le coin en bas à gauche de la niche", "Visez l'angle en bas à gauche de l'ouverture de la niche."),
-        ("Le coin en haut à droite de la niche", "Visez l'angle en haut à droite de l'ouverture de la niche."),
-        ("Le fond de la niche", "Visez le milieu du fond de la niche, pour connaître sa profondeur."),
+        ("Le coin en bas à gauche de la niche", "Visez l'angle en bas à gauche de l'ouverture. Un trait blanc relie le coin du mur au point visé."),
+        ("Le coin en haut à droite de la niche", "Visez l'angle en haut à droite. Le cadre blanc doit suivre le bord de la niche."),
+        ("Le fond de la niche", "Visez le milieu du fond. Le contour prend la profondeur de la niche."),
     ]
     private let labels = ["Étagère encastrée", "Niche de douche", "Niche au-dessus des WC", "Renfoncement du sol au plafond"]
 

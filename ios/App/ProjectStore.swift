@@ -138,6 +138,8 @@ final class ProjectStore: ObservableObject {
             let n = i < result.names.count && finalRooms.count == result.names.count ? result.names[i] : "Pièce \(i + 1)"
             return RoomData(r, name: n)
         }
+        let niches = result.niches.compactMap { $0.data(in: project.rooms) }
+        if !niches.isEmpty { project.niches = niches }
         save(project)
         return project
     }

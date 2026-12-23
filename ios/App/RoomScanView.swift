@@ -1,6 +1,7 @@
 import SwiftUI
 import RoomPlan
 import ARKit
+import RealityKit
 
 /// Pilote RoomCaptureView. Les pièces sont scannées une par une dans la même session AR
 /// (même repère), pour que StructureBuilder puisse les assembler. Entre deux pièces,
@@ -12,7 +13,8 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
     @Published var rooms: [CapturedRoom] = []
     @Published var names: [String] = []
     @Published var errorMessage: String?
-    @Published var meshTriangles = 0
+    /// Creux et niches repérés dans le relief, en coordonnées monde
+    @Published var nicheScan = NicheScan()
     @Published var tipIndex = 0
     /// Largeur / hauteur de l'image de la caméra, en portrait
     @Published var cameraAspect: CGFloat = 3 / 4
@@ -20,6 +22,8 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
     let arSession = ARSession()
     private var meshAnchors: [UUID: ARMeshAnchor] = [:]
     private var meshTimer: Timer?
+    private let detectQueue = DispatchQueue(label: "bat3d.niches", qos: .userInitiated)
+    private var detecting = false
     private var tipTimer: Timer?
     private var aspectTimer: Timer?
 
@@ -95,6 +99,9 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
         meshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.collectMesh() }
     }
 
+    /// Murs des pièces déjà scannées, pour les retracer pendant le passage « détails ».
+    var wallFaces: [WallFace] { rooms.flatMap { WallFace.all(in: RoomData($0, name: "")) } }
+
     func finishDetails() {
         collectMesh()
         meshTimer?.invalidate()
@@ -104,7 +111,20 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
     private func collectMesh() {
         guard let anchors = arSession.currentFrame?.anchors else { return }
         for a in anchors { if let m = a as? ARMeshAnchor { meshAnchors[m.identifier] = m } }
-        meshTriangles = meshAnchors.values.reduce(0) { $0 + $1.geometry.faces.count }
+        guard !detecting, !meshAnchors.isEmpty else { return }
+        detecting = true
+        let anchorList = Array(meshAnchors.values)
+        let captured = rooms
+        detectQueue.async {
+            let faces = captured.flatMap { WallFace.all(in: RoomData($0, name: "")) }
+            let scan = NicheDetector.scan(faces: faces, relief: anchorList.flatMap { $0.reliefTriangles })
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.detecting = false
+                if scan.niches.count > self.nicheScan.niches.count { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                self.nicheScan = scan
+            }
+        }
     }
 
     /// Maillage fusionné en coordonnées monde, sommets regroupés sur une grille de 2 cm.
@@ -168,10 +188,45 @@ struct RoomCaptureRepresentable: UIViewRepresentable {
     func updateUIView(_ uiView: RoomCaptureView, context: Context) {}
 }
 
+/// Image de la caméra pendant le passage « détails », avec les murs, les creux et les niches repérés.
+/// La vue de RoomPlan reste dessous : une fois la pièce terminée, elle n'affiche plus que la maquette.
+struct DetailsCameraView: UIViewRepresentable {
+    let session: ARSession
+    let walls: [WallFace]
+    let scan: NicheScan
+
+    final class Coordinator {
+        let walls = NicheOutline()
+        let niches = NicheOutline()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> ARView {
+        let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        view.session = session
+        view.scene.addAnchor(context.coordinator.walls.anchor)
+        view.scene.addAnchor(context.coordinator.niches.anchor)
+        context.coordinator.walls.show(walls.flatMap { NicheShape.loop($0.corners, width: 0.004) })
+        return view
+    }
+
+    func updateUIView(_ uiView: ARView, context: Context) {
+        context.coordinator.niches.show(scan.niches.flatMap { NicheShape.segments($0) })
+        context.coordinator.niches.show(tiles: scan.tiles)
+    }
+
+    /// La session sert encore aux pièces suivantes : la vue la rend avant de disparaître.
+    static func dismantleUIView(_ uiView: ARView, coordinator: Coordinator) {
+        uiView.session = ARSession()
+    }
+}
+
 struct ScanResult {
     var rooms: [CapturedRoom]
     var names: [String]
     var mesh: MeshData?
+    var niches: [FoundNiche] = []
 }
 
 struct RoomScanView: View {
@@ -187,7 +242,12 @@ struct RoomScanView: View {
     var body: some View {
         ZStack {
             FullCameraFrame(aspect: controller.cameraAspect) {
-                RoomCaptureRepresentable(controller: controller)
+                ZStack {
+                    RoomCaptureRepresentable(controller: controller)
+                    if controller.phase == .details {
+                        DetailsCameraView(session: controller.arSession, walls: controller.wallFaces, scan: controller.nicheScan)
+                    }
+                }
             }
             .ignoresSafeArea(.keyboard)
 
@@ -268,7 +328,7 @@ struct RoomScanView: View {
                 .animation(.easeInOut, value: controller.tipIndex)
         }
         if controller.phase == .details {
-            coach(icon: "sparkles", text: "Balayez lentement le haut des murs (corniches) et les renfoncements, à 1 m environ. \(controller.meshTriangles / 1000) k triangles.")
+            NicheScanCoach(niches: controller.nicheScan.niches, hasTiles: !controller.nicheScan.tiles.isEmpty)
         }
     }
 
@@ -318,6 +378,11 @@ struct RoomScanView: View {
                     }
                 }
             }
+            if !controller.nicheScan.niches.isEmpty {
+                let n = controller.nicheScan.niches.count
+                Label(n > 1 ? "\(n) niches repérées, ajoutées au plan" : "1 niche repérée, ajoutée au plan", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold()).foregroundStyle(Theme.leaf)
+            }
             Button { controller.startDetails() } label: {
                 Label("Ajouter les détails (niches, corniches)", systemImage: "sparkles")
                     .frame(maxWidth: .infinity)
@@ -332,7 +397,7 @@ struct RoomScanView: View {
                 Button {
                     saving = true
                     Task {
-                        await onSave(ScanResult(rooms: controller.rooms, names: controller.names, mesh: controller.exportMesh()))
+                        await onSave(ScanResult(rooms: controller.rooms, names: controller.names, mesh: controller.exportMesh(), niches: controller.nicheScan.niches))
                         controller.cancel()
                         dismiss()
                     }
