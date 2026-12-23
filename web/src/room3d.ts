@@ -98,15 +98,15 @@ export class Room3D {
     const d = this.drag!, a = (d.g.step.deg * Math.PI) / 180, o = { x: d.origin.x - d.g.pivot.x, z: d.origin.z - d.g.pivot.z }
     return new THREE.Vector3(d.g.pivot.x + o.x * Math.cos(a) - o.z * Math.sin(a), 0.05, d.g.pivot.z + o.x * Math.sin(a) + o.z * Math.cos(a))
   }
-  private focus() {
+  /** Vue plongeante sur la pièce, centrée au-dessus de la barre. */
+  focus() {
     const c = this.pos(false), r = this.room(), poly = r && roomPoly(r)
     if (!c || !poly) return
     const R = Math.max(...poly.map((v) => Math.hypot(v[0] - c.x, v[2] - c.z))) + 0.8, k = Math.tan((this.v.camera.fov * Math.PI) / 360), W = this.host.clientWidth, H = this.host.clientHeight
-    // vue plongeante, la pièce au-dessus de la barre
     const dir = this.v.camera.position.clone().sub(c); dir.y = 0
     if (dir.length() < 0.1) dir.set(0, 0, 1)
     dir.normalize().multiplyScalar(0.55).add(new THREE.Vector3(0, 1, 0)).normalize()
-    this.v.flyTo(c, c.clone().addScaledVector(dir, Math.max(5, R / (0.8 * k * Math.min(1, W / H)))))
+    this.v.flyTo(c, c.clone().addScaledVector(dir, Math.max(5, R / (0.6 * k * Math.min(1, W / H)))))
   }
 
   private screen(q: THREE.Vector3) {

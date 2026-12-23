@@ -751,18 +751,19 @@ function makeRoom3D(v: Viewer3D) {
 // ---------- Pièce entière ----------
 
 /** Une pièce déplacée change ce qui se recouvre : le sol et les avertissements sont recalculés. */
-function roomDone(id: string, msg: string, icon: 'copy' | 'rotate', focus = false) {
+function roomDone(id: string, msg: string, icon: 'copy' | 'rotate') {
   persist()
   editor.select(id)
   renderTools()
-  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit(focus) }
+  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit() }
   toast(msg, undo, icon, 8000, 'Annuler')
 }
 function dupRoom(id: string) {
   const p = current(), n = p && duplicateRoom(p, id)
   if (!p || !n) return
-  roomDone(n, `Copie créée : « ${p.rooms.find((r) => r.id === n)!.name} ». Tirez la croix pour la placer.`, 'copy', true)
+  roomDone(n, `Copie créée : «\u00a0${p.rooms.find((r) => r.id === n)!.name}\u00a0». Tirez la croix pour la placer.`, 'copy')
   editor.showRoom(n)
+  if (room3d?.active) room3d.focus()
 }
 function turnRoom(id: string, deg: number) {
   const p = current()

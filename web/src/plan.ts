@@ -1068,10 +1068,23 @@ export class PlanEditor {
   }
   /** Recadre le plan si cette pièce sort de la vue (une copie posée à côté, par exemple). */
   showRoom(id: string) {
-    const r = this.project()?.rooms.find((x) => x.id === id), P = r && roomPoly(r)
-    if (!P) return
-    const m = 0.5, b = this.vb
-    if (P.some((v) => v[0] < b.x + m || v[0] > b.x + b.w - m || v[2] < b.y + m || v[2] > b.y + b.h - m)) this.fit()
+    const r = this.project()?.rooms.find((x) => x.id === id), P = r && roomPoly(r), wrap = this.host.parentElement, h = this.host.getBoundingClientRect()
+    if (!P || !h.width || !h.height) return
+    // zone libre du plan, entre la barre d'outils et la fiche ou le message posés dessus
+    const covers = [wrap?.querySelector('.inspector'), document.querySelector('.toast')].flatMap((e) => { const q = e?.getBoundingClientRect(); return q?.height && q.top > h.top && q.top < h.bottom && q.left < h.right && q.right > h.left ? [q.top] : [] })
+    const top = Math.max(h.top, wrap?.querySelector('.plan-ctrl')?.getBoundingClientRect().bottom ?? 0) + 8, low = Math.min(h.bottom, ...covers) - 8
+    const xs = P.map((v) => v[0]), zs = P.map((v) => v[2]), k0 = this.px(), w = h.width - 16, free = low - top
+    if (free < 60) return
+    // les deux poignées dépassent un peu de la pièce
+    const x0 = Math.min(...xs) - 0.3, x1 = Math.max(...xs) + 0.3 + 40 * k0, z0 = Math.min(...zs) - 0.3, z1 = Math.max(...zs) + 0.3
+    const k = Math.max(k0, (x1 - x0) / w, (z1 - z0) / free), inside = (lo: number, hi: number, a: number, b: number) => (lo < a ? lo - a : hi > b ? hi - b : 0)
+    // même centre si la vue doit s'élargir, puis glissement juste suffisant
+    let x = this.vb.x + (this.vb.w - h.width * k) / 2, y = this.vb.y + (this.vb.h - h.height * k) / 2
+    x += inside(x0, x1, x + 8 * k, x + (8 + w) * k)
+    y += inside(z0, z1, y + (top - h.top) * k, y + (low - h.top) * k)
+    if (k === k0 && x === this.vb.x && y === this.vb.y) return
+    this.vb = { x, y, w: h.width * k, h: h.height * k }
+    this.render()
   }
 
   /** Partie du mur choisie : sa zone, sa longueur et ses deux limites à tirer. */
