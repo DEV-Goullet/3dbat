@@ -95,6 +95,17 @@ for (const alone of [true, false]) test(`un mur du groupe ne franchit ni une fen
   assert.ok(h.stop && h.by.x > 3 && h.by.x <= 3.7 + 1e-6, `arrêt avant le mur d’en face (${h.by.x} m)`)
   wallMode.alone = true
 })
+test('tous les murs choisis : le logement avance d’un bloc, même avec un mur très court', () => {
+  const p = flat(), id = addOpening(p, 'B1', 1.5, 'window')!, x0 = spot(p, id)
+  p.rooms.push(room('C', [[0, 4], [0.2, 4], [0.2, 4.1], [0, 4.1]]))
+  p.furniture = [{ id: 'f', type: 'sofa', x: 2, z: 1.5, w: 1, d: 0.8, h: 1, rot: 0 }]
+  const was = JSON.stringify(p), g = new GroupMove(p, p.rooms.flatMap((r) => r.walls.map((w) => w.id))), r = g.move(1.2, -0.7, 0)
+  assert.equal(r.stop, undefined, r.note)
+  near(area(p, 0), 12); closed(p)
+  near(spot(p, id).x - x0.x, 1.2); near(spot(p, id).z - x0.z, -0.7)
+  near(p.furniture![0].x, 3.2, 1e-6)
+  g.reset(); assert.equal(JSON.stringify(p), was)
+})
 test('un mur du groupe s’aligne sur un mur du logement', () => {
   const p = flat()
   p.rooms.push(room('C', [[0, 4], [4.5, 4], [4.5, 7], [0, 7]]))

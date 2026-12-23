@@ -71,6 +71,9 @@ export class ArchMove {
   readonly aligns: { n: P2; d: number; label: string }[] = []
 
   private widths: ReturnType<typeof shownWidths>
+  /** tous les murs sont choisis : le logement avance d'un bloc, avec tout ce qu'il contient */
+  readonly all: boolean = false
+  private zones: { z: { center: number[] }; c: number[] }[] = []
   /** ce qu'un mur choisi ne franchit pas, dans sa pièce : mur parallèle ou ouverture restés en place. d : course permise, signée, de face */
   private facing: { n: P2; d: number; why: string }[] = []
 
@@ -80,6 +83,13 @@ export class ArchMove {
     const frames = wallFrames(p), frame = (id: string) => frames.find((f) => f.w.id === id)
     const walls = ids.filter((id) => archKind(p, id) === 'wall' && frame(id))
     for (const id of walls) for (const x of sameElement(p, id)) this.on.add(x)
+    if (walls.length && frames.every((f) => this.on.has(f.w.id))) {
+      this.all = true
+      this.zones = (p.zones ?? []).map((z) => ({ z, c: [...z.center] }))
+      for (const x of [...(p.furniture ?? []), ...(p.equipments ?? [])]) this.carried.push(x.id)
+      for (const n of p.networks ?? []) n.points.forEach((q, i) => { if (!q.eq) this.points.push({ net: n.id, i }) })
+      return
+    }
     // murs emmenés en entier : leurs deux bouts bougent avec eux
     const whole = new Set<string>()
     for (const id of walls) {
@@ -134,13 +144,22 @@ export class ArchMove {
   /** Le groupe contient des murs, pas seulement des ouvertures. */
   get walls() { return this.on.size > 0 }
   /** Remet les murs, les ouvertures et tout ce qu'ils portent comme au départ. */
-  restore() { putBase(this.p, this.base) }
+  restore() { putBase(this.p, this.base); for (const { z, c } of this.zones) z.center = [...c] }
 
   /** Écrit le déplacement depuis l'état de départ ; rend ce qui l'empêche (le projet est alors à remettre en place). */
   apply(by: P2): string | null {
     const p = this.p
     this.restore()
     if (!by.x && !by.z) return null
+    if (this.all) {
+      for (const { z, c } of this.zones) z.center = [c[0] + by.x, c[1], c[2] + by.z]
+      for (const r of p.rooms) {
+        for (const o of [...r.walls, ...r.doors, ...r.windows, ...r.openings, ...r.objects]) { o.transform[12] += by.x; o.transform[14] += by.z }
+        // le sol est écrit en coordonnées du plan : seuls ses sommets bougent
+        for (const l of r.floors) if (l.polygon) l.polygon = l.polygon.map((v) => [v[0] + by.x, v[1], v[2] + by.z])
+      }
+      return null
+    }
     for (const g of this.facing) if (dot(by, g.n) * Math.sign(g.d) > Math.abs(g.d) + 0.002) return g.why
     // les ouvertures du groupe sont mises de côté : elles ne gênent pas les murs qui bougent avec elles
     const mine = new Map<string, Surface>(), hold = new Set(this.slides.flatMap((s) => s.ids)), LISTS = ['doors', 'windows', 'openings'] as const

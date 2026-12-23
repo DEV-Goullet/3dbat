@@ -79,7 +79,7 @@ export class GroupMove {
     // un point raccordé suit son équipement ; les autres se déplacent avec le tracé
     this.pts = pick(p.networks, ids).flatMap((n) => n.points.flatMap((q, i) => (q.eq ? [] : [{ net: n.id, i, x: q.x, z: q.z }])))
     for (const { net, i } of this.arch?.points ?? []) if (!ids.includes(net)) { const q = p.networks!.find((n) => n.id === net)!.points[i]; this.pts.push({ net, i, x: q.x, z: q.z }) }
-    this.photos = pick(p.photos, ids).map((q) => ({ q, x: q.x, z: q.z }))
+    this.photos = (this.arch?.all ? p.photos ?? [] : pick(p.photos, ids)).map((q) => ({ q, x: q.x, z: q.z }))
     const still = new Set(ids.flatMap((id) => (archKind(p, id) === 'wall' ? sameElement(p, id) : [])))
     this.rest = { ...p, furniture: (p.furniture ?? []).filter((f) => !all.includes(f.id)), rooms: still.size ? (JSON.parse(JSON.stringify(p.rooms)) as Project['rooms']).map((r) => ({ ...r, walls: r.walls.filter((w) => !still.has(w.id)) })) : p.rooms }
   }
