@@ -11,8 +11,8 @@ let usdz: URL = {
     try! FileManager.default.copyItem(at: Bundle.main.url(forResource: "chaise", withExtension: "usdz")!, to: to)
     return to
 }()
-let res = ScannedObjectResult(name: "Meuble", usdz: usdz, glb: Data(), size: [0.72, 0.85, 0.78])
-let obj = ScannedObject(name: "Fauteuil du salon", w: 0.72, h: 0.85, d: 0.78)
+let res = ScannedObjectResult(name: "Meuble", usdz: usdz, glb: Data(), size: [0.83, 0.46, 0.57])
+let obj = ScannedObject(name: "Fauteuil du salon", w: 0.83, h: 0.46, d: 0.57)
 struct Root: View {
     @State var name = "Meuble"
     @State var log = ""
@@ -27,6 +27,7 @@ struct Root: View {
                 Card { ObjectRow(object: obj, usdz: usdz) } }.padding(20) }.background(Theme.background)
             case "reticle": ZStack { Color.gray.ignoresSafeArea()
                 ReticleHUD(state: ReticleState(phase: .grazing, normal: [0, 0.94, 0.34], axis: [1, 0, 0], closure: 0, presence: 1), liveDistance: 2.41) }.tracksDeviceFlip()
+            case "shape": ShapeOnly()
             case "tour": capture(false)
             case "tour-fini": capture(true)
             default: outcome(.done(res))
@@ -55,6 +56,15 @@ struct Root: View {
     func outcome(_ s: ObjectOutcomeView.Stage) -> some View {
         ObjectOutcomeView(stage: s, name: $name, onKeep: { log = "garde \($0.name)" }, onRetry: { log = "recommence" }, onClose: { log = "ferme" })
     }
+}
+import SceneKit
+struct ShapeOnly: View { // rendu « Forme » hors écran, même code que l'app
+    @State var img: UIImage?
+    var body: some View { ZStack { Color.white; if let img { Image(uiImage: img).resizable().scaledToFit() } }
+        .task { guard let m = ObjectScene.load(usdz) else { return }; m.apply(.shape)
+            let r = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil); r.scene = m.scene; r.autoenablesDefaultLighting = true
+            r.pointOfView = m.scene.rootNode.childNodes.first { $0.camera != nil }
+            img = r.snapshot(atTime: 0, with: CGSize(width: 800, height: 800), antialiasingMode: .multisampling4X) } }
 }
 struct QAApp: App { var body: some Scene { WindowGroup { Root().tint(Theme.leaf).fontDesign(.rounded).environment(\.locale, Locale(identifier: "fr_FR")) } } }
 QAApp.main()

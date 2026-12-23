@@ -3,7 +3,6 @@ on: {push: {branches: [claude/project-thread-yp89hf]}}
 permissions: {contents: read}
 jobs:
   statique:
-    if: false
     runs-on: macos-26-intel
     timeout-minutes: 50
     strategy:
@@ -28,9 +27,9 @@ jobs:
           xcodebuild -project QA.xcodeproj -scheme QA -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build build 2>&1 | grep -E "error: |BUILD"
           xcrun simctl bootstatus $U -b >/dev/null
           xcrun simctl install $U build/Build/Products/Debug-iphonesimulator/QA.app
-          for s in review:0 review:1 tour:0 tour:1 tour-fini:0 tour-fini:1 viewer:0 viewer:1 lists:0 processing:0 failed:0 reticle:1; do
+          for s in lists:0 review:0 review:1 viewer:0 shape:0; do
             SIMCTL_CHILD_SCENE=${s%:*} SIMCTL_CHILD_FLIP=${s#*:} xcrun simctl launch --terminate-running-process $U qa.objets >/dev/null
-            sleep 14; xcrun simctl io $U screenshot s.png 2>/dev/null
+            sleep 25; xcrun simctl io $U screenshot s.png 2>/dev/null
             sips -Z 1300 -s format jpeg -s formatOptions 65 s.png --out s.jpg >/dev/null
             echo "SHOT ${{ matrix.n }}-${s/:/-flip} $(base64 -i s.jpg | tr -d '\n')"
           done
