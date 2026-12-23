@@ -12,7 +12,7 @@ enum ObjectScene {
         fileprivate let radius: Float
         fileprivate let original: [(SCNGeometry, [SCNMaterial])]
 
-        /// Couleurs réelles sans ombrage ajouté, ou forme seule en gris pour repérer trous et déformations.
+        /// Couleurs scannées, ou forme seule en gris pour repérer trous et déformations.
         func apply(_ style: Style) {
             for (geometry, materials) in original {
                 geometry.materials = style == .photo ? materials : [ObjectScene.clay]
@@ -33,7 +33,7 @@ enum ObjectScene {
     private static let clay: SCNMaterial = {
         let m = SCNMaterial()
         m.lightingModel = .lambert
-        m.diffuse.contents = UIColor(white: 0.78, alpha: 1)
+        m.diffuse.contents = UIColor(white: 0.62, alpha: 1)
         m.isDoubleSided = true
         return m
     }()
@@ -43,7 +43,7 @@ enum ObjectScene {
         var original: [(SCNGeometry, [SCNMaterial])] = []
         scene.rootNode.enumerateHierarchy { node, _ in
             guard let g = node.geometry else { return }
-            for m in g.materials { m.lightingModel = .constant; m.isDoubleSided = true }
+            for m in g.materials { m.lightingModel = .lambert; m.isDoubleSided = true }
             original.append((g, g.materials))
         }
         guard !original.isEmpty else { return nil }
@@ -55,6 +55,12 @@ enum ObjectScene {
         camera.camera?.fieldOfView = 40
         camera.camera?.automaticallyAdjustsZRange = true
         scene.rootNode.addChildNode(camera)
+        // Lumière d'ambiance, complétée par l'éclairage par défaut qui suit la caméra : un objet clair garde son relief.
+        let ambient = SCNNode()
+        ambient.light = SCNLight()
+        ambient.light?.type = .ambient
+        ambient.light?.intensity = 300
+        scene.rootNode.addChildNode(ambient)
         let loaded = Loaded(scene: scene, camera: camera,
                             center: SCNVector3((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2),
                             radius: simd_length(size) / 2, original: original)
@@ -125,7 +131,7 @@ struct ObjectModelView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white)
+            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.sand2)
             if let model {
                 ObjectSceneView(model: model, style: style, resetCount: resetCount)
                     .id(url)
@@ -142,7 +148,7 @@ struct ObjectModelView: View {
                         Button { resetCount += 1 } label: {
                             Image(systemName: "arrow.counterclockwise").font(.headline)
                                 .foregroundStyle(Theme.skyInk).frame(width: 44, height: 44)
-                                .background(Theme.sand2, in: Circle())
+                                .background(.white, in: Circle())
                         }
                         .accessibilityLabel("Recentrer")
                     }
@@ -179,7 +185,8 @@ actor ObjectThumbnailer {
         if let known = UIImage(contentsOfFile: file.path) { return known }
         guard let model = ObjectScene.load(usdz), let device = MTLCreateSystemDefaultDevice() else { return nil }
         let renderer = SCNRenderer(device: device, options: nil)
-        model.scene.background.contents = UIColor.white
+        model.scene.background.contents = UIColor(Theme.sand2)
+        renderer.autoenablesDefaultLighting = true
         renderer.scene = model.scene
         renderer.pointOfView = model.scene.rootNode.childNodes.first { $0.camera != nil }
         let image = renderer.snapshot(atTime: 0, with: CGSize(width: 360, height: 360), antialiasingMode: .multisampling4X)
@@ -194,7 +201,7 @@ struct ObjectThumbnail: View {
 
     var body: some View {
         ZStack {
-            Color.white
+            Theme.sand2
             if let image { Image(uiImage: image).resizable().scaledToFit() }
             else { Image(systemName: "cube.transparent").font(.title).foregroundStyle(Theme.sky) }
         }
