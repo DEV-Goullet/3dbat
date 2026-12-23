@@ -232,6 +232,7 @@ struct ProjectDetailView: View {
                         Spacer()
                         Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0)).foregroundStyle(Theme.bark.opacity(0.4))
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if open {

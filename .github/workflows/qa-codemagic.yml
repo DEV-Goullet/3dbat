@@ -37,7 +37,7 @@ jobs:
         name: essai-codemagic
         path: recu
         retention-days: 7
-      - if: always()
-        run: |
-          cd recu; for z in *.zip; do unzip -qo "$z" -d z; done
-          cat $(find . -name compilation.txt) $(find . -name essai.txt)
+    - if: always()
+      run: |
+        cd recu; for z in *.zip; do unzip -qo "$z" -d z; done
+        cat $(find . -name compilation.txt) $(find . -name essai.txt)

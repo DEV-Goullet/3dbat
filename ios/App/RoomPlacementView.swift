@@ -138,7 +138,10 @@ struct RoomPlacementView: View {
                 }
             }
             let c = room.middle
-            ctx.draw(Text(room.name).font(.caption.bold()).foregroundColor(Theme.skyInk), at: f.point(x: c.x, z: c.z))
+            RoomNameLabel(room.name, at: f.point(x: c.x, z: c.z), walls: room.walls.map {
+                let (a, b) = $0.endpoints2D
+                return (f.point(x: Float(a.x), z: Float(a.y)), f.point(x: Float(b.x), z: Float(b.y)))
+            }).draw(in: ctx)
         }
     }
 }

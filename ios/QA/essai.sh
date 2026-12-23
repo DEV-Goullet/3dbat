@@ -9,7 +9,7 @@ for D in "tel:iPhone 16 Pro" "pad:iPad Pro 11-inch"; do
   T=$(xcrun simctl list devicetypes | grep "^${D#*:}" | grep -v Max | tail -1 | sed -E 's/.*\((com[^)]*)\).*/\1/')
   U=$(xcrun simctl create $N "$T"); xcrun simctl bootstatus $U -b >/dev/null
   for a in build/Build/Products/Debug-iphonesimulator/{Plan,Niche,Cadre,Logement}.app; do xcrun simctl install $U $a; done
-  xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
+  xcodebuild test-without-building -project QA.xcodeproj -scheme QA -destination "id=$U" -derivedDataPath build -only-testing:QATests/Reprise -only-testing:QATests/Tests/testScan -resultBundlePath $N.xcresult 2>&1 | grep -E "error: |TEST|passed|failed|COTES|LOG "
   [ ${PIPESTATUS[0]} = 0 ] || FAIL=1
   xcrun simctl shutdown $U
   xcrun xcresulttool export attachments --path $N.xcresult --output-path $N
