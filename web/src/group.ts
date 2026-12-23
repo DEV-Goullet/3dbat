@@ -1,12 +1,13 @@
 // Plusieurs éléments choisis ensemble : les déplacer d'un bloc, les tourner, les dupliquer, les supprimer.
 // Calculs purs, sans affichage. Les murs, les ouvertures et les coupes n'en font pas partie : ils se corrigent un par un.
-import type { Equipment, Furniture, LayerKind, Photo, Project } from './types'
-import { eqDef } from './types'
+import type { Equipment, Furniture, LayerKind, Network, Photo, Project } from './types'
+import { eqDef, NET_SOURCES } from './types'
 import type { P2 } from './geometry'
-import { snapToWall } from './geometry'
+import { dist, snapToWall } from './geometry'
+import { pointInPoly, roomPoly, wallFrames } from './arch'
 import { furnCorners, furnDef } from './furniture'
 import { applyBox, boxOf, furnAxes, holdIn, marksFor, norm, type FurnBox, type Walls } from './furnedit'
-import { moveEquipment, placeEquipment, placeOf } from './plumbing'
+import { frameAt, growManifold, halfWidth, moveEquipment, placeEquipment, placeOf, slideOff } from './plumbing'
 
 export type GroupKind = 'furn' | 'eq' | 'net' | 'photo'
 export function groupKind(p: Project, id: string): GroupKind | null {
@@ -146,21 +147,80 @@ export function turnGroup(p: Project, ids: string[], deg: number): boolean {
   return true
 }
 
+/** « Prises (copie) », puis « Prises (copie 2) ». */
+function copyName(p: Project, name: string): string {
+  const base = name.replace(/ \(copie(?: \d+)?\)$/, ''), used = new Set((p.networks ?? []).map((n) => n.name))
+  let s = `${base} (copie)`
+  for (let k = 2; used.has(s); k++) s = `${base} (copie ${k})`
+  return s
+}
+/** Copie d'un tracé. Il suit les équipements copiés (twin) et part de la même source ; ses autres points sont libres. */
+function copyNet(p: Project, n: Network, twin: Map<string, string>): Network {
+  const src = NET_SOURCES[n.type], root = src?.end ? n.points.length - 1 : 0
+  const home = src && (p.equipments ?? []).find((e) => src.types.includes(e.type) && (e.id === n.points[root]?.eq || dist(e, n.points[root]) < 0.05))
+  return {
+    ...n, id: crypto.randomUUID(), name: copyName(p, n.name),
+    points: n.points.map(({ eq: tied, ...q }, i) => { const t = tied && twin.get(tied); return t ? { ...q, eq: t } : i === root && home ? { ...q, eq: home.id } : q }),
+  }
+}
+/** Un tracé décalé dont la source ne bouge pas : son premier tronçon garde sa direction. */
+function straightStart(n: Network, was: Network) {
+  const P = n.points, W = was.points, end = NET_SOURCES[n.type]?.end, k = (i: number) => (end ? P.length - 1 - i : i)
+  if (P.length < 3 || !P[k(0)].eq || dist(P[k(0)], W[k(0)]) > 1e-6 || P[k(1)].eq) return
+  const a = W[k(0)], b = W[k(1)], c = W[k(2)], L = dist(a, b), M = dist(b, c)
+  if (L < 0.05 || M < 0.05 || Math.abs(((b.x - a.x) * (c.x - b.x) + (b.z - a.z) * (c.z - b.z)) / L / M) > 0.1) return
+  const u = { x: (b.x - a.x) / L, z: (b.z - a.z) / L }, q = P[k(1)], s = (q.x - a.x) * u.x + (q.z - a.z) * u.z
+  q.x = a.x + u.x * s; q.z = a.z + u.z * s
+}
+
 /** Copie les meubles, équipements et tracés à côté des originaux. Les photos ne sont pas copiées. Rend les copies. */
 export function duplicateGroup(p: Project, ids: string[]): string[] {
   const twin = new Map<string, string>(), id = (old: string) => { const n = crypto.randomUUID(); twin.set(old, n); return n }
   const fu = pick(p.furniture, ids).map((f) => ({ ...f, id: id(f.id) }))
   const eq = pick(p.equipments, ids).map((e) => ({ ...e, id: id(e.id) }))
-  const ne = pick(p.networks, ids).map((n) => ({
-    ...n, id: id(n.id), name: `${n.name} (copie)`,
-    points: n.points.map(({ eq: tied, ...q }) => { const t = tied && twin.get(tied); return t ? { ...q, eq: t } : q }),
-  }))
+  const from = pick(p.networks, ids), ne: Network[] = []
   if (fu.length) p.furniture = [...p.furniture!, ...fu]
   if (eq.length) p.equipments = [...p.equipments!, ...eq]
-  if (ne.length) p.networks = [...p.networks!, ...ne]
-  const out = [...twin.values()]
+  for (const n of from) { const c = copyNet(p, n, twin); ne.push(c); p.networks = [...p.networks!, c] }
+  const out = [...twin.values(), ...ne.map((n) => n.id)]
   new GroupMove(p, out).move(0.3, 0.3, 0)
+  ne.forEach((n, i) => { straightStart(n, from[i]); growManifold(p, n) })
   return out
+}
+
+/** Copie un seul élément juste à côté de lui. far : la place manquait, la copie est sur un autre mur ou contre l'original. */
+export function duplicateOne(p: Project, id: string): { id: string; far: boolean } | null {
+  const e = p.equipments?.find((x) => x.id === id)
+  if (!e) { const c = duplicateGroup(p, [id])[0]; return c ? { id: c, far: false } : null }
+  const c: Equipment = { ...e, id: crypto.randomUUID() }, s = spotNear(p, e)
+  p.equipments = [...p.equipments!, c]
+  placeEquipment(p, c, s.q)
+  return { id: c.id, far: s.far }
+}
+/** Place libre la plus proche : sur le même mur à la même hauteur, sinon sur un mur de la même pièce ; hors des murs, dans la pièce. */
+function spotNear(p: Project, e: Equipment): { q: P2; far: boolean } {
+  const half = halfWidth(e), step = Math.max(0.25, 2 * half + 0.05), clear = (q: P2, d: number) => (p.equipments ?? []).every((o) => dist(o, q) > d)
+  const on = placeOf(p, e) === 'wall' ? frameAt(p, e, 0.25) : null
+  if (on) {
+    const { f, s } = on, off = (e.x - f.a.x) * f.n.x + (e.z - f.a.z) * f.n.z
+    const fits = (q: P2) => dist(slideOff(p, q, e.h, half), q) < 0.01
+    for (const gap of [step, Math.max(0.12, 2 * half + 0.01)]) for (let k = 1; k * gap < f.L; k++) for (const v of [s + k * gap, s - k * gap]) {
+      const q = { x: f.a.x + f.u.x * v + f.n.x * off, z: f.a.z + f.u.z * v + f.n.z * off }
+      if (v >= half + 0.02 && v <= f.L - half - 0.02 && clear(q, gap - 0.02) && fits(q)) return { q, far: false }
+    }
+    let best: P2 | null = null, bd = Infinity
+    for (const g of wallFrames(p)) if (g.i === f.i && g.w.id !== f.w.id) for (let v = half + 0.1; v <= g.L - half - 0.1; v += 0.05) {
+      const q = { x: g.a.x + g.u.x * v, z: g.a.z + g.u.z * v }, d = dist(q, e)
+      if (d < bd && clear(q, step - 0.02) && fits(q)) { bd = d; best = q }
+    }
+    return { q: best ?? { x: e.x + f.u.x * 0.1, z: e.z + f.u.z * 0.1 }, far: true }
+  }
+  const home = p.rooms.map(roomPoly).find((o) => o && pointInPoly(e, o))
+  for (const r of [0.3, 0.45, 0.6, 0.9, 1.2]) for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4, q = { x: e.x + r * Math.cos(a), z: e.z + r * Math.sin(a) }
+    if (clear(q, 0.25) && (!home || pointInPoly(q, home)) && !frameAt(p, q, 0.13)) return { q, far: false }
+  }
+  return { q: { x: e.x + 0.15, z: e.z + 0.15 }, far: true }
 }
 
 /** Retire ces éléments ; les tracés qui restent gardent leurs points, détachés de l'équipement retiré. */
