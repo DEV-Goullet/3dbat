@@ -4,8 +4,8 @@ import * as THREE from 'three'
 import type { Furniture, Project } from './types'
 import type { Viewer3D } from './view3d'
 import { parseCm } from './edit3d'
-import { applyBox, boxOf, canBeColumn, columnNote, depthSide, dimsOfFurn, dragFace, furnAxes, handlesOfFurn, isHung, liftFurn, moveFurn, norm, sameBox, setFurnDim, setFurnType, slideFurn, spinFurn, turnFurn, type FurnBox, type FurnDim, type FurnEdit, type FurnHandle } from './furnedit'
-import { furnDef, furnOptions } from './furniture'
+import { applyBox, boxOf, canBeColumn, columnNote, depthSide, dimsOfFurn, dragFace, furnAxes, handlesOfFurn, isHung, keepRound, liftFurn, moveFurn, norm, sameBox, setFurnDim, setFurnType, slideFurn, spinFurn, turnFurn, type FurnBox, type FurnDim, type FurnEdit, type FurnHandle } from './furnedit'
+import { furnDef, furnOptions, isRound } from './furniture'
 import { ic } from './icons'
 import { numPad } from './numpad'
 
@@ -275,7 +275,7 @@ export class Furn3D {
     }
     applyBox(f, r ? r.box : now)
     if (!r) return
-    const text = d.h === 'turn' ? `Angle ${nb(f.rot / 100)}°` : d.h === 'move' || d.h === 'lift' ? (d.hung || d.h === 'lift' ? `À ${nb(f.y ?? 0)} cm du sol` : 'Déplacer') : `${{ w: 'Largeur', h: 'Hauteur du meuble', d: 'Profondeur' }[DIM_OF[d.h] as 'w']} ${nb(f[DIM_OF[d.h] as 'w'])} cm`
+    const text = d.h === 'turn' ? `Angle ${nb(f.rot / 100)}°` : d.h === 'move' || d.h === 'lift' ? (d.hung || d.h === 'lift' ? `À ${nb(f.y ?? 0)} cm du sol` : 'Déplacer') : `${{ w: this.name('w'), h: 'Hauteur du meuble', d: 'Profondeur' }[DIM_OF[d.h] as 'w']} ${nb(f[DIM_OF[d.h] as 'w'])} cm`
     this.bubble.textContent = [text, r.limit ?? r.note].filter(Boolean).join(' · ')
     this.bubble.classList.toggle('stop', !!r.limit)
     this.bubble.hidden = false
@@ -331,6 +331,7 @@ export class Furn3D {
 
   // ---- mesures à taper ----
 
+  private name(k: FurnDim) { return k === 'w' && this.f && isRound(this.f.type) ? 'Diamètre' : DIM_TITLE[k] }
   private value(k: FurnDim) { return k === 'a' ? norm(this.f!.rot) / 100 : k === 'b' ? this.f!.y ?? 0 : this.f![k] }
   private edit(k: FurnDim) {
     if (!this.f) return
@@ -338,12 +339,12 @@ export class Furn3D {
     const f = (this.field = { k, text: '', input: null as HTMLInputElement | null })
     this.root.classList.add('typing')
     this.dims.get(k)!.classList.add('on')
-    if (coarse()) { numPad(this.pad, { title: DIM_TITLE[k], now: `${nb(this.value(k))}${k === 'a' ? '°' : ' cm'}`, unit: k === 'a' ? '°' : 'cm', f, ok: () => this.applyField(), close: () => this.closeField() }); return }
+    if (coarse()) { numPad(this.pad, { title: this.name(k), now: `${nb(this.value(k))}${k === 'a' ? '°' : ' cm'}`, unit: k === 'a' ? '°' : 'cm', f, ok: () => this.applyField(), close: () => this.closeField() }); return }
     const i = document.createElement('input')
     i.className = 'e3d-in'
     i.inputMode = 'decimal'
     i.autocomplete = 'off'
-    i.setAttribute('aria-label', `${DIM_TITLE[k]} en ${k === 'a' ? 'degrés' : 'centimètres'}`)
+    i.setAttribute('aria-label', `${this.name(k)} en ${k === 'a' ? 'degrés' : 'centimètres'}`)
     i.value = nb(this.value(k))
     f.input = i
     this.root.append(i)
@@ -365,6 +366,7 @@ export class Furn3D {
     if (v === null) { this.say('Mesure non comprise. Exemple : 60, ou 0,6 m.'); return }
     // le côté opposé à la dernière poignée tirée reste en place
     const r = setFurnDim(p, boxOf(f), q.k, v, this.last === 's0' ? 1 : this.last === 's1' ? -1 : 0, this.last === 'y0' && (f.y ?? 0) > 0.005)
+    r.box = keepRound(f, boxOf(f), r.box)
     const moved = !sameBox(r.box, boxOf(f))
     applyBox(f, r.box)
     if (moved) this.on.commit()
