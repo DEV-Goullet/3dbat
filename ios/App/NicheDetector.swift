@@ -133,7 +133,8 @@ enum NicheDetector {
         guard Float(count) * cell * cell / (w * h) >= 0.55 else { return nil }
         // Une niche qui descend presque au sol y va vraiment : le relief manque souvent dans l'angle.
         let b = y0 < 0.08 ? 0 : y0
-        return FoundNiche(wall: face, s: s0, b: b, w: w, h: y1 - b, d: median(points.map(\.z)))
+        // Profondeur un peu au-delà de la médiane : les bords arrondis du relief la sous-estiment.
+        return FoundNiche(wall: face, s: s0, b: b, w: w, h: y1 - b, d: at(points.map(\.z).sorted(), 0.7))
     }
 
     private static func median(_ v: [Float]) -> Float { v.sorted()[v.count / 2] }

@@ -158,7 +158,7 @@ struct NicheScanCoach: View {
     private var detail: String {
         niches.isEmpty
             ? "Les creux pris en compte se colorent, puis un contour blanc entoure la niche. Passez aussi le long des corniches."
-            : "Si le contour ne couvre pas toute la niche, continuez à la balayer."
+            : "Si le contour ne couvre pas toute la niche, continuez à la balayer. Pour des cotes précises, « Mesurer une niche » se trouve dans la fiche du projet."
     }
 
     private func cm(_ v: Float) -> Int { Int((v * 100).rounded()) }
