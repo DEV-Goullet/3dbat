@@ -71,6 +71,16 @@ export async function uploadMissingMeshes(ps: Project[]) {
   }
 }
 
+/** Garde les triangles dont le centre est à un endroit affiché. */
+export function meshWhere(m: Mesh, keep: (x: number, z: number) => boolean): Mesh {
+  const out: number[] = [], P = m.positions, I = m.indices
+  for (let i = 0; i < I.length; i += 3) {
+    const [a, b, c] = [I[i] * 3, I[i + 1] * 3, I[i + 2] * 3]
+    if (keep((P[a] + P[b] + P[c]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3)) out.push(I[i], I[i + 1], I[i + 2])
+  }
+  return { positions: P, indices: new Uint32Array(out) }
+}
+
 export function meshObject(p: Project, m: Mesh): THREE.Object3D {
   const fy = floorLevel(p)
   const pos = new Float32Array(m.positions)

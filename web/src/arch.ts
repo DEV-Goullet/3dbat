@@ -33,6 +33,10 @@ export interface Seg {
 export interface WallPiece {
   wallId: string
   roomIdx: number
+  /** cloison commune : la pièce de l'autre côté */
+  other?: number
+  /** cloison commune : hauteur du mur côté pièce, puis de l'autre côté */
+  hs?: [number, number]
   ext: boolean
   /** origine (s = 0) sur la face intérieure, axe u, normale n vers l'extérieur de la pièce */
   a: P2
@@ -200,8 +204,8 @@ export function wallPieces(p: Project): WallPiece[] {
     }
     if (f.L > cur + 0.02) ext.push([cur, f.L])
 
-    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number, h = f.h) => {
-      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h, t: off1 - off0, segs: [] }
+    const make = (s0: number, s1: number, off0: number, off1: number, isExt: boolean, gap: number, h = f.h, other?: WallFrame) => {
+      const pc: WallPiece = { wallId: f.w.id, roomIdx: f.i, ...(other && { other: other.i, hs: [f.h, other.h] as [number, number] }), ext: isExt, a: f.a, u: f.u, n: f.n, L: f.L, s0, s1, off0, off1, h, t: off1 - off0, segs: [] }
       // prolongement aux angles saillants pour fermer le coin
       if (isExt) {
         const r = p.rooms[f.i]
@@ -271,7 +275,7 @@ export function wallPieces(p: Project): WallPiece[] {
       if (!sh.own) continue
       const t = tOf(f.w.id) ?? tOf(sh.other.w.id) ?? Math.max(s.wallInt ?? 0.1, sh.g)
       const c = sh.g / 2
-      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g, Math.max(f.h, sh.other.h))
+      make(sh.s0, sh.s1, c - t / 2, c + t / 2, false, sh.g, Math.max(f.h, sh.other.h), sh.other)
     }
   })
   oneLeafPerDoor(p, pieces)
@@ -311,9 +315,9 @@ export function segQuad(pc: WallPiece, s0: number, s1: number, off0 = pc.off0, o
 export interface Collider { c: P2; u: P2; hw: number; hd: number }
 
 /** Rectangles infranchissables (murs et allèges de fenêtres). */
-export function wallColliders(p: Project): Collider[] {
+export function wallColliders(p: Project, keep: (pc: WallPiece) => boolean = () => true): Collider[] {
   const out: Collider[] = []
-  for (const pc of wallPieces(p)) for (const sg of pc.segs) {
+  for (const pc of wallPieces(p)) if (keep(pc)) for (const sg of pc.segs) {
     if (sg.kind === 'door' || sg.kind === 'opening') continue
     const sm = (sg.s0 + sg.s1) / 2, om = (pc.off0 + pc.off1) / 2
     out.push({ c: at(pc, sm, om), u: pc.u, hw: (sg.s1 - sg.s0) / 2, hd: (pc.off1 - pc.off0) / 2 })
