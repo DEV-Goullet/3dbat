@@ -1,3 +1,4 @@
+import { archKind } from './groupwalls'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
@@ -911,10 +912,9 @@ export class Viewer3D {
     }
     const content = this.content
     for (const id of ids) {
-      // un groupe ne contient ni mur ni ouverture
-      const pieces = Array.isArray(what) ? [] : piecesOfWall(p, id)
+      const pieces = piecesOfWall(p, id)
       for (const pc of pieces) onPiece(pc, pc.s0, pc.s1, 0, pc.h)
-      if (!pieces.length && !Array.isArray(what)) for (const pc of wallPieces(p)) {
+      if (!pieces.length) for (const pc of wallPieces(p)) {
         for (const sg of pc.segs) if (sg.op?.id === id) onPiece(pc, sg.s0, sg.s1, Math.max(0, sg.op.y0), Math.min(pc.h, sg.op.y1), pc.off0, pc.off1, 0.22)
         for (const c of nichesOnPiece(p, pc)) if (c.id === id) onPiece(pc, c.s0, c.s1, c.y0, c.y1, c.side === 0 ? pc.off0 : pc.off1 - c.d, c.side === 0 ? pc.off0 + c.d : pc.off1, 0.22)
       }
@@ -1373,7 +1373,7 @@ export class Viewer3D {
       // plusieurs éléments à la fois : le toucher ajoute ou retire celui qui est devant
       if ((this.multi || e.shiftKey || e.ctrlKey || e.metaKey) && !this.after && this.split == null) {
         const l = [...this.pickTech(e.clientX, e.clientY, e.pointerType !== 'mouse'), ...this.pickFurniture(e.clientX, e.clientY)].sort((a, b) => a.d - b.d)
-        const id = ph ?? l[0]?.id ?? this.pickOpenings(e.clientX, e.clientY)[0]?.id
+        const id = ph ?? l[0]?.id ?? this.pickOpenings(e.clientX, e.clientY)[0]?.id ?? this.wallAt(e.clientX, e.clientY)
         if (id) this.onAdd(id)
         return
       }
@@ -1445,6 +1445,9 @@ export class Viewer3D {
     return (this.content?.getObjectByName('elec')?.userData.nodes as Map<string, THREE.Vector3[]> | undefined)?.get(id) ?? []
   }
 
+  /** Mur sous le pointeur, s'il est devant. */
+  private wallAt(cx: number, cy: number) { const h = this.pickAt(cx, cy); return h?.kind === 'wall' ? h.id : undefined }
+
   /** Meubles sous le pointeur, du plus proche au plus lointain. Un mur plein les cache. */
   private pickFurniture(cx: number, cy: number): { id: string; d: number; furn: true }[] {
     const g = this.content?.getObjectByName('furn')
@@ -1479,8 +1482,10 @@ export class Viewer3D {
 
   /** Suit un groupe qu'on déplace : meubles et photos glissent sans être reconstruits, les réseaux sont redessinés. */
   followGroup(ids: string[]) {
-    const p = this.project, on = new Set(ids)
+    const p = this.project, on = new Set(ids), arch = !!p && ids.some((id) => archKind(p, id))
     if (!p) return
+    // un mur emmène aussi ses voisins, ses appareils et les meubles adossés
+    if (arch) { this.rebuildWalls(null, null); for (const l of [p.furniture, p.equipments, p.networks]) for (const x of l ?? []) on.add(x.id) }
     for (const c of [this.content, this.before]) {
       for (const o of c?.getObjectByName('furn')?.children ?? []) {
         const f = on.has(o.userData.furnId) ? p.furniture?.find((x) => x.id === o.userData.furnId) : undefined

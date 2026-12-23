@@ -103,3 +103,8 @@ test('dupliquer un circuit : la copie part du même tableau, à l’équerre, av
   const again = duplicateOne(p, n.id)!.id
   assert.equal(p.networks!.find((x) => x.id === again)!.name, 'Prises 1 (copie 2)')
 })
+test('un tracé dont tous les points sont raccordés reste en place et le dit', () => {
+  const p = { rooms: [], furniture: [], equipments: [{ id: 'a', layer: 'elec', type: 'socket', x: 0, z: 0, h: 0.3 }, { id: 'b', layer: 'elec', type: 'socket', x: 2, z: 0, h: 0.3 }], networks: [{ id: 'n', layer: 'elec', type: 'sockets16', name: 'N', points: [{ x: 0, z: 0, eq: 'a' }, { x: 2, z: 0, eq: 'b' }] }] } as unknown as Project
+  const r = new GroupMove(p, ['n']).move(0.1, 0, 0)
+  assert.deepEqual(r.by, { x: 0, z: 0 }); assert.ok(r.stop); assert.match(r.note!, /Raccordé/)
+})

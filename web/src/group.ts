@@ -1,23 +1,28 @@
 // Plusieurs éléments choisis ensemble : les déplacer d'un bloc, les tourner, les dupliquer, les supprimer.
-// Calculs purs, sans affichage. Les murs, les ouvertures et les coupes n'en font pas partie : ils se corrigent un par un.
+// Calculs purs, sans affichage. Les murs, ouvertures et niches sont dans groupwalls.ts ; les coupes se corrigent une par une.
 import type { Equipment, Furniture, LayerKind, Network, Photo, Project } from './types'
 import { eqDef, NET_SOURCES } from './types'
 import type { P2 } from './geometry'
 import { dist, snapToWall } from './geometry'
 import { pointInPoly, roomPoly, wallFrames } from './arch'
+import { duplicateNear, editTarget, removeElement, surfaceOf } from './edit'
+import { duplicateWall, removeWall } from './build'
+import { archInBand, archKind, ArchMove, archPoints, sameElement, type ArchKind } from './groupwalls'
 import { furnCorners, furnDef } from './furniture'
 import { applyBox, boxOf, furnAxes, holdIn, marksFor, norm, type FurnBox, type Walls } from './furnedit'
 import { frameAt, growManifold, halfWidth, moveEquipment, placeEquipment, placeOf, slideOff } from './plumbing'
 
-export type GroupKind = 'furn' | 'eq' | 'net' | 'photo'
+export type GroupKind = 'furn' | 'eq' | 'net' | 'photo' | ArchKind
+/** Élément posé dans le logement : tout sauf les murs, les ouvertures et les niches. */
+export const isLoose = (p: Project, id: string) => { const k = groupKind(p, id); return !!k && k !== 'wall' && k !== 'op' && k !== 'niche' }
 export function groupKind(p: Project, id: string): GroupKind | null {
-  return p.furniture?.some((f) => f.id === id) ? 'furn' : p.equipments?.some((e) => e.id === id) ? 'eq' : p.networks?.some((n) => n.id === id) ? 'net' : p.photos?.some((x) => x.id === id) ? 'photo' : null
+  return p.furniture?.some((f) => f.id === id) ? 'furn' : p.equipments?.some((e) => e.id === id) ? 'eq' : p.networks?.some((n) => n.id === id) ? 'net' : p.photos?.some((x) => x.id === id) ? 'photo' : archKind(p, id)
 }
 const pick = <T extends { id: string }>(l: T[] | undefined, ids: string[]) => (l ?? []).filter((x) => ids.includes(x.id))
 
 /** Rectangle du plan qui contient tout le groupe. */
 export function groupBox(p: Project, ids: string[]): { x0: number; z0: number; x1: number; z1: number } | null {
-  const q: P2[] = [...pick(p.furniture, ids).flatMap(furnCorners), ...pick(p.equipments, ids), ...pick(p.photos, ids), ...pick(p.networks, ids).flatMap((n) => n.points)]
+  const q: P2[] = [...pick(p.furniture, ids).flatMap(furnCorners), ...pick(p.equipments, ids), ...pick(p.photos, ids), ...pick(p.networks, ids).flatMap((n) => n.points), ...archPoints(p, ids)]
   if (!q.length) return null
   return { x0: Math.min(...q.map((c) => c.x)), z0: Math.min(...q.map((c) => c.z)), x1: Math.max(...q.map((c) => c.x)), z1: Math.max(...q.map((c) => c.z)) }
 }
@@ -31,13 +36,19 @@ export function inBand(p: Project, a: P2, b: P2, shown: (l: LayerKind) => boolea
     ...(p.equipments ?? []).filter((e) => shown(e.layer) && ok(e)),
     ...(p.networks ?? []).filter((n) => shown(n.layer) && n.points.length > 0 && n.points.every(ok)),
     ...(p.photos ?? []).filter(ok),
-  ].map((x) => x.id)
+  ].map((x) => x.id).concat(furniture ? archInBand(p, ok) : [])
 }
 
 /** « 4 × Chaise, Table à manger ». */
 export function groupNames(p: Project, ids: string[]): string {
   const n = new Map<string, number>()
   const add = (s: string) => n.set(s, (n.get(s) ?? 0) + 1)
+  for (const id of ids) {
+    const k = archKind(p, id)
+    if (k === 'wall') add('Mur')
+    else if (k === 'niche') add('Niche')
+    else if (k === 'op') { const o = surfaceOf(p, id)!; add(o.category === 'door' ? 'Porte' : o.category === 'window' ? 'Fenêtre' : p.openingProps?.[id]?.posts ? 'Claustra' : 'Baie') }
+  }
   for (const f of pick(p.furniture, ids)) add(f.label || furnDef(f.type).label)
   for (const e of pick(p.equipments, ids)) add((eqDef(e.type)?.label ?? 'Équipement').replace(/ \(.*\)/, ''))
   for (const x of pick(p.networks, ids)) add(x.name)
@@ -45,25 +56,32 @@ export function groupNames(p: Project, ids: string[]): string {
   return [...n].map(([s, k]) => (k > 1 ? `${k} × ${s}` : s)).join(', ')
 }
 
-export interface GroupStep { by: P2; note?: string }
+/** stop : quelque chose a retenu le groupe */
+export interface GroupStep { by: P2; note?: string; stop?: boolean }
 
 /** Déplacement d'un bloc : tout part de la position de départ, l'écart entre les éléments ne change pas. */
 export class GroupMove {
-  private furn: { f: Furniture; b: FurnBox }[]
-  private eqs: { e: Equipment; x: number; z: number; h: number; wall: boolean }[]
-  private pts: { q: P2; x: number; z: number }[]
+  private furn: { id: string; f: Furniture; b: FurnBox }[]
+  private eqs: { id: string; x: number; z: number; h: number; wall: boolean }[]
+  private pts: { net: string; i: number; x: number; z: number }[]
   private photos: { q: Photo; x: number; z: number }[]
-  /** le projet sans les meubles du groupe : ils ne s'aimantent pas les uns aux autres */
+  /** murs, ouvertures et niches du groupe, s'il y en a */
+  private arch: ArchMove | null
+  /** le projet sans ce qui bouge : le groupe ne s'aimante pas sur lui-même */
   private rest: Project
   private last: GroupStep = { by: { x: 0, z: 0 } }
 
   constructor(private p: Project, readonly ids: string[]) {
-    this.furn = pick(p.furniture, ids).map((f) => ({ f, b: boxOf(f) }))
-    this.eqs = pick(p.equipments, ids).map((e) => ({ e, x: e.x, z: e.z, h: e.h, wall: placeOf(p, e) === 'wall' }))
+    this.arch = ids.some((id) => archKind(p, id)) ? new ArchMove(p, ids) : null
+    const all = [...ids, ...(this.arch?.carried ?? [])]
+    this.furn = pick(p.furniture, all).map((f) => ({ id: f.id, f: { ...f }, b: boxOf(f) }))
+    this.eqs = pick(p.equipments, all).map((e) => ({ id: e.id, x: e.x, z: e.z, h: e.h, wall: placeOf(p, e) === 'wall' }))
     // un point raccordé suit son équipement ; les autres se déplacent avec le tracé
-    this.pts = pick(p.networks, ids).flatMap((n) => n.points.filter((q) => !q.eq).map((q) => ({ q, x: q.x, z: q.z })))
+    this.pts = pick(p.networks, ids).flatMap((n) => n.points.flatMap((q, i) => (q.eq ? [] : [{ net: n.id, i, x: q.x, z: q.z }])))
+    for (const { net, i } of this.arch?.points ?? []) if (!ids.includes(net)) { const q = p.networks!.find((n) => n.id === net)!.points[i]; this.pts.push({ net, i, x: q.x, z: q.z }) }
     this.photos = pick(p.photos, ids).map((q) => ({ q, x: q.x, z: q.z }))
-    this.rest = { ...p, furniture: (p.furniture ?? []).filter((f) => !ids.includes(f.id)) }
+    const still = new Set(ids.flatMap((id) => (archKind(p, id) === 'wall' ? sameElement(p, id) : [])))
+    this.rest = { ...p, furniture: (p.furniture ?? []).filter((f) => !all.includes(f.id)), rooms: still.size ? (JSON.parse(JSON.stringify(p.rooms)) as Project['rooms']).map((r) => ({ ...r, walls: r.walls.filter((w) => !still.has(w.id)) })) : p.rooms }
   }
 
   /** tol : distance d'aimantation (0 : aucune). walls : voir furnedit.ts. */
@@ -73,38 +91,64 @@ export class GroupMove {
       const s = this.snap(by, tol)
       if (s) { by = s.by; note = s.note }
     }
+    // un tracé dont tous les points sont raccordés suit ses équipements : seul, il ne bouge pas
+    if (!this.arch && !this.furn.length && !this.eqs.length && !this.pts.length && !this.photos.length) return { by: { x: 0, z: 0 }, note: 'Raccordé à ses équipements : déplacez-les', stop: true }
+    if (this.arch) return (this.last = this.reach(by, note))
     const held = this.hold(by, walls)
-    if (!held) return { ...this.last, note: 'bloqué par un mur' } // aucune place ici : le groupe reste où il était
+    if (!held) return { ...this.last, note: 'bloqué par un mur', stop: true } // aucune place ici : le groupe reste où il était
     if (held.stopped) note = 'contre le mur'
     this.put(held.by)
     return (this.last = { by: held.by, note })
   }
   reset() { this.put({ x: 0, z: 0 }) }
 
-  private put(by: P2) {
+  /** Avec des murs ou des ouvertures : le déplacement demandé, ou le plus grand possible vers lui. */
+  private reach(by: P2, note?: string): GroupStep {
+    const why = this.put(by)
+    if (!why) return { by, note }
+    const from = this.last.by, part = (k: number) => ({ x: from.x + (by.x - from.x) * k, z: from.z + (by.z - from.z) * k })
+    let lo = 0, hi = 1
+    // à moins d'un demi-centimètre de la limite, inutile de chercher plus près
+    for (let i = 0; i < 9 && Math.hypot(by.x - from.x, by.z - from.z) * (hi - lo) > 0.004; i++) { const k = (lo + hi) / 2; if (this.put(part(k))) hi = k; else lo = k }
+    this.put(part(lo))
+    return { by: part(lo), note: why, stop: true }
+  }
+
+  private put(by: P2): string | null {
+    const p = this.p, why = this.arch?.apply(by) ?? null
+    if (why) return why
     const still = !by.x && !by.z
-    for (const { f, b } of this.furn) applyBox(f, { ...b, x: b.x + by.x, z: b.z + by.z })
-    for (const { q, x, z } of [...this.pts, ...this.photos]) { q.x = x + by.x; q.z = z + by.z }
-    for (const { e, x, z, h, wall } of this.eqs) {
+    if (still && this.arch) { for (const { q, x, z } of this.photos) { q.x = x; q.z = z } return null }
+    for (const { id, b } of this.furn) applyBox(p.furniture!.find((f) => f.id === id)!, { ...b, x: b.x + by.x, z: b.z + by.z })
+    for (const { q, x, z } of this.photos) { q.x = x + by.x; q.z = z + by.z }
+    for (const { net, i, x, z } of this.pts) { const q = p.networks!.find((n) => n.id === net)!.points[i]; q.x = x + by.x; q.z = z + by.z }
+    for (const { id, x, z, h, wall } of this.eqs) {
+      const e = p.equipments!.find((q) => q.id === id)!
       e.h = h
-      moveEquipment(this.p, e, { x, z })
+      moveEquipment(p, e, { x, z })
       if (still) continue
       // ce qui était posé sur un mur y reste tant qu'il en est proche
       const to = { x: x + by.x, z: z + by.z }
-      placeEquipment(this.p, e, (wall && snapToWall(this.p, to)) || to)
+      placeEquipment(p, e, (wall && snapToWall(p, to)) || to)
     }
+    return null
   }
 
   /** Aimante un bord du groupe sur un mur ou un voisin, puis un second à l'équerre du premier. */
   private snap(by: P2, tol: number): GroupStep | null {
     const l: { x: number; z: number; d: number; note: string }[] = []
-    for (const { f, b } of this.furn) {
+    // quand des murs bougent, ce sont eux qui s'alignent
+    for (const { f, b } of this.arch?.walls ? [] : this.furn) {
       if (f.type === 'rug' || f.type === 'mezzanine') continue
       const n = { ...b, x: b.x + by.x, z: b.z + by.z }, { u, v } = furnAxes(n.rot), m = marksFor(this.rest, f, n)
       for (const [marks, k, half] of [[m.s, u, n.w / 2], [m.t, v, n.d / 2]] as const) for (const c of marks) for (const e of [-half, half]) {
         const d = c.at - e
         if (Math.abs(d) <= tol) l.push({ x: k.x * d, z: k.z * d, d: Math.abs(d), note: c.label })
       }
+    }
+    for (const a of this.arch?.aligns ?? []) {
+      const d = a.d - (by.x * a.n.x + by.z * a.n.z)
+      if (Math.abs(d) <= tol) l.push({ x: a.n.x * d, z: a.n.z * d, d: Math.abs(d), note: a.label })
     }
     if (!l.length) return null
     l.sort((a, b) => a.d - b.d)
@@ -173,7 +217,7 @@ function straightStart(n: Network, was: Network) {
   q.x = a.x + u.x * s; q.z = a.z + u.z * s
 }
 
-/** Copie les meubles, équipements et tracés à côté des originaux. Les photos ne sont pas copiées. Rend les copies. */
+/** Copie les éléments à côté des originaux. Les photos ne sont pas copiées. Rend les copies. */
 export function duplicateGroup(p: Project, ids: string[]): string[] {
   const twin = new Map<string, string>(), id = (old: string) => { const n = crypto.randomUUID(); twin.set(old, n); return n }
   const fu = pick(p.furniture, ids).map((f) => ({ ...f, id: id(f.id) }))
@@ -185,6 +229,12 @@ export function duplicateGroup(p: Project, ids: string[]): string[] {
   const out = [...twin.values(), ...ne.map((n) => n.id)]
   new GroupMove(p, out).move(0.3, 0.3, 0)
   ne.forEach((n, i) => { straightStart(n, from[i]); growManifold(p, n) })
+  // un mur copié emporte ses ouvertures
+  const walls = new Set(ids.filter((id) => archKind(p, id) === 'wall').flatMap((id) => sameElement(p, id)))
+  for (const id of ids) {
+    const k = archKind(p, id), c = k === 'wall' ? duplicateWall(p, id) : k === 'niche' || (k === 'op' && !editTarget(p, id)?.walls.some((w) => walls.has(w))) ? duplicateNear(p, id)?.id : null
+    if (c) out.push(c)
+  }
   return out
 }
 
@@ -231,4 +281,7 @@ export function removeGroup(p: Project, ids: string[]) {
   p.furniture = (p.furniture ?? []).filter(keep)
   if (p.photos) p.photos = p.photos.filter(keep)
   for (const n of p.networks) for (const pt of n.points) if (pt.eq && gone.has(pt.eq)) delete pt.eq
+  // les ouvertures d'abord : un mur retiré emporte les siennes
+  for (const id of ids) { const k = archKind(p, id); if (k === 'op' || k === 'niche') removeElement(p, id) }
+  for (const id of ids) if (archKind(p, id) === 'wall') removeWall(p, id)
 }

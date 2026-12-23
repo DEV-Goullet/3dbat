@@ -11,8 +11,9 @@ import { OpenDrag, rankHits, setSection, sideNames, SectionDrag, sectionDims, se
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
 import { at, nearestWall, roomLabelPoint, roomPoly, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
-import { duplicateGroup, duplicateOne, groupBox, groupKind, GroupMove, inBand, removeGroup, turnGroup } from './group'
+import { duplicateGroup, duplicateOne, groupBox, groupKind, GroupMove, inBand, isLoose, removeGroup, turnGroup } from './group'
 import { RoomMove, roomPivot } from './rooms'
+import { archKind, archShapes, sameElement } from './groupwalls'
 import { addPoint, dragPoint, dragSegment, grab, legs, nearestSeg, removePoint, resetRoute, settle, type Grab } from './route'
 
 export type Tool =
@@ -91,7 +92,7 @@ export class PlanEditor {
   /** pièce entière tirée par sa croix ou sa flèche */
   private room: { g: RoomMove; turn: boolean; from: P2; text: string; moved: boolean } | null = null
   /** toucher ou geste sur un groupe : le déplacer, tracer un cadre, ou déplacer la vue */
-  private press: { x: number; y: number; from: P2; at: P2; kind: 'move' | 'band' | 'pan'; moved: boolean; tap: () => void; add: string | null; g: GroupMove | null; text: string } | null = null
+  private press: { x: number; y: number; from: P2; at: P2; kind: 'move' | 'band' | 'pan'; moved: boolean; tap: () => void; add: string | null; g: GroupMove | null; text: string; stop?: boolean } | null = null
   /** déplacement aux flèches, du premier appui jusqu'à ce que la touche soit relevée */
   private keys: { on: string; x: number; z: number; go: KeyMove; at: () => P2 | null; text: string; stop: boolean } | null = null
   /** éléments superposés au dernier point touché, dans l'ordre où ils sont proposés ; vide après un déplacement */
@@ -507,7 +508,7 @@ export class PlanEditor {
       const g = grab(p, net), i = this.vertex, o = { ...net.points[i] }
       return { go: (x, z) => { if (x || z) dragPoint(p, g, i, { x: o.x + x, z: o.z + z }, 0); else resetRoute(g); return { x, z, text: moved(x, z) } }, at: () => net.points[i] ?? null }
     }
-    const ids = this.multi.length ? this.multi : id && groupKind(p, id) ? [id] : null
+    const ids = this.multi.length ? this.multi : id && isLoose(p, id) ? [id] : null
     if (ids) {
       const g = new GroupMove(p, ids), e = ids.length === 1 ? p.equipments?.find((q) => q.id === ids[0]) : undefined
       const f = e && placeOf(p, e) === 'wall' ? frameAt(p, e, 0.25)?.f : undefined
@@ -521,7 +522,7 @@ export class PlanEditor {
         at: () => e,
       }
       return {
-        go: (x, z) => { const r = g.move(x, z, 0); return { ...r.by, text: [moved(r.by.x, r.by.z), r.note].filter(Boolean).join(' · ') } },
+        go: (x, z) => { const r = g.move(x, z, 0); return { ...r.by, text: r.stop ? r.note! : [moved(r.by.x, r.by.z), r.note].filter(Boolean).join(' · '), stop: r.stop } },
         at: () => { const b = groupBox(p, ids); return b && { x: (b.x0 + b.x1) / 2, z: b.z0 } },
       }
     }
@@ -596,11 +597,13 @@ export class PlanEditor {
     const p = this.project()
     if (!p || !id) return
     if (!groupKind(p, id)) {
-      if (!p.rooms.some((r) => r.id === id)) this.onNotice('Les murs, ouvertures et coupes se déplacent un par un.')
+      if (!p.rooms.some((r) => r.id === id)) this.onNotice('Les lignes de coupe se déplacent une par une.')
       return
     }
     const now = this.multi.length || !this.selected ? this.multi : [this.selected]
-    this.setGroup(now.includes(id) ? now.filter((x) => x !== id) : [...now, id])
+    // une cloison a deux faces, une porte deux pièces : c'est un seul élément
+    const same = sameElement(p, id)
+    this.setGroup(now.some((x) => same.includes(x)) ? now.filter((x) => !same.includes(x)) : [...now, id])
   }
 
   /** Un geste sur le groupe est en cours sur le plan : Échap l'annule. */
@@ -608,10 +611,10 @@ export class PlanEditor {
   private downGroup(p: Project, e: PointerEvent, w: P2): boolean {
     const add = e.shiftKey || e.ctrlKey || e.metaKey, on = this.multi.length > 0 || this.multiMode, el0 = e.target as Element
     if (!on && (!add || el0.closest('[data-fh],[data-wh],[data-oh],[data-sh],[data-nh],[data-ph]'))) return false
-    const knob = !!el0.closest('[data-gm]'), hits = this.hitsAt(p, e), top = hits.find((h) => groupKind(p, h.id))
+    const knob = !!el0.closest('[data-gm]'), hits = this.hitsAt(p, e), top = hits.find((h) => groupKind(p, h.id)), chosen = new Set(this.multi.flatMap((id) => sameElement(p, id)))
     // Maj sur l'élément déjà choisi seul : le geste ordinaire, sans aimant
     if (!on && (top ? top.id === this.selected : hits[0]?.id === this.selected && hits[0]?.kind !== 'room')) return false
-    const member = knob || hits.some((h) => this.multi.includes(h.id)), toggles = add || this.multiMode
+    const member = knob || hits.some((h) => chosen.has(h.id)), toggles = add || this.multiMode
     const kind = member || (top && add && !this.multiMode) ? 'move' : toggles ? 'band' : 'pan'
     const tap = () => {
       // la croix cache parfois un élément : la toucher l'ajoute, sans jamais en retirer
@@ -637,7 +640,8 @@ export class PlanEditor {
         g.g = new GroupMove(p, this.selected ? [this.selected] : this.multi)
       }
       const r = g.g!.move(g.at.x - g.from.x, g.at.z - g.from.z, e.shiftKey ? 0 : Math.min(0.06, 9 * this.px()))
-      g.text = [`Déplacé de ${fm(Math.hypot(r.by.x, r.by.z))} m`, r.note].filter(Boolean).join(' · ')
+      g.text = r.stop && this.multi.some((id) => archKind(p, id)) ? r.note! : [`Déplacé de ${fm(Math.hypot(r.by.x, r.by.z))} m`, r.note].filter(Boolean).join(' · ')
+      g.stop = r.stop
       this.onDrag()
     }
     this.render()
@@ -675,6 +679,7 @@ export class PlanEditor {
         if (isOval(f.type)) el('ellipse', { ...look, rx: f.w / 2, ry: f.d / 2, transform: `translate(${f.x} ${f.z}) rotate(${f.rot})` }, g)
         else el('polygon', { ...look, points: furnCorners(f).map((q) => `${q.x},${q.z}`).join(' ') }, g)
       }
+      for (const q of archShapes(p, this.multi)) el('polygon', { ...look, 'fill-opacity': 0.55, points: q.map((c) => `${c.x},${c.z}`).join(' ') }, g)
       for (const q of p.photos ?? []) if (on.has(q.id)) el('circle', { ...off, cx: q.x, cy: q.z, r: 7 * px, fill: SEL_COLOR, 'fill-opacity': 0.35, stroke: SEL_COLOR, 'stroke-width': 2 * px }, g)
       const b = groupBox(p, this.multi)
       if (b) {
@@ -690,9 +695,9 @@ export class PlanEditor {
         el('circle', { r: R, fill: '#B4622B', stroke: '#fff', 'stroke-width': 2 * px }, k)
         const arm = [0, 90, 180, 270].map((a) => { const t = (a * Math.PI) / 180, P = (s: number, o: number) => `${c(s * Math.cos(t) - o * Math.sin(t))} ${c(s * Math.sin(t) + o * Math.cos(t))}`; return `M 0 0 L ${P(6.5, 0)} M ${P(4.3, -2.2)} L ${P(6.5, 0)} L ${P(4.3, 2.2)}` }).join(' ')
         el('path', { d: arm, fill: 'none', stroke: '#fff', 'stroke-width': 1.7 * px, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, k)
-        if (this.press?.text) this.pill(el('g', off, g), q, this.press.text, false)
+        if (this.press?.text) this.pill(el('g', off, g), q, this.press.text, !!this.press.stop)
       }
-    } else if (this.press?.kind === 'move' && this.press.text) this.pill(el('g', off, g), this.press.at, this.press.text, false)
+    } else if (this.press?.kind === 'move' && this.press.text) this.pill(el('g', off, g), this.press.at, this.press.text, !!this.press.stop)
     const d = this.press
     if (d?.kind === 'band' && d.moved) el('rect', { ...off, x: Math.min(d.from.x, d.at.x), y: Math.min(d.from.z, d.at.z), width: Math.abs(d.at.x - d.from.x), height: Math.abs(d.at.z - d.from.z), fill: '#1D8494', 'fill-opacity': 0.12, stroke: '#1D8494', 'stroke-width': 1.5 * px, 'stroke-dasharray': `${5 * px} ${3 * px}` }, g)
   }
@@ -1337,7 +1342,7 @@ export class PlanEditor {
     if (p && this.selected && p.rooms.some((r) => r.id === this.selected)) { this.onRoomDuplicate(this.selected); return }
     if (p && this.multi.length) {
       const l = duplicateGroup(p, this.multi)
-      if (!l.length) { this.onNotice('Une photo ne se duplique pas.'); return }
+      if (!l.length) { this.onNotice('Rien à copier : une photo ne se duplique pas, et la copie d’un mur a besoin de place.'); return }
       this.setGroup(l)
       this.changed()
       return
@@ -1353,7 +1358,7 @@ export class PlanEditor {
       this.changed()
       return
     }
-    if (p && !f && this.selected && groupKind(p, this.selected)) {
+    if (p && !f && this.selected && isLoose(p, this.selected)) {
       const c = duplicateOne(p, this.selected)
       if (!c) { this.onNotice('Une photo ne se duplique pas.'); return }
       if (c.far) this.onNotice('Peu de place ici : la copie est posée au plus près. Glissez-la où vous voulez.')

@@ -116,6 +116,14 @@ for (const s of sizes) {
     if (d.length !== 2 || !memes(d)) problems.push(`${s} : le groupe ne se déplace pas d'un bloc sur le plan (${JSON.stringify(d)})`)
     await click('#undoBtn'); await wait(200)
     if (ecarts(a, await groupe()).length) problems.push(`${s} : annuler ne remet pas le groupe en place`)
+    // un mur, une fenêtre d'un mur qui reste en place et un meuble
+    const archi = () => pg.evaluate(() => { const p = window.__editor().project(); return JSON.stringify([p.rooms, p.furniture, p.equipments, p.networks, p.niches]) }), p0 = await archi()
+    await pg.evaluate(() => { const e = window.__editor(), p = e.project(), r = p.rooms[0]; e.setGroup([r.walls[1].id, r.windows[0].id, p.furniture.find((x) => x.type === 'sofa').id], true) })
+    const c = await (await pg.$('[data-gm]')).boundingBox(), cx = c.x + c.width / 2, cy = c.y + c.height / 2
+    await pg.mouse.move(cx, cy); await pg.mouse.down(); await pg.mouse.move(cx + 12, cy + 6, { steps: 5 }); await shot('02e-plan-groupe-murs'); await pg.mouse.up(); await wait(200)
+    if ((await archi()) === p0) problems.push(`${s} : un groupe avec un mur et une fenêtre ne bouge pas`)
+    await click('#undoBtn'); await wait(200)
+    if ((await archi()) !== p0) problems.push(`${s} : annuler ne remet pas le groupe avec un mur en place`)
     await click('.ins-close')
   }
   // flèches du clavier : 1 cm par appui, 10 cm avec Maj, un seul « Annuler » par touche ; copie d'une seule prise
@@ -137,7 +145,9 @@ for (const s of sizes) {
       for (let i = 0; i < 2 && (await etat()) !== e0; i++) { await click('#undoBtn'); await wait(100) }
       if ((await etat()) !== e0) problems.push(`${s} : annuler ne remet pas après les flèches : ${k}`)
     }
-    await click('#elecBtn'); await choisir('prise'); const c = await pos()
+    const elec = await pg.evaluate(() => document.querySelector('#elecBtn').classList.contains('on'))
+    if (!elec) await click('#elecBtn')
+    await choisir('prise'); const c = await pos()
     await pg.evaluate(() => document.querySelector('#oDup').click()); await wait(200); await shot('02g-prise-dupliquee')
     const d = await pos()
     if (!d || Math.hypot(d.x - c.x, d.z - c.z) < 0.1) problems.push(`${s} : la prise n'est pas dupliquée à côté`)
@@ -145,7 +155,8 @@ for (const s of sizes) {
     await choisir('circuit'); await pg.evaluate(() => document.querySelector('#oDup').click()); await wait(200); await shot('02h-circuit-duplique')
     await click('#undoBtn'); await wait(150)
     if ((await etat()) !== e0) problems.push(`${s} : annuler ne retire pas la copie`)
-    await click('#elecBtn'); await pg.evaluate(() => window.__editor().select(null))
+    if (!elec) await click('#elecBtn')
+    await pg.evaluate(() => window.__editor().select(null))
   }
   const switchX = () => pg.evaluate(() => Math.round(document.querySelector('.tabs button[data-tab="view3d"]').getBoundingClientRect().x))
   const xPlan = await switchX()

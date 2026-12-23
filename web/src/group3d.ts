@@ -4,6 +4,7 @@ import type { Project } from './types'
 import type { Viewer3D } from './view3d'
 import { isCopy, type Eq3DHooks } from './eq3d'
 import { canTurn, groupKind, groupBox, GroupMove, groupNames } from './group'
+import { archKind } from './groupwalls'
 import { ic } from './icons'
 
 export interface Group3DHooks extends Omit<Eq3DHooks, 'remove' | 'duplicate'> {
@@ -85,7 +86,7 @@ export class Group3D {
     const p = this.p, b = p && groupBox(p, this.ids)
     if (!p || !b) return null
     const on = new Set(this.ids)
-    const ys = [...(p.furniture ?? []).filter((f) => on.has(f.id)).map((f) => (f.y ?? 0) + f.h / 2), ...(p.equipments ?? []).filter((e) => on.has(e.id)).map((e) => Math.max(0, e.h))]
+    const ys = [...(p.furniture ?? []).filter((f) => on.has(f.id)).map((f) => (f.y ?? 0) + f.h / 2), ...(p.equipments ?? []).filter((e) => on.has(e.id)).map((e) => Math.max(0, e.h)), ...p.rooms.flatMap((r) => r.walls.filter((w) => on.has(w.id)).map((w) => w.height / 2))]
     return new THREE.Vector3((b.x0 + b.x1) / 2, ys.length ? ys.reduce((a, y) => a + y, 0) / ys.length : 0.5, (b.z0 + b.z1) / 2)
   }
   private screen(q: THREE.Vector3) {
@@ -137,7 +138,8 @@ export class Group3D {
     const m = this.ground(d)
     // comme pour un meuble seul : un mur ne se franchit que vu de haut
     const r = d.g.move(m.x, m.z, d.free ? 0 : Math.min(0.06, d.pxm * 9), Math.abs(d.ray0.direction.y) > 0.6 ? 'pass' : 'solid')
-    this.bubble.textContent = [`Déplacé de ${Math.hypot(r.by.x, r.by.z).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`, r.note].filter(Boolean).join(' · ')
+    this.bubble.classList.toggle('stop', !!r.stop)
+    this.bubble.textContent = r.stop && this.ids.some((id) => archKind(this.p!, id)) ? r.note! : [`Déplacé de ${Math.hypot(r.by.x, r.by.z).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`, r.note].filter(Boolean).join(' · ')
     this.bubble.hidden = false
     this.redraw()
     this.place()

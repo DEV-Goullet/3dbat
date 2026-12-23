@@ -93,8 +93,8 @@ function restore(s: string) {
   saveProjects(projects)
   if (cloud.user) cloud.pushProject(p).catch(() => {})
   editor.select(null)
-  // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
-  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || [...(p.equipments ?? []), ...(p.networks ?? [])].some((e) => e.id === keep) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
+  // l'élément en cours de correction reste choisi s'il existe toujours
+  if (keep && (editTarget(p, keep) || wallTarget(p, keep) || [...(p.equipments ?? []), ...(p.networks ?? [])].some((e) => e.id === keep) || [...p.rooms, ...(p.furniture ?? []), ...(p.sections ?? []), ...(p.photos ?? [])].some((e) => e.id === keep))) editor.select(keep)
   if (group.length || mode) editor.setGroup(group, mode)
   updateUndoButtons()
   refreshTab()
@@ -735,7 +735,7 @@ function makeFurn3D(v: Viewer3D) {
 
 function makeGroup3D(v: Viewer3D) {
   return new Group3D(v, $('#view3dHost'), {
-    commit: techHooks.commit, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
+    commit: () => { shutRooms(); techHooks.commit() }, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
     remove: removeMulti,
     busy: () => editor.grouping,
     duplicate: () => { editor.duplicateSelected(); refresh3d() },
@@ -1590,14 +1590,14 @@ function renderInspector() {
   } else { host.innerHTML = ''; return }
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
   stackRow(p, host, id)
-  if (del && groupKind(p, id)) {
+  if (groupKind(p, id) && !editor.part) {
     const more = document.createElement('button')
     more.className = 'btn secondary wide ins-more'
     more.innerHTML = `${ic('multi', 16)}Choisir d'autres éléments`
     more.title = 'Pour les déplacer ensemble'
     more.onclick = () => { editor.startMulti(); syncEdit() }
-    const d = $('#insDel')
-    ;(d.closest('.row') ?? d).before(more)
+    if (del) { const d = $('#insDel'); (d.closest('.row') ?? d).before(more) }
+    else host.querySelector('.ins-acts')!.after(more)
   }
   const x = document.createElement('button')
   x.className = 'ins-close'

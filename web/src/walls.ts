@@ -50,6 +50,8 @@ export interface WallTarget {
   aligns: { d: number; label: string }[]
   /** ce mur seul : les murs voisins gardent leur place et rien n'est ajouté pour refermer la pièce */
   alone: boolean
+  /** plusieurs murs avancent ensemble */
+  many?: boolean
   /** identifiants stables des retours de mur créés par un décalage */
   rid: string
 }
@@ -91,10 +93,19 @@ export function opsOn(r: Room, f: WallFrame): { o: Surface; s: number }[] {
   })
 }
 
-export function wallTarget(p: Project, id: string, alone = false): WallTarget | null {
+/** État du projet avant un geste, et retour à cet état. */
+export const takeBase = (p: Project): Snap => clone({ rooms: p.rooms, ...Object.fromEntries(KEPT.map((k) => [k, p[k]])) }) as Snap
+export function putBase(p: Project, base: Snap) {
+  const b = clone(base)
+  p.rooms = b.rooms
+  for (const k of KEPT) if (b[k] === undefined) delete p[k]; else (p as unknown as Record<string, unknown>)[k] = b[k]
+}
+
+/** mates : murs déplacés en même temps. faces : ceux qui avancent avec celui-ci ; near : tout le groupe, dont les coins restent fermés. */
+export function wallTarget(p: Project, id: string, alone = false, mates?: { faces: string[]; near: Set<string> }): WallTarget | null {
   const frames = wallFrames(p), f = frames.find((x) => x.w.id === id)
   if (!f) return null
-  const group = new Set([id]), todo = [id]
+  const group = new Set([id, ...(mates?.faces ?? [])]), todo = [...group]
   while (todo.length) {
     const k = todo.pop()!
     for (const t of [...wallTwins(p, k), ...copiesOf(p, k)]) if (!group.has(t)) { group.add(t); todo.push(t) }
@@ -103,7 +114,7 @@ export function wallTarget(p: Project, id: string, alone = false): WallTarget | 
     const near = (pt: P2) => {
       const l = frames.filter((k) => k.i === g.i && !group.has(k.w.id) && !!k.w.free === !!g.w.free && !(g.w.free && Math.abs(cross(k.u, g.u)) < 0.34)).flatMap((k): (Join & { e: number })[] => {
         const da = dist(k.a, pt), db = dist(k.b, pt), e = Math.min(da, db)
-        return e < (alone ? 0.03 : JOIN) ? [{ room: k.i, wall: k.w.id, end: da <= db ? 0 : 1, at: da <= db ? k.a : k.b, u: k.u, e }] : []
+        return e < (alone && !mates?.near.has(k.w.id) ? 0.03 : JOIN) ? [{ room: k.i, wall: k.w.id, end: da <= db ? 0 : 1, at: da <= db ? k.a : k.b, u: k.u, e }] : []
       }).sort((a, b) => a.e - b.e)
       // un vrai coin l'emporte sur un mur qui passe seulement à côté
       return l.length && l[0].e < 0.02 ? l.filter((j) => j.e < 0.02) : l
@@ -137,8 +148,8 @@ export function wallTarget(p: Project, id: string, alone = false): WallTarget | 
   }
   const rooms = new Set(faces.map((x) => x.f.i))
   return {
-    id, roomName: p.rooms[f.i].name, f, faces, skew: Math.abs(skew) < 1e-4 ? 0 : skew, gap, aligns, alone, rid: crypto.randomUUID(),
-    base: clone({ rooms: p.rooms, ...Object.fromEntries(KEPT.map((k) => [k, p[k]])) }),
+    id, roomName: p.rooms[f.i].name, f, faces, skew: Math.abs(skew) < 1e-4 ? 0 : skew, gap, aligns, alone, rid: crypto.randomUUID(), many: !!mates,
+    base: takeBase(p),
     walls: frames.filter((k) => rooms.has(k.i)).map((k) => k.w.id),
   }
 }
@@ -157,11 +168,7 @@ function spin(w: Surface, ang: number) {
 }
 
 /** Remet le projet dans l'état de départ du geste. */
-export function resetWall(p: Project, t: WallTarget) {
-  const b = clone(t.base)
-  p.rooms = b.rooms
-  for (const k of KEPT) if (b[k] === undefined) delete p[k]; else (p as unknown as Record<string, unknown>)[k] = b[k]
-}
+export const resetWall = (p: Project, t: WallTarget) => putBase(p, t.base)
 
 /** Écrit le mouvement dans le projet ; renvoie ce qui l'empêche (le projet est alors à l'état de départ). */
 export function applyWall(p: Project, t: WallTarget, pose: WallPose): string | null {
@@ -224,7 +231,8 @@ function write(p: Project, t: WallTarget, pose: WallPose): string | null {
         }
       }
       // bout libre : le sol fait un décrochement au lieu de se mettre de travers
-      if (!g.w.free) corner(g.i, t.alone && !joins.length ? { old, now: ends[e], face: far, keep: old, r: 0.05 } : { old, now: ends[e] })
+      const mate = t.many && t.faces.some((x) => x !== fc && x.f.i === g.i && [x.f.a, x.f.b].some((q) => dist(q, old) < 0.03))
+      if (!g.w.free) corner(g.i, t.alone && !joins.length && !mate ? { old, now: ends[e], face: far, keep: old, r: 0.05 } : { old, now: ends[e] })
     }
     if (dot(sub(ends[1], ends[0]), u) < MIN_LEN) return 'Bloqué : le mur serait trop court'
     moved.set(g.w.id, { room: g.i, a: ends[0], b: ends[1], old: g })
