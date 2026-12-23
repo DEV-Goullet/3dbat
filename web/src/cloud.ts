@@ -310,6 +310,8 @@ function decodeParts(parts: string[]): string {
 
 const inboxSubs = new Map<string, Unsubscribe>()
 const seenScans = new Set<string>()
+/** Les envois sont reçus un par un, du plus ancien au plus récent. */
+let inboxQueue: Promise<unknown> = Promise.resolve()
 
 /** Écoute les scans envoyés par les iPhone liés au compte. */
 export async function watchInbox(onScan: (raw: unknown, name: string) => Promise<void>) {
@@ -318,12 +320,13 @@ export async function watchInbox(onScan: (raw: unknown, name: string) => Promise
   for (const { token } of await listLinks()) {
     const scans = collection(db, 'links', token, 'scans')
     inboxSubs.set(token, onSnapshot(scans, (snap) => {
-      for (const ch of snap.docChanges()) {
+      const sent = (d: { get(k: string): unknown }) => (d.get('sentAt') as { toMillis?(): number } | undefined)?.toMillis?.() ?? 0
+      for (const ch of snap.docChanges().sort((a, b) => sent(a.doc) - sent(b.doc))) {
         if (ch.type !== 'added' || seenScans.has(ch.doc.id)) continue
         seenScans.add(ch.doc.id)
         const meta = ch.doc
         const n = meta.get('parts') as number
-        ;(async () => {
+        inboxQueue = inboxQueue.then(async () => {
           const ps = await getDocs(collection(meta.ref, 'parts'))
           const byIdx = new Map(ps.docs.map((d) => [Number(d.id), d.get('d') as string]))
           const parts: string[] = []
@@ -335,7 +338,7 @@ export async function watchInbox(onScan: (raw: unknown, name: string) => Promise
           await onScan(JSON.parse(decodeParts(parts)), (meta.get('name') as string) ?? 'Scan')
           await Promise.all(ps.docs.map((d) => deleteDoc(d.ref)))
           await deleteDoc(meta.ref)
-        })().catch((e) => { seenScans.delete(meta.id); console.error('Réception du scan', e) })
+        }).catch((e) => { seenScans.delete(meta.id); console.error('Réception du scan', e) })
       }
     }, (e) => console.error('Boîte de réception', e)))
   }

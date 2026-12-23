@@ -37,11 +37,21 @@ export function markReceived(p: Project, from: Project = p) {
   p.receivedRooms = { ...p.receivedRooms, ...stamps(from) }
 }
 
+/** Pièces plus récentes que ce qui a déjà été reçu. Un envoi en retard ne ramène pas une ancienne position. */
+const unseen = (seen: Record<string, string>, inc: Project) => inc.rooms.filter((r) => r.scannedAt && !(Date.parse(seen[r.id] ?? '') >= Date.parse(r.scannedAt)))
+
+/** Deux copies du même projet (cet appareil, le compte) : `keep` reprend les pièces reçues seulement par `other`. */
+export function recoverRooms(keep: Project, other: Project): boolean {
+  if (!unseen(keep.receivedRooms ?? stamps(keep), other).length) return false
+  mergeRooms(keep, structuredClone(other))
+  return true
+}
+
 /** Reporte dans `old` les pièces nouvelles, refaites ou déplacées de `inc`. Renvoie leurs noms. */
 export function mergeRooms(old: Project, inc: Project): { added: string[]; redone: string[] } {
   const seen = old.receivedRooms ?? stamps(old), added: string[] = [], redone: string[] = []
   // Seules les pièces datées par l'app (scan repris) peuvent être nouvelles : les autres ont pu être découpées ou supprimées ici.
-  const fresh = inc.rooms.filter((r) => r.scannedAt && seen[r.id] !== r.scannedAt)
+  const fresh = unseen(seen, inc)
   const same = (p: Project) => p.rooms.filter((r) => !fresh.some((f) => f.id === r.id)).flatMap((r) => r.walls)
   // Le plan a pu être déplacé ou tourné ici : les pièces reçues suivent.
   const m = shiftBetween(same(inc), same(old))
