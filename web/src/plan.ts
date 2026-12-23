@@ -3,7 +3,7 @@ import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
 import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
-import { furnCorners, newFurniture, snapFurniture } from './furniture'
+import { furnCorners, isOval, isRound, newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, duplicateNear, editTarget, removeElement } from './edit'
@@ -462,6 +462,8 @@ export class PlanEditor {
     this.setGroup(now.includes(id) ? now.filter((x) => x !== id) : [...now, id])
   }
 
+  /** Un geste sur le groupe est en cours sur le plan : Échap l'annule. */
+  get grouping() { return !!this.press?.moved }
   private downGroup(p: Project, e: PointerEvent, w: P2): boolean {
     const add = e.shiftKey || e.ctrlKey || e.metaKey, on = this.multi.length > 0 || this.multiMode, el0 = e.target as Element
     if (!on && (!add || el0.closest('[data-fh],[data-wh],[data-oh],[data-sh],[data-nh],[data-ph]'))) return false
@@ -471,7 +473,8 @@ export class PlanEditor {
     const member = knob || hits.some((h) => this.multi.includes(h.id)), toggles = add || this.multiMode
     const kind = member || (top && add && !this.multiMode) ? 'move' : toggles ? 'band' : 'pan'
     const tap = () => {
-      if (knob) return
+      // la croix cache parfois un élément : la toucher l'ajoute, sans jamais en retirer
+      if (knob) { if (toggles && top && !this.multi.includes(top.id)) this.toggle(top.id); return }
       if (toggles) this.toggle(top?.id ?? hits[0]?.id ?? null)
       else this.select(hits[0]?.id ?? null)
     }
@@ -526,7 +529,11 @@ export class PlanEditor {
     const px = this.px(), touch = matchMedia('(pointer: coarse)').matches, on = new Set(this.multi)
     const g = el('g', { class: 'group-sel' }, this.svg), off = { 'pointer-events': 'none' }
     if (on.size) {
-      for (const f of p.furniture ?? []) if (on.has(f.id) && this.showFurniture) el('polygon', { ...off, points: furnCorners(f).map((q) => `${q.x},${q.z}`).join(' '), fill: SEL_COLOR, 'fill-opacity': 0.22, stroke: SEL_COLOR, 'stroke-width': 2.2 * px, 'stroke-linejoin': 'round' }, g)
+      const look = { ...off, fill: SEL_COLOR, 'fill-opacity': 0.22, stroke: SEL_COLOR, 'stroke-width': 2.2 * px, 'stroke-linejoin': 'round' }
+      for (const f of p.furniture ?? []) if (on.has(f.id) && this.showFurniture) {
+        if (isOval(f.type)) el('ellipse', { ...look, rx: f.w / 2, ry: f.d / 2, transform: `translate(${f.x} ${f.z}) rotate(${f.rot})` }, g)
+        else el('polygon', { ...look, points: furnCorners(f).map((q) => `${q.x},${q.z}`).join(' ') }, g)
+      }
       for (const q of p.photos ?? []) if (on.has(q.id)) el('circle', { ...off, cx: q.x, cy: q.z, r: 7 * px, fill: SEL_COLOR, 'fill-opacity': 0.35, stroke: SEL_COLOR, 'stroke-width': 2 * px }, g)
       const b = groupBox(p, this.multi)
       if (b) {
@@ -914,7 +921,7 @@ export class PlanEditor {
       const wide = g.h[0] === 's', a = wide ? u : v
       const r = dragFace(p, f, g.box, wide ? (g.h as 's0' | 's1') : 'd', m.x * a.x + m.z * a.z, free ? 0 : Math.min(0.06, 9 * k), g.h === 't0' ? -1 : 1)
       applyBox(f, r.box)
-      g.text = [`${cm(wide ? f.w : f.d)} cm`, r.limit ?? r.note].filter(Boolean).join(' · ')
+      g.text = [`${isRound(f.type) ? 'Ø ' : ''}${cm(wide ? f.w : f.d)} cm`, r.limit ?? r.note].filter(Boolean).join(' · ')
       g.stop = !!r.limit
     }
     this.render()
@@ -950,10 +957,11 @@ export class PlanEditor {
       const c = (n: number) => n * px
       el('path', { ...line, stroke: '#1D8494', d: `M ${c(-4)} 0 L ${c(4)} 0 M ${c(-1.8)} ${c(-2.3)} L ${c(-4.1)} 0 L ${c(-1.8)} ${c(2.3)} M ${c(1.8)} ${c(-2.3)} L ${c(4.1)} 0 L ${c(1.8)} ${c(2.3)}` }, k)
     }
-    knob('s0', at(-hs, 0), 'Changer la largeur', pull)
-    knob('s1', at(hs, 0), 'Changer la largeur', pull)
-    knob('t0', at(0, -ht), 'Changer la profondeur', pull)
-    knob('t1', at(0, ht), 'Changer la profondeur', pull)
+    const wide = isRound(f.type) ? 'Changer le diamètre' : 'Changer la largeur', deep = isRound(f.type) ? wide : 'Changer la profondeur'
+    knob('s0', at(-hs, 0), wide, pull)
+    knob('s1', at(hs, 0), wide, pull)
+    knob('t0', at(0, -ht), deep, pull)
+    knob('t1', at(0, ht), deep, pull)
     const rq = at(hs, ht)
     knob('r', rq, 'Tourner', (k) => {
       el('circle', { r: R * 1.1, fill: '#fff', stroke: SEL_COLOR, 'stroke-width': 2 * px }, k)

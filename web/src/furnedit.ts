@@ -3,7 +3,7 @@
 import type { Furniture, Project } from './types'
 import { pointInPoly, roomPoly, wallFrames } from './arch'
 import type { P2 } from './geometry'
-import { furnCorners, furnDef, snapFurniture } from './furniture'
+import { furnCorners, furnDef, isRound, snapFurniture } from './furniture'
 
 export type FurnHandle = 's0' | 's1' | 'y0' | 'y1' | 'd' | 'move' | 'lift' | 'turn'
 export type FurnDim = 'w' | 'h' | 'd' | 'b' | 'a'
@@ -65,8 +65,8 @@ export function depthSide(p: Project, b: FurnBox): 1 | -1 {
   return front < 0.15 && front < back - 0.02 ? -1 : 1
 }
 
-export const handlesOfFurn = (f: Furniture): FurnHandle[] => (f.type === 'rug' ? ['s0', 's1', 'd', 'move', 'turn'] : f.type === 'mezzanine' ? ['s0', 's1', 'd', 'move', 'lift', 'turn'] : ['s0', 's1', 'y0', 'y1', 'd', 'move', 'lift', 'turn'])
-export const dimsOfFurn = (f: Furniture): FurnDim[] => (f.type === 'mezzanine' ? ['w', 'd', 'b'] : f.type === 'rug' ? ['w', 'd'] : ['w', 'h', 'd', 'b'])
+export const handlesOfFurn = (f: Furniture): FurnHandle[] => (f.type === 'rug' ? ['s0', 's1', 'd', 'move', 'turn'] : f.type === 'mezzanine' ? ['s0', 's1', 'd', 'move', 'lift', 'turn'] : isRound(f.type) ? ['s0', 's1', 'y0', 'y1', 'move', 'lift', 'turn'] : ['s0', 's1', 'y0', 'y1', 'd', 'move', 'lift', 'turn'])
+export const dimsOfFurn = (f: Furniture): FurnDim[] => (f.type === 'mezzanine' ? ['w', 'd', 'b'] : f.type === 'rug' ? ['w', 'd'] : isRound(f.type) ? ['w', 'h', 'b'] : ['w', 'h', 'd', 'b'])
 
 interface Mark { at: number; label: string }
 function nearest(marks: Mark[], v: number, tol: number): Mark | null {
@@ -104,6 +104,13 @@ export function marksFor(p: Project, f: Furniture, b: FurnBox) {
   return { s, t, y }
 }
 
+/** Un meuble rond le reste : la mesure changée donne le diamètre. */
+export function keepRound(f: Furniture, from: FurnBox, b: FurnBox): FurnBox {
+  if (!isRound(f.type)) return b
+  const size = Math.abs(b.d - from.d) > Math.abs(b.w - from.w) ? b.d : b.w
+  return { ...b, w: size, d: size }
+}
+
 /** Largeur ou profondeur changée en gardant la face opposée en place. */
 function stretch(b: FurnBox, axis: 'w' | 'd', side: 1 | -1, size: number): FurnBox {
   const { u, v } = furnAxes(b.rot), k = axis === 'w' ? u : v, e = ((size - b[axis]) / 2) * side
@@ -125,7 +132,7 @@ export function dragFace(p: Project, f: Furniture, b: FurnBox, h: Exclude<FurnHa
   const axis = h === 'd' ? 'd' : 'w', side = h === 'd' ? deep : h === 's1' ? 1 : -1
   const r = snap(h === 'd' ? m.t : m.s, (side * b[axis]) / 2 + by)
   const want = r.v * side + b[axis] / 2, size = Math.max(Math.min(MIN_SIDE, b[axis]), Math.min(MAX_SIDE, want))
-  return { box: stretch(b, axis, side, size), note: size === want ? r.note : undefined, limit: size === want ? undefined : size < want ? 'taille maximale' : 'taille minimale' }
+  return { box: keepRound(f, b, stretch(b, axis, side, size)), note: size === want ? r.note : undefined, limit: size === want ? undefined : size < want ? 'taille maximale' : 'taille minimale' }
 }
 
 /** Mesure tapée, en mètres (degrés pour l'angle). anchor : côté qui reste en place pour la largeur (0 : centre). */
@@ -333,6 +340,7 @@ export function setFurnType(p: Project, f: Furniture, type: string): { removed: 
   const def = furnDef(type)
   if (def.y && !f.y) { f.y = Math.max(0, Math.min(def.y, ceilingAt(p, f) - def.h)); f.h = def.h }
   f.type = type
+  if (isRound(type)) f.w = f.d = mm((f.w + f.d) / 2)
   if (type === 'rug') { f.h = def.h; f.y = undefined }
   return { removed: 0, cut: 0 }
 }

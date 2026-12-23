@@ -10,6 +10,8 @@ export interface Group3DHooks extends Omit<Eq3DHooks, 'remove'> {
   remove(): void
   duplicate(): void
   turn(): void
+  /** geste en cours sur le plan, dans la vue double : le clavier lui revient */
+  busy(): boolean
 }
 
 interface Drag { g: GroupMove; pid: number; x: number; y: number; cx: number; cy: number; ray0: THREE.Ray; origin: THREE.Vector3; pxm: number; free: boolean; moved: boolean }
@@ -176,7 +178,7 @@ export class Group3D {
     this.on.commit()
   }
   private key(e: KeyboardEvent) {
-    if (!this.active || !this.host.offsetParent || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) || document.querySelector('.ne-back')) return
+    if (!this.active || this.on.busy() || !this.host.offsetParent || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) || document.querySelector('.ne-back')) return
     const eat = () => { e.preventDefault(); e.stopImmediatePropagation() }
     if (e.key === 'Escape') { eat(); if (this.drag) this.cancel(); else this.on.close() }
     else if (!this.drag && this.ids.length && (e.key === 'Delete' || e.key === 'Backspace')) { eat(); this.on.remove() }

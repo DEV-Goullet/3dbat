@@ -100,10 +100,42 @@ for (const s of sizes) {
     await click('#undoBtn'); await click('#undoBtn'); await wait(200)
     await pg.keyboard.press('Escape')
   }
+  // plusieurs éléments : choisis un par un, tirés ensemble sur le plan, écarts gardés, puis annulés
+  const groupe = () => pg.evaluate(() => { const e = window.__editor(); return { n: e.multi.length, f: e.project().furniture.map((x) => [x.id, x.x, x.z]) } })
+  const ecarts = (a, b) => b.f.map(([, x, z], i) => [x - a.f[i][1], z - a.f[i][2]]).filter(([x, z]) => Math.hypot(x, z) > 1e-6)
+  const memes = (l) => l.every(([x, z]) => Math.hypot(x - l[0][0], z - l[0][1]) < 2e-3)
+  {
+    const lieu = (type) => pg.evaluate((t) => { const e = window.__editor(), f = e.project().furniture.find((x) => x.type === t), m = e.svg.getScreenCTM(); return { x: m.a * f.x + m.e, y: m.d * f.z + m.f } }, type)
+    await pg.evaluate(() => { const e = window.__editor(); e.select(null); e.fit() })
+    await click('#multiBtn')
+    for (const t of ['sofa', 'coffee_table']) { const q = await lieu(t); await pg.mouse.click(q.x, q.y); await wait(350) }
+    const a = await groupe(), q = await lieu('sofa')
+    if (a.n !== 2) problems.push(`${s} : « Plusieurs » choisit ${a.n} élément(s) au lieu de 2`)
+    await pg.mouse.move(q.x, q.y); await pg.mouse.down(); await pg.mouse.move(q.x + 25, q.y + 12, { steps: 5 }); await shot('02e-plan-groupe'); await pg.mouse.up(); await wait(200)
+    const d = ecarts(a, await groupe())
+    if (d.length !== 2 || !memes(d)) problems.push(`${s} : le groupe ne se déplace pas d'un bloc sur le plan (${JSON.stringify(d)})`)
+    await click('#undoBtn'); await wait(200)
+    if (ecarts(a, await groupe()).length) problems.push(`${s} : annuler ne remet pas le groupe en place`)
+    await click('.ins-close')
+  }
   const switchX = () => pg.evaluate(() => Math.round(document.querySelector('.tabs button[data-tab="view3d"]').getBoundingClientRect().x))
   const xPlan = await switchX()
   await click('.tabs button[data-tab="view3d"]'); await wait(2500); await shot('10-3d')
   if (await switchX() !== xPlan) problems.push(`${s} : le sélecteur Plan / 3D change de place entre les deux vues`)
+  // le même groupe dans la 3D : la croix déplace tout, puis annulation
+  {
+    await click('#v3dMulti'); await wait(200)
+    await pg.evaluate(() => { const v = window.__v3d; for (const t of ['sofa', 'coffee_table']) v.onAdd(v.project.furniture.find((f) => f.type === t).id) })
+    await wait(300)
+    const a = await groupe(), k = await (await pg.$('.g3d .e3d-h')).boundingBox()
+    await pg.mouse.move(k.x + 22, k.y + 22); await pg.mouse.down(); await pg.mouse.move(k.x + 42, k.y + 26, { steps: 5 }); await wait(250); await shot('10a-3d-groupe'); await pg.mouse.up(); await wait(300)
+    const d = ecarts(a, await groupe())
+    if (d.length !== 2 || !memes(d)) problems.push(`${s} : le groupe ne se déplace pas d'un bloc dans la 3D (${JSON.stringify(d)})`)
+    await click('.g3d [data-a="undo"]'); await wait(300)
+    if (ecarts(a, await groupe()).length) problems.push(`${s} : annuler ne remet pas le groupe en place dans la 3D`)
+    await click('.g3d [data-a="ok"]'); await wait(200)
+    if (await pg.evaluate(() => window.__group3d.active)) problems.push(`${s} : OK ne ferme pas le choix de plusieurs éléments`)
+  }
   // vue double sur ordinateur : la sélection et les modifications passent d'un côté à l'autre
   if (s === 'desk') {
     await click('.tabs button[data-tab="split"]'); await wait(1500); await shot('06-double')
@@ -358,6 +390,24 @@ for (const s of sizes) {
     if (Math.abs((await meuble()).h - 2.2) > 1e-6) problems.push(`${s} : hauteur tapée 220 cm, obtenue ${(await meuble()).h}`)
     for (let i = 0; i < 3; i++) { await click('.f3d [data-a="undo"]'); await wait(250) }
     if ((await etat()) !== f0) problems.push(`${s} : annuler ne remet pas les meubles comme avant`)
+    // tables : la table à manger devient ronde, puis ovale
+    {
+      await pg.evaluate(() => { const v = window.__v3d; v.onFurnPick(v.project.furniture.find((f) => f.type === 'coffee_table').id) }); await calme()
+      const table = () => pg.evaluate(() => { const f = window.__v3d.project.furniture.find((x) => x.id === window.__furn3d.id); return { type: f.type, w: f.w, d: f.d } })
+      for (const t of ['round_table', 'oval_table']) {
+        await pg.select('.f3d .e3d-kind', t); await calme()
+        if (t === 'round_table') {
+          await click('.f3d .e3d-c.w'); await wait(200)
+          if (await pg.$('.f3d .e3d-in')) { await pg.keyboard.type('130'); await pg.keyboard.press('Enter') } else for (const k of ['1', '3', '0', 'ok']) await click(`.f3d .e3d-pad [data-n="${k}"]`)
+          await wait(300)
+          const r = await table()
+          if (r.w !== 1.3 || r.d !== 1.3) problems.push(`${s} : table ronde de 130 cm, obtenu ${JSON.stringify(r)}`)
+        }
+        await click('.f3d [data-a="zoom"]'); await calme(); await shot(`10p-3d-${t}`)
+      }
+      for (let i = 0; i < 3; i++) { await click('.f3d [data-a="undo"]'); await wait(200) }
+      await pg.evaluate(() => window.__v3d.onFurnPick('qa-haut')); await calme()
+    }
     await click('.f3d [data-a="del"]'); await wait(300)
     if (await meuble() || await pg.evaluate(() => window.__furn3d.active)) problems.push(`${s} : le meuble supprimé reste là`)
   }
