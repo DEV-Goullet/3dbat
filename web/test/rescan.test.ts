@@ -5,7 +5,7 @@ import type { Project } from '../src/types'
 import { demoProject } from '../src/demo'
 import { center } from '../src/geometry'
 import { moveRoom } from '../src/rooms'
-import { markReceived, mergeRooms } from '../src/rescan'
+import { markReceived, mergeRooms, recoverRooms } from '../src/rescan'
 
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 const near = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} au lieu de ${b}`)
@@ -80,4 +80,33 @@ test('pièce refaite : nouvelle géométrie, niches des murs disparus retirées'
   assert.equal(mergeRooms(web, copy(phone)).redone.length, 1)
   assert.equal(web.rooms[0].walls[0].id, 'nouveau')
   assert.deepEqual(web.niches!.map((n) => n.id), ['n2'])
+})
+
+test('pièce ignorée par une ancienne version de la page : elle arrive au prochain envoi, sans refaire le scan', () => {
+  const { phone, web, last } = pair()
+  delete web.receivedRooms
+  web.rooms[0].name = 'Salon retouché'
+  assert.deepEqual(mergeRooms(web, copy(phone)).added, [last.name])
+  assert.equal(web.rooms[0].name, 'Salon retouché')
+})
+
+test('un envoi en retard ne ramène pas une ancienne position', () => {
+  const { phone, web, last } = pair(), late = copy(phone)
+  const room = phone.rooms.find((r) => r.id === last.id)!
+  room.scannedAt = T2
+  moveRoom(phone, last.id, { x: 0, z: 9 }, 0)
+  mergeRooms(web, copy(phone))
+  const placed = spots(web, last.id)
+  assert.deepEqual(mergeRooms(web, late), { added: [], redone: [] })
+  assert.deepEqual(spots(web, last.id), placed)
+})
+
+test('deux appareils : la pièce reçue par un seul est reprise, une pièce supprimée ne revient pas', () => {
+  const { phone, web, last } = pair(), other = copy(web)
+  mergeRooms(web, copy(phone))
+  assert.equal(recoverRooms(other, web), true)
+  assert.ok(other.rooms.some((r) => r.id === last.id))
+  other.rooms = other.rooms.filter((r) => r.id !== last.id)
+  assert.equal(recoverRooms(other, web), false)
+  assert.equal(other.rooms.length, web.rooms.length - 1)
 })

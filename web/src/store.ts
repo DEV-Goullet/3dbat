@@ -1,5 +1,6 @@
 import type { Project } from './types'
 import { fitFloors } from './floors'
+import { markReceived } from './rescan'
 
 const KEY = 'bat3d.projects.v1'
 
@@ -12,6 +13,8 @@ export function mend(p: Project): Project {
   dropSpecks(p)
   // un plan illisible reste comme il est : l'ouverture ne doit jamais échouer pour cela
   try { fitFloors(p) } catch (e) { console.warn('Sols non prolongés', e) }
+  // une pièce supprimée ici ensuite ne reviendra pas par la synchronisation
+  if (p.rooms.some((r) => r.scannedAt)) markReceived(p)
   return p
 }
 

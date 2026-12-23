@@ -11,7 +11,8 @@ import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, doorLead } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
-import { markReceived, mergeRooms } from './rescan'
+import { markReceived, mergeRooms, recoverRooms } from './rescan'
+import { newerVersion } from './version'
 import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, duplicateSection, straightenSection, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
@@ -152,9 +153,17 @@ async function syncAll() {
       mend(r)
       if (upgradeDemo(r)) r.updatedAt = new Date().toISOString()
       if (i < 0) projects.push(r)
-      else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) {
-        projects[i] = r
-        if (snapOf === r.id) snapOf = '' // version venue d'ailleurs : elle devient le point de départ de l'historique
+      else {
+        const mine = projects[i], theirs = (r.updatedAt ?? '') > (mine.updatedAt ?? '')
+        if (theirs) {
+          projects[i] = r
+          if (snapOf === r.id) snapOf = '' // version venue d'ailleurs : elle devient le point de départ de l'historique
+        }
+        // une pièce reçue de l'iPhone par une seule des deux copies n'est jamais perdue
+        if (recoverRooms(projects[i], theirs ? mine : r)) {
+          projects[i].updatedAt = new Date().toISOString()
+          if (snapOf === r.id) snapOf = ''
+        }
       }
     }
     const remoteIds = new Set(remote.map((r) => r.id))
@@ -207,9 +216,33 @@ $('#installBtn').addEventListener('click', () => {
   p?.prompt().catch(() => {})
 })
 
+// ---------- Mise à jour de la page ----------
+
+/** Recharge la page si une version plus récente est en ligne. Une seule fois par version. */
+async function reloadIfOutdated(): Promise<boolean> {
+  const next = await newerVersion()
+  if (!next || sessionStorage.getItem('bat3d.reloaded') === next) return false
+  sessionStorage.setItem('bat3d.reloaded', next)
+  editor.settle()
+  saveProjects(projects)
+  location.reload()
+  return true
+}
+/** Version déjà proposée : le message ne revient pas à chaque retour sur la page. */
+let offered = ''
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return
+  const next = await newerVersion()
+  if (!next || next === offered) return
+  offered = next
+  toast('Une nouvelle version de 3DBat est en ligne.', () => { editor.settle(); saveProjects(projects); location.reload() }, 'refresh', 60000, 'Recharger')
+})
+
 // ---------- Scans reçus de l'iPhone ----------
 
 async function receiveScan(raw: unknown, name: string) {
+  // une ancienne version pourrait ignorer ce que l'app envoie : la page se met à jour, l'envoi l'attend dans le compte
+  if (await reloadIfOutdated()) await new Promise(() => {})
   const p = validateProject(raw)
   await stashMesh(p).catch(() => { delete p.mesh })
   await stashObjects(p).catch(() => {})
@@ -250,7 +283,7 @@ async function receiveScan(raw: unknown, name: string) {
 
 // Empreinte du projet reçu, pour savoir s'il a été retouché depuis dans la WebApp
 function receivedSig(p: Project): string {
-  const str = JSON.stringify({ ...p, updatedAt: undefined, receivedSig: undefined })
+  const str = JSON.stringify({ ...p, updatedAt: undefined, receivedSig: undefined, receivedRooms: undefined })
   let h = 5381
   for (let k = 0; k < str.length; k++) h = (h * 33 + str.charCodeAt(k)) | 0
   return `${str.length}:${(h >>> 0).toString(36)}`
