@@ -145,6 +145,7 @@ struct MeasureView: View {
             .upright()
         }
         .tracksDeviceFlip()
+        .keepsScreenAwake()
         .onAppear { model.start() }
         .onDisappear { model.stop() }
     }

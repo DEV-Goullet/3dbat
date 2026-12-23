@@ -316,6 +316,7 @@ struct NicheMeasureView: View {
             }
         }
         .tracksDeviceFlip()
+        .keepsScreenAwake()
         .onDisappear { ar.stop() }
     }
 
