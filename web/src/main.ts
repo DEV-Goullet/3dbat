@@ -8,7 +8,7 @@ import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
 import { sectionDims, setSection, sideNames } from './planedit'
 import { PlanEditor } from './plan'
 import { Viewer3D, networkClashes } from './view3d'
-import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
+import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, givesOutside } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
@@ -39,7 +39,7 @@ import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifold
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
-import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
+import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -927,7 +927,7 @@ function addOnWall3d(kind: 'window' | 'door' | 'opening' | 'niche' | 'wall', wal
   const at = wallTouch?.id === wallId ? wallTouch.at : null
   const s = at ? (at.x - f.a.x) * f.u.x + (at.z - f.a.z) * f.u.z : f.L / 2
   const id = kind === 'wall' ? addAcross(p, wallId, s) : kind === 'niche' ? addNiche(p, wallId, s) : addOpening(p, wallId, s, kind)
-  if (!id) { toast('Pas assez de place sur ce mur.', null, 'wall', 5000); return }
+  if (!id) { toast(kind === 'wall' ? 'Pas assez de place sur ce mur.' : noRoomFor(p, wallId, kind), null, 'wall', 6000); return }
   renderWallSheet($('#wallSheet'), null)
   persist()
   editor.select(id)
@@ -1196,7 +1196,7 @@ function addNicheOn(wallId: string) {
   const f = p && wallFrames(p).find((x) => x.w.id === wallId)
   if (!p || !f) return
   const nid = addNiche(p, wallId, f.L / 2)
-  if (!nid) { toast('Pas assez de place sur ce mur.', null, 'wall', 5000); return }
+  if (!nid) { toast(noRoomFor(p, wallId, 'niche'), null, 'wall', 5000); return }
   persist(); editor.select(nid); editor.render()
   editNiche(nid, true)
 }
@@ -1466,7 +1466,8 @@ function renderInspector() {
         ${isCl ? `<label>Poteaux<input id="oN" type="number" min="1" max="30" value="${props.posts}"></label><label>Muret (cm)<input id="oM" type="number" min="0" value="${cm(props.base ?? 0)}"></label>` : ''}
       </div>
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
-      ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>` : ''}
+      ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>
+      <label class="check-row"><input id="oExt" type="checkbox"${givesOutside(p, id) ? ' checked' : ''}> Donne sur l'extérieur ou le palier</label>` : ''}
       ${placeRow()}
       <div class="row"><button id="oDup">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>
       <p class="note">Glissez sur le plan pour déplacer, même jusqu'à un autre mur.</p>`
@@ -1478,6 +1479,8 @@ function renderInspector() {
     num('#oM', (v) => { p.openingProps![id] = { ...props, base: Math.max(0, Math.min(o.height - 0.2, v / 100)) } })
     const clb = host.querySelector<HTMLButtonElement>('#oCl')
     if (clb) clb.onclick = () => { p.openingProps![id] = { ...props, posts: isCl ? undefined : 4 }; persist(); editor.render(); renderInspector() }
+    const ob = host.querySelector<HTMLInputElement>('#oExt')
+    if (ob) ob.onchange = () => { p.openingProps![id] = { ...p.openingProps![id], outside: ob.checked }; persist(); renderInspector() }
     const hb = host.querySelector<HTMLButtonElement>('#oHinge')
     if (hb) hb.onclick = () => { flipHinge(p, id); persist(); editor.render(); renderInspector() }
     const sb = host.querySelector<HTMLButtonElement>('#oSide')
