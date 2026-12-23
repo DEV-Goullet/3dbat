@@ -101,7 +101,7 @@ Rien à configurer dans Firebase pour l'iPhone : l'app n'a pas de compte, elle u
 ### Compiler sans attendre un Mac de GitHub
 
 - L'app compilée pendant l'essai d'une branche est publiée telle quelle après la fusion, depuis Linux. `ios-build.yml` la reconnaît à l'empreinte de `ios/App` et `ios/project.yml` (`.github/scripts/ios_empreinte.sh`) : ne plus toucher à ces fichiers après un essai réussi, sinon il faut un nouveau Mac.
-- Codemagic sert de second fournisseur (compte personnel gratuit, 250 minutes par mois). `codemagic.yaml` décrit la compilation, `.github/scripts/codemagic.py` la lance et rapporte l'app.
+- Codemagic sert de second fournisseur (compte personnel gratuit, 250 minutes par mois). `codemagic.yaml` décrit la compilation, `.github/scripts/codemagic.py` la lance et rapporte l'app. L'essai part quand le message d'un commit de branche contient `[codemagic]` (`ios-codemagic.yml`). S'il existe un script `ios/QA/essai.sh`, il est exécuté après la compilation pour contrôler les écrans.
 - Le secret GitHub `CODEMAGIC_TOKEN` contient le jeton de Codemagic (Account settings, API token).
 
 ## 9. Relier l'iPhone à la WebApp (envoi automatique des scans)
