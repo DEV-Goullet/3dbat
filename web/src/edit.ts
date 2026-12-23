@@ -321,12 +321,25 @@ function busyOn(p: Project, wallId: string, y0: number, y1: number, forNiche: bo
   return out.filter((b) => b.s1 > 0 && b.s0 < f.L)
 }
 
+const NEW_OP = (cat: OpCat, posts?: number) => (cat === 'door' ? { w: 0.83, min: 0.6, h: 2.04, b: 0 } : cat === 'window' ? { w: 1.2, min: 0.4, h: 1.25, b: 0.95 } : posts ? { w: 1.5, min: 0.4, h: 9, b: 0 } : { w: 0.9, min: 0.6, h: 2.1, b: 0 })
+/** Pourquoi une ouverture ne peut pas être ajoutée sur ce mur : ce qu'il faut, et ce qui reste. */
+export function noRoomFor(p: Project, wallId: string, cat: OpCat | 'niche', posts?: number): string {
+  const f = wallFrames(p).find((x) => x.w.id === wallId)
+  if (!f) return 'Pas assez de place sur ce mur.'
+  const min = cat === 'niche' ? 0.1 : NEW_OP(cat, posts).min, busy = cat === 'niche' ? busyOn(p, wallId, nicheAt(f.h).b, nicheAt(f.h).b + nicheAt(f.h).h, true) : busyOn(p, wallId, 0, f.h, false)
+  let from = 0.05, best = 0
+  for (const b of busy.sort((x, y) => x.s0 - y.s0).concat({ s0: f.L, s1: f.L })) { best = Math.max(best, b.s0 - 0.05 - from); from = Math.max(from, b.s1 + 0.05) }
+  const what = cat === 'opening' && posts ? 'un claustra' : { door: 'une porte', window: 'une fenêtre', opening: 'une baie', niche: 'une niche' }[cat]
+  return `Il faut au moins ${Math.round(min * 100)} cm libres pour ${what}. ${best < 0.01 ? 'Ce mur est plein.' : `Il en reste ${Math.floor(best * 100)} sur ce mur.`}`
+}
+const nicheAt = (H: number) => ({ h: Math.min(0.4, H - 0.2), b: Math.min(1.2, Math.max(0, H - 0.6)) })
+
 /** Ajoute une ouverture au plus près de l'abscisse s ; null si la place manque. */
 export function addOpening(p: Project, wallId: string, s: number, cat: OpCat, posts?: number): string | null {
   const f = wallFrames(p).find((x) => x.w.id === wallId)
   if (!f) return null
-  const spec = cat === 'door' ? { w: 0.83, h: 2.04, b: 0 } : cat === 'window' ? { w: 1.2, h: 1.25, b: 0.95 } : posts ? { w: 1.5, h: 9, b: 0 } : { w: 0.9, h: 2.1, b: 0 }
-  const spot = freeSpot(busyOn(p, wallId, 0, f.h, false), f.L, s, spec.w, MIN.op.w)
+  const spec = NEW_OP(cat, posts)
+  const spot = freeSpot(busyOn(p, wallId, 0, f.h, false), f.L, s, spec.w, spec.min)
   if (!spot) return null
   const q = (k: number) => ({ x: f.a.x + f.u.x * k, z: f.a.z + f.u.z * k })
   const h = Math.min(spec.h, f.h - 0.05 - spec.b)
@@ -340,7 +353,7 @@ export function addOpening(p: Project, wallId: string, s: number, cat: OpCat, po
 export function addNiche(p: Project, wallId: string, s: number): string | null {
   const f = wallFrames(p).find((x) => x.w.id === wallId)
   if (!f) return null
-  const h = Math.min(0.4, f.h - 0.2), b = Math.min(1.2, Math.max(0, f.h - 0.6))
+  const { h, b } = nicheAt(f.h)
   const spot = freeSpot(busyOn(p, wallId, b, b + h, true), f.L, s, 0.6, 0.1)
   if (!spot) return null
   const n: Niche = { id: crypto.randomUUID(), wallId, s: spot.s0 + spot.w / 2, w: spot.w, h, b, d: 0.15, label: 'Étagère encastrée' }

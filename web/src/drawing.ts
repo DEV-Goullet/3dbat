@@ -973,7 +973,20 @@ export function autoSections(p: Project): Section[] {
   }
   if (!isFinite(a0)) return []
   const W = (a: number, b: number): P2 => ({ x: u.x * a + v.x * b, z: u.z * a + v.z * b })
-  const ca = (a0 + a1) / 2, cb = (b0 + b1) / 2, m = 1.5
+  const m = 1.5, quads = wallPieces(p).flatMap((pc) => pc.segs.filter((g) => g.kind === 'wall').map((g) => ({ q: segQuad(pc, g.s0, g.s1), t: pc.t })))
+  // au plus près du milieu, sans longer l'épaisseur d'un mur : la coupe montrerait un bloc plein
+  const clear = (lo: number, hi: number, dir: P2, from: (k: number) => P2) => {
+    const c = (lo + hi) / 2
+    const along = (k: number) => quads.reduce((x, { q, t }) => { const r = clipLine(from(k), dir, q); return x + (r ? Math.max(0, r[1] - r[0] - 1.6 * t) : 0) }, 0)
+    let best = c, bs = Infinity
+    for (let i = 0; i * 0.05 < (hi - lo) * 0.4; i++) for (const k of i ? [c + i * 0.05, c - i * 0.05] : [c]) {
+      const s = Math.max(along(k), along(k - 0.04), along(k + 0.04))
+      if (s < bs - 0.01) { bs = s; best = k }
+      if (bs < 0.01) return best
+    }
+    return best
+  }
+  const cb = clear(b0, b1, u, (k) => W(a0, k)), ca = clear(a0, a1, v, (k) => W(k, b0))
   const id = () => crypto.randomUUID()
   return [
     { id: id(), name: 'A', a: W(a1 + m, cb), b: W(a0 - m, cb) },

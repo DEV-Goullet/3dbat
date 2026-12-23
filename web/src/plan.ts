@@ -6,7 +6,7 @@ import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { isRound, newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
-import { addNiche, addOpening, duplicateNear, editTarget, removeElement } from './edit'
+import { addNiche, addOpening, duplicateNear, noRoomFor, editTarget, removeElement, surfaceOf } from './edit'
 import { OpenDrag, rankHits, SectionDrag, sectionDims, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
@@ -312,9 +312,10 @@ export class PlanEditor {
     }
     if (t.kind === 'opening') {
       const nw = nearestWall(p, w, 0.8)
-      if (!nw) return
+      if (!nw) { this.onNotice('Touchez un mur pour la poser.'); return }
       const id = addOpening(p, nw.f.w.id, nw.s, t.cat, t.posts)
-      if (!id) { this.onNotice('Pas assez de place sur ce mur.'); return }
+      if (!id) { this.onNotice(noRoomFor(p, nw.f.w.id, t.cat, t.posts)); return }
+      this.shrunk(p, id, t.cat)
       this.setTool({ kind: 'select' })
       this.onToolDone()
       this.select(id)
@@ -323,9 +324,9 @@ export class PlanEditor {
     }
     if (t.kind === 'niche') {
       const nw = nearestWall(p, w, 0.8)
-      if (!nw) return
+      if (!nw) { this.onNotice('Touchez un mur pour la poser.'); return }
       const id = addNiche(p, nw.f.w.id, nw.s)
-      if (!id) { this.onNotice('Pas assez de place sur ce mur.'); return }
+      if (!id) { this.onNotice(noRoomFor(p, nw.f.w.id, 'niche')); return }
       this.setTool({ kind: 'select' })
       this.onToolDone()
       this.select(id)
@@ -419,6 +420,12 @@ export class PlanEditor {
     const again = !!t && Math.hypot(t.x - e.clientX, t.y - e.clientY) < r && Date.now() - t.at > 250
     const next = i < 0 ? null : again ? hits[(i + 1) % hits.length].id : hits[0].id
     return { x: e.clientX, y: e.clientY, next: next === this.selected ? null : next, again }
+  }
+
+  /** Une ouverture posée plus étroite que d'habitude, faute de place : on le dit. */
+  private shrunk(p: Project, id: string, cat: 'door' | 'window' | 'opening') {
+    const w = surfaceOf(p, id)?.width ?? 9, std = { door: 0.83, window: 1.2, opening: 0.9 }[cat]
+    if (w < std - 0.005) this.onNotice(`Largeur réduite à ${Math.round(w * 100)} cm : c'est la place libre sur ce mur.`)
   }
 
   private startSlide(p: Project, id: string, w: P2, oh: OpenHandle = 'move', sh: SecHandle = 'm') {

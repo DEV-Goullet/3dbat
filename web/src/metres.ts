@@ -191,10 +191,15 @@ export function joinery(p: Project): JoineryRow[] {
       kind: k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : claustraOf(p, sg.op.id) ? `Claustra (${claustraOf(p, sg.op.id)!.posts} poteaux bois)` : 'Baie libre',
       room: room?.name ?? '',
       w: sg.s1 - sg.s0, h: sg.op.y1 - sg.op.y0, sill: Math.max(0, sg.op.y0),
-      where: pc.ext ? 'extérieur' : 'cloison',
+      where: (p.openingProps?.[sg.op.id]?.outside ?? pc.ext) ? 'extérieur' : 'cloison',
     })
   }
   return rows
+}
+
+/** La porte donne-t-elle sur l'extérieur ou le palier : choix de la fiche, sinon d'après son mur. */
+export function givesOutside(p: Project, id: string): boolean {
+  return p.openingProps?.[id]?.outside ?? wallPieces(p).some((pc) => pc.ext && pc.segs.some((g) => g.op?.id === id))
 }
 
 export function structureBom(p: Project): BomLine[] {
