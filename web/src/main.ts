@@ -17,7 +17,7 @@ import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
 import { setOnOutline, registerObjects, stashObjects, uploadMissingObjects, importGLB, library } from './objects'
 import { assetsText, isEmpty, makeBackup, restoreAssets, type Restored } from './backup'
-import { stashMesh, loadMesh, detectFromMesh, meshObject, uploadMissingMeshes } from './mesh'
+import { stashMesh, loadMesh, detectFromMesh, meshObject, meshWhere, uploadMissingMeshes } from './mesh'
 import { splitRoom } from './split'
 import { openNicheEditor, openDetectReview } from './niche-editor'
 import QRCode from 'qrcode'
@@ -34,6 +34,7 @@ import { Net3D } from './net3d'
 import { addPoint, hasRunHeight, removePoint, setRunHeight } from './route'
 import { Furn3D } from './furn3d'
 import { Group3D } from './group3d'
+import { RoomList } from './roomlist'
 import { canTurn, groupKind, groupNames } from './group'
 import { applyBox, boxOf, canBeColumn, columnNote, keepRound, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
 import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, outside, outsOf, placeEquipment, setHeight, setMount, SLOPE, usedOuts } from './plumbing'
@@ -93,6 +94,7 @@ function restore(s: string) {
   p.updatedAt = new Date().toISOString()
   saveProjects(projects)
   if (cloud.user) cloud.pushProject(p).catch(() => {})
+  freshNotes()
   editor.select(null)
   // l'élément en cours de correction reste choisi s'il existe toujours
   if (keep && (editTarget(p, keep) || wallTarget(p, keep) || [...(p.equipments ?? []), ...(p.networks ?? [])].some((e) => e.id === keep) || [...p.rooms, ...(p.furniture ?? []), ...(p.sections ?? []), ...(p.photos ?? [])].some((e) => e.id === keep))) editor.select(keep)
@@ -123,6 +125,7 @@ function persist() {
   if (tab === 'split') sync3d()
   saveProjects(projects)
   if (currentId) localStorage.setItem('bat3d.current', currentId)
+  freshNotes()
   if (p && cloud.user) {
     clearTimeout(syncTimer)
     setSyncState('Enregistrement…')
@@ -248,6 +251,8 @@ function receivedSig(p: Project): string {
   return `${str.length}:${(h >>> 0).toString(36)}`
 }
 
+/** Action proposée par le dernier message : un message dépassé est retiré. */
+let toastFor: (() => void) | null = null
 function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 12000, action = 'Ouvrir') {
   document.querySelector('.toast')?.remove()
   const t = document.createElement('div')
@@ -256,6 +261,7 @@ function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 1
   t.innerHTML = `${ic(icon, 18)}<span>${esc(text)}</span>${onOpen ? `<button class="btn primary">${action}</button>` : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
   t.querySelector('.btn')?.addEventListener('click', () => { onOpen?.(); t.remove() })
   t.querySelector('.ne-x')!.addEventListener('click', () => t.remove())
+  toastFor = onOpen
   // au-dessus des boutons de l'élément choisi dans la 3D
   const bar = [...document.querySelectorAll('.e3d:not([hidden]) .e3d-bar')].find((x) => x.getClientRects().length)
   if (bar) t.style.bottom = `${Math.round(innerHeight - bar.getBoundingClientRect().top + 10)}px`
@@ -658,8 +664,11 @@ function refresh3d() {
   }
   ;(window as unknown as { __v3d: Viewer3D }).__v3d = viewer
   const changedProj = first || viewerProject !== p?.id
+  viewer.setHidden(hiddenRooms(), false)
   viewer.show(p, changedProj)
   viewerProject = p?.id ?? null
+  roomList.render()
+  insetPanel()
   // l'élément choisi sur le plan reste mis en valeur en 3D
   if (tab === 'split' || !$('#wallSheet').classList.contains('show')) viewer.highlight(picked())
   syncEdit()
@@ -756,7 +765,7 @@ function makeGroup3D(v: Viewer3D) {
 }
 function makeRoom3D(v: Viewer3D) {
   return new Room3D(v, $('#view3dHost'), {
-    commit: techHooks.commit, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
+    commit: () => { shutRooms(); techHooks.commit() }, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
     remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d() },
     duplicate: dupRoom, turn: turnRoom,
   })
@@ -766,6 +775,7 @@ function makeRoom3D(v: Viewer3D) {
 
 /** Une pièce déplacée change ce qui se recouvre : le sol et les avertissements sont recalculés. */
 function roomDone(id: string, msg: string, icon: 'copy' | 'rotate') {
+  shutRooms()
   persist()
   editor.select(id)
   renderTools()
@@ -927,6 +937,14 @@ function warnOverlap() {
   warned.add(p.id)
   toast(`${o.names[0]} et ${o.names[1]} se recouvrent sur ${m2(o.area)}.`, overlapUI, 'layers', 15000, 'Corriger')
 }
+let shownNotes = ''
+const wallNotes = () => (layer === 'archi' ? `${overlapNote()}|${strayCount()}` : '')
+/** Après chaque modification : l'avertissement de recouvrement suit le plan, et un message qui proposait d'annuler l'étape d'avant disparaît. */
+function freshNotes() {
+  const stale = wallNotes() !== shownNotes
+  if (toastFor === undo || (toastFor === overlapUI && stale)) { document.querySelector('.toast')?.remove(); toastFor = null }
+  if (stale) renderTools()
+}
 function bindOverlap(host: HTMLElement) { host.querySelector<HTMLButtonElement>('[data-overlap]')?.addEventListener('click', overlapUI) }
 function overlapUI() {
   const p = current(), o = overlapList()[0]
@@ -978,7 +996,7 @@ function cleanUI() {
 function syncEdit(focus = false) {
   if (!viewer || !edit3d || !wall3d || !eq3d || !net3d || !furn3d || !group3d) return
   const on = (tab === 'view3d' || tab === 'split') && viewer.mode === 'orbit' && !viewer.after && viewer.split == null
-  const p = current(), id = on ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
+  const p = current(), id = on && !viewer.hides(editor.selected) ? editor.selected : null, wall = !!p?.rooms.some((r) => r.walls.some((w) => w.id === id))
   edit3d.target(p, wall ? null : id, focus)
   wall3d.target(p, wall ? id : null, focus)
   if (!editor.part) wall3d.setPart(null)
@@ -987,6 +1005,8 @@ function syncEdit(focus = false) {
   furn3d.target(p, id, focus)
   group3d.target(p, on ? editor.multi : [], on && editor.multiMode)
   room3d?.target(p, id, focus)
+  // les poignées de la pièce passent avant l'avertissement, qui reste écrit sur le plan
+  if (room3d?.active && toastFor === overlapUI) { document.querySelector('.toast')?.remove(); toastFor = null }
   viewer.multi = editor.multiMode
   const editing = anyEdit()
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
@@ -1056,6 +1076,8 @@ function leaveSplit() {
 function onSelection() {
   renderInspector()
   updateHint()
+  // une fois la fiche en place, et un double appui passé
+  if (tab === 'plan' && editor.selected) setTimeout(() => editor.showCross(), 320)
   for (const [sel, on] of [['#multiBtn', 'on'], ['#v3dMulti', 'active']]) $(sel).classList.toggle(on, editor.multiMode)
   if (tab === 'view3d' && viewer) viewer.highlight(picked())
   if (tab !== 'split' || !viewer) return
@@ -1119,6 +1141,7 @@ function renderTools() {
   document.getElementById('measureBtn')?.classList.toggle('on', editor.tool.kind === 'measure')
   const host = $('#toolList')
   const t = editor.tool
+  shownNotes = wallNotes()
   const active = (kind: string, type?: string) => (t.kind === kind && (!type || (t as { type?: string }).type === type) ? 'active' : '')
   let html = `<button class="tool ${active('select')}" data-kind="select"><span class="sym">${ic('pointer')}</span>Sélectionner, déplacer</button>`
   if (layer === 'archi') {
@@ -1741,6 +1764,11 @@ function setCompare(on: boolean) {
 }
 $('#v3dCompare').addEventListener('click', () => { if (!viewer) return; setCompare(v3().split == null) })
 let lidarOn = false
+/** Maillage et carte de planéité : limités aux pièces affichées. */
+let lidarMesh: Awaited<ReturnType<typeof loadMesh>> = null
+let flatSurfs: ReturnType<typeof analyzeFlatness> = []
+function drawLidar() { const p = current(); if (lidarOn && lidarMesh && p) v3().setLidar(meshObject(p, hiddenRooms().size ? meshWhere(lidarMesh, (x, z) => v3().showsAt(x, z)) : lidarMesh)) }
+function drawFlat() { if (flatOn) v3().setFlat(flatnessObject(flatSurfs.map((s) => ({ ...s, cells: s.cells.filter((c) => v3().showsAt((c.quad[0][0] + c.quad[2][0]) / 2, (c.quad[0][2] + c.quad[2][2]) / 2)) })))) }
 $('#v3dLidar').addEventListener('click', async (e) => {
   const p = current(), b = e.currentTarget as HTMLElement
   if (!viewer || !p) return
@@ -1749,7 +1777,8 @@ $('#v3dLidar').addEventListener('click', async (e) => {
   if (!lidarOn) { v3().setLidar(null); return }
   const m = await loadMesh(p.id)
   if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez le fichier .bat3d.json reçu de l'iPhone ici."); lidarOn = false; b.classList.remove('active'); return }
-  v3().setLidar(meshObject(p, m))
+  lidarMesh = m
+  drawLidar()
 })
 let flatOn = false
 async function setFlat(on: boolean) {
@@ -1762,7 +1791,8 @@ async function setFlat(on: boolean) {
   if (!m) { alert("Le maillage LiDAR n'est pas sur cet appareil. Importez le fichier .bat3d.json reçu de l'iPhone ici."); setFlat(false); return }
   if (!flatOn) return
   const surfs = analyzeFlatness(p, m)
-  v3().setFlat(flatnessObject(surfs))
+  flatSurfs = surfs
+  drawFlat()
   $('#wallSheet').classList.remove('show')
   const finds = flatFindings(surfs)
   const legend: [string, string][] = [[flatColor(-0.012), 'Creux > 1 cm'], [flatColor(-0.007), 'Creux 5 à 10 mm'], [flatColor(0), '± 5 mm'], [flatColor(0.007), 'Bosse 5 à 10 mm'], [flatColor(0.012), 'Bosse > 1 cm']]
@@ -1784,7 +1814,46 @@ async function setFlat(on: boolean) {
   card.querySelector<HTMLButtonElement>('.fc-fold')!.onclick = () => card.classList.toggle('folded')
 }
 $('#v3dFlat').addEventListener('click', () => setFlat(!flatOn))
-$('#v3dCut').addEventListener('click', (e) => { const on = $('#cutPanel').classList.toggle('show'); $('#cutPanel').classList.remove('folded'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
+
+// Pièces masquées : gardées par projet le temps de la session, jamais enregistrées dans le projet
+const hiddenBy = new Map<string, Set<string>>()
+const hiddenRooms = (): ReadonlySet<string> => hiddenBy.get(currentId ?? '') ?? new Set()
+const roomList = new RoomList($('#roomPanel'), $('#roomChip'), {
+  project: current,
+  hidden: hiddenRooms,
+  close: () => showRoomPanel(false),
+  set: (h, frame) => {
+    if (!viewer || !currentId) return
+    hiddenBy.set(currentId, h)
+    viewer.setHidden(h)
+    // ce qui était choisi dans une pièce masquée ne l'est plus
+    if ((editor.multi.length ? editor.multi : [editor.selected]).some((id) => viewer!.hides(id))) editor.select(null)
+    if (viewer.hides($('#wallSheet').dataset.of ?? null)) renderWallSheet($('#wallSheet'), null)
+    if (editor.multi.length) viewer.highlight(editor.multi)
+    syncEdit()
+    drawLidar()
+    drawFlat()
+    roomList.render()
+    insetPanel()
+    if (frame) viewer.frameRooms()
+  },
+})
+function showRoomPanel(on: boolean) {
+  if (on) { $('#cutPanel').classList.remove('show'); $('#v3dCut').classList.remove('active'); renderWallSheet($('#wallSheet'), null) }
+  $('#roomPanel').classList.toggle('show', on)
+  $('#v3dRooms').classList.toggle('active', on)
+  viewer?.setRoomTags(on ? (id) => roomList.toggle(id) : null)
+  roomList.render()
+  insetPanel()
+}
+/** Vue étroite : la liste occupe le bas, la maquette se centre au-dessus. */
+function insetPanel() {
+  const l = $('#roomPanel'), host = $('#view3dHost')
+  viewer?.setInset(l.offsetWidth > host.offsetWidth * 0.8 ? host.getBoundingClientRect().bottom - l.getBoundingClientRect().top : 0)
+}
+addEventListener('resize', insetPanel)
+$('#v3dRooms').addEventListener('click', () => { if (viewer) showRoomPanel(!$('#roomPanel').classList.contains('show')) })
+$('#v3dCut').addEventListener('click', (e) => { showRoomPanel(false); const on = $('#cutPanel').classList.toggle('show'); $('#cutPanel').classList.remove('folded'); (e.currentTarget as HTMLElement).classList.toggle('active', on) })
 $('#cutFold').addEventListener('click', () => $('#cutPanel').classList.toggle('folded'))
 $('#cutClose').addEventListener('click', () => { $('#cutPanel').classList.remove('show'); $('#v3dCut').classList.remove('active') })
 $('#v3dShot').addEventListener('click', () => {
@@ -2056,6 +2125,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const { room, title, sub } = wallTitle(p, wallId)
   const w = room?.walls.find((x) => x.id === wallId)
   if (!room || !w) { host.classList.remove('show'); return }
+  host.dataset.of = wallId
   const ext = isExterior(p, wallId)
   const saved = wallInfoOf(p, wallId)
   const info: WallInfo = saved ? JSON.parse(JSON.stringify(saved)) : { layers: [], bearing: 'unknown', state: undefined, issues: [], notes: '' }
@@ -2262,6 +2332,7 @@ function renderFinishSheet(host: HTMLElement, roomId: string | null, delta?: num
   const r = p?.rooms.find((x) => x.id === roomId)
   host.classList.remove('finish')
   if (!p || !r) { host.classList.remove('show'); host.innerHTML = ''; return }
+  host.dataset.of = r.id
   if (tab !== 'split') viewer?.highlight(null)
   const w: RoomWorks = { ...worksOf(p, r) }
   const t = totals(p)

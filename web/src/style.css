@@ -906,7 +906,7 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .fh[data-fh="r"] { cursor: alias; }
 .ws-add3d { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .ws-add3d button { flex-direction: column; gap: 4px; min-height: 58px; padding: 6px 2px; font-size: 12px; }
-@media (min-width: 761px) and (max-width: 1500px) { .v3d-bar button { padding: 0 9px; } }
+@media (min-width: 761px) and (max-width: 1500px) { .v3d-bar button { padding: 0 8px; gap: 6px; } }
 .ins-more { margin: 10px 0 0; }
 .editing .v3d-badge, .editing .dim-chip.show { display: none; }
 .editing .labels3d * { visibility: hidden !important; }
@@ -943,3 +943,47 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .skew { display: flex; gap: 6px; align-items: flex-start; color: var(--cu-600) !important; }
 .skew .ic { flex: none; margin-top: 1px; }
 .skew-note { margin: 0 0 12px; }
+
+/* ---- Pièces masquées dans la 3D ---- */
+.labels3d { isolation: isolate; z-index: 0; }
+.room-panel { width: 300px; max-height: calc(100% - 180px); z-index: 3; }
+.room-panel .cut-head b { display: inline-flex; align-items: center; gap: 7px; padding-left: 4px; font-weight: 600; }
+.rl-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; margin: 0 -6px; }
+.rl-row { display: flex; align-items: center; gap: 4px; flex: none; }
+.rl-row button { border: 0; background: transparent; min-height: 38px; }
+.rl-row button:hover { background: var(--p-50); }
+.rl-eye { flex: 1; min-width: 0; justify-content: flex-start; padding: 0 8px; }
+.rl-eye .ic { color: var(--p-600); }
+.rl-eye .n { overflow: hidden; text-overflow: ellipsis; }
+.rl-eye small { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.rl-row.off .n { color: var(--ink-3); }
+.rl-row.off .rl-eye .ic { color: var(--ink-3); }
+.rl-solo { flex: none; padding: 0 9px; font-size: 12.5px; gap: 5px; color: var(--p-700); }
+.rl-row button.rl-solo.active { background: var(--p-700); color: #fff; }
+.rl-all { flex: none; }
+.room-chip { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 7px; padding: 4px 4px 4px 12px; border-radius: 10px; background: var(--p-900); color: #fff; font-size: 12.5px; font-weight: 500; box-shadow: var(--sh-2); white-space: nowrap; max-width: calc(100% - 28px); }
+.room-chip[hidden] { display: none; }
+.room-chip .t { overflow: hidden; text-overflow: ellipsis; }
+.room-chip button { min-height: 28px; padding: 0 10px; font-size: 12.5px; border: 0; border-radius: 7px; background: rgba(255,255,255,.16); color: #fff; }
+.room-chip button:hover { background: rgba(255,255,255,.28); }
+.room-chip:not([hidden]) ~ .dim-chip { top: 128px; }
+.room-tag { pointer-events: auto; min-height: 28px; padding: 0 10px 0 8px; gap: 5px; font-size: 12px; font-weight: 600; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,.96); color: var(--p-800); box-shadow: var(--sh-1); }
+.room-tag:active { transform: none; }
+.room-tag.off { background: rgba(255,255,255,.8); border-style: dashed; border-color: var(--ink-3); color: var(--ink-2); }
+@media (max-width: 760px) {
+  .room-panel { width: auto; max-height: 38%; }
+  .room-chip { top: 56px; }
+  .room-chip:not([hidden]) ~ .dim-chip { top: 98px; }
+  .editing .room-panel, .editing .room-chip { display: none; }
+}
+/* vue double : liste en bas, sur deux colonnes, pour laisser voir la maquette et le bandeau */
+@container vue3d (max-width: 900px) {
+  .room-panel { top: auto; bottom: 28px; left: 21px; right: 28px; width: auto; max-height: 42%; }
+  .rl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 14px; }
+}
+@media (min-width: 761px) and (max-width: 1000px) {
+  .room-panel { top: auto; bottom: 28px; left: 28px; right: 28px; width: auto; max-height: 42%; }
+  .rl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 14px; }
+}
+/* le message se pose au-dessus de la barre d'outils, qui reste utilisable */
+@media (max-width: 760px) { body:has(#tab-view3d.active:not(.editing)) .toast { bottom: 84px; } }
