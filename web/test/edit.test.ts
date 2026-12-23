@@ -4,9 +4,10 @@ import assert from 'node:assert/strict'
 import type { Project, Room } from '../src/types'
 import { makeSurface, endpoints } from '../src/geometry'
 import { wallPieces } from '../src/arch'
-import { roomMetrics } from '../src/metres'
+import { givesOutside, joinery, roomMetrics } from '../src/metres'
+import { autoSections } from '../src/drawing'
 import { OpenDrag, rankHits, SectionDrag, sectionDims, setSection, sideNames, type Hit } from '../src/planedit'
-import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicate, duplicateNear, editTarget, handlesOf, moveToWall, openingTwins, removeElement, setDim, setKind, surfaceOf, type Handle } from '../src/edit'
+import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicate, duplicateNear, editTarget, handlesOf, moveToWall, noRoomFor, openingTwins, removeElement, setDim, setKind, surfaceOf, type Handle } from '../src/edit'
 
 const near = (a: number, b: number, tol = 1e-6, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
 type XZ = [number, number]
@@ -225,4 +226,24 @@ test('dupliquer sur un mur plein : la copie va sur un mur proche, l’original n
   assert.ok(c.elsewhere)
   assert.equal(JSON.stringify(surfaceOf(p, 'pA')), o); assert.ok(surfaceOf(p, 'pB'))
   near(surfaceOf(p, c.id)!.width, 1.6, 1e-6); assert.ok(p.rooms[0].doors.some((d) => d.id === c.id), 'même pièce')
+})
+test('ajouter une porte : refusée sous 60 cm libres, avec la place qui reste', () => {
+  const p = flat(), f = (w: number) => { p.rooms[0].windows = [{ ...makeSurface('window', { x: 0.1, z: 0 }, { x: 4 - w - 0.1, z: 0 }, 1, 1), id: 'large' }]; return addOpening(p, 'A0', 3.5, 'door') }
+  assert.equal(f(0.5), null)
+  assert.match(noRoomFor(p, 'A0', 'door'), /60 cm.*reste 50/)
+  const id = f(0.7)
+  assert.ok(id); near(surfaceOf(p, id!)!.width, 0.7, 1e-6)
+})
+test('porte : intérieure ou extérieure au choix dans les métrés', () => {
+  const p = flat(), id = addOpening(p, 'A2', 2, 'door')!
+  const where = () => joinery(p).find((r) => r.kind === 'Porte' && Math.abs(r.w - 0.83) < 1e-6)!.where
+  assert.equal(where(), 'extérieur'); assert.ok(givesOutside(p, id))
+  p.openingProps = { [id]: { outside: false } }
+  assert.equal(where(), 'cloison')
+})
+for (const deg of [0, 33]) test(`coupe automatique : elle ne longe aucun mur, logement tourné de ${deg}°`, () => {
+  // la cloison entre les deux pièces est au milieu : la coupe B-B tomberait dedans
+  const p = flat(deg), b = autoSections(p).find((s) => s.name === 'B')!, w = wallPieces(p).find((pc) => pc.wallId === 'A1')!
+  const u = w.u, d = (q: { x: number; z: number }) => (q.x - w.a.x) * w.n.x + (q.z - w.a.z) * w.n.z
+  if (Math.abs((b.b.x - b.a.x) * u.x + (b.b.z - b.a.z) * u.z) > 1) assert.ok(d(b.a) < w.off0 - 0.02 || d(b.a) > w.off1 + 0.02, `${d(b.a)}`)
 })

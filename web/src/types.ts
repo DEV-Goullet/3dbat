@@ -122,6 +122,8 @@ export interface Section {
 }
 
 export interface OpeningProps {
+  /** porte : donne sur l'extérieur ou le palier (sinon déduit du mur) */
+  outside?: boolean
   hinge?: 'start' | 'end'
   out?: boolean
   /** claustra : nombre de poteaux bois dans une baie libre (on voit au travers) */
