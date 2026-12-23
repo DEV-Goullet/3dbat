@@ -11,6 +11,7 @@ on:
 permissions:
   actions: write
   checks: read
+  contents: read
 
 jobs:
   relance:
@@ -19,6 +20,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ github.event.workflow_run.id }}
+      NUM: ${{ github.event.workflow_run.run_number }}
     steps:
       - name: Relancer si aucune machine n'a pris le travail
         run: |
@@ -26,6 +28,8 @@ jobs:
           # Une version plus récente est déjà lancée : c'est elle qui sera publiée.
           LAST=$(gh api "$API/actions/workflows/ios-build.yml/runs?branch=main&per_page=1" --jq '.workflow_runs[0].id')
           if [ "$LAST" != "$RUN" ]; then echo "Version plus récente : $LAST"; exit 0; fi
+          # Une des machines a déjà publié cette version : les autres ont été annulées exprès.
+          if gh api "$API/releases/tags/ios-build-$NUM" >/dev/null 2>&1; then echo "Déjà publié"; exit 0; fi
           for JOB in $(gh api "$API/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.conclusion != "success") | .id'); do
             if gh api "$API/check-runs/$JOB/annotations" --jq '.[].message' | grep -q "not acquired by Runner"; then
               gh api -X POST "$API/actions/runs/$RUN/rerun-failed-jobs"
