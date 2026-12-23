@@ -1191,6 +1191,15 @@ export class PlanEditor {
     const a = (d.g.step.deg * Math.PI) / 180, c = d.g.pivot, o = { x: d.from.x - c.x, z: d.from.z - c.z }
     return { x: c.x + o.x * Math.cos(a) - o.z * Math.sin(a), z: c.z + o.x * Math.sin(a) + o.z * Math.cos(a) }
   }
+  /** Fait glisser le plan si la fiche posée dessus cache la croix de la pièce choisie. */
+  showCross() {
+    const c = this.svg.querySelector('[data-rk="move"] circle')?.getBoundingClientRect(), q = this.host.parentElement?.querySelector('.inspector')?.getBoundingClientRect()
+    if (!c || !q?.height || this.room || this.pan || this.drag || c.left > q.right || c.right < q.left) return
+    const over = c.bottom + 6 - q.top
+    if (over <= 0 || c.top > this.host.getBoundingClientRect().bottom) return
+    this.vb = { ...this.vb, y: this.vb.y + over * this.px() }
+    this.render()
+  }
   /** Recadre le plan si cette pièce sort de la vue (une copie posée à côté, par exemple). */
   showRoom(id: string) {
     const r = this.project()?.rooms.find((x) => x.id === id), P = r && roomPoly(r), wrap = this.host.parentElement, h = this.host.getBoundingClientRect()
