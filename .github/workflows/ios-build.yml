@@ -13,15 +13,21 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    # Les machines macos-15 (Intel et arm64) et macos-26 arm64 étaient saturées fin décembre 2026.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
 
+      # Binaire officiel : Homebrew le recompile sur cette machine (13 minutes).
       - name: Installer XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -qo "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Générer le projet Xcode
         working-directory: ios
