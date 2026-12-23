@@ -13,11 +13,17 @@ concurrency:
 
 jobs:
   build:
-    # Les machines macos-15 (Intel et arm64) et macos-26 arm64 étaient saturées fin décembre 2026.
-    runs-on: macos-26-intel
+    # Les Mac de GitHub sont souvent saturés : le même build est demandé à plusieurs familles de machines.
+    # La première qui aboutit publie, puis annule les autres.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -74,7 +80,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: 3DBat-ipa-${{ github.run_number }}
+          name: 3DBat-ipa-${{ github.run_number }}-${{ matrix.os }}
           path: ios/3DBat.ipa
           retention-days: 30
 
@@ -91,9 +97,13 @@ jobs:
         run: |
           set -e
           TAG="ios-build-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" 3DBat.ipa --target "$GITHUB_SHA" \
+          if ! gh release create "$TAG" 3DBat.ipa --target "$GITHUB_SHA" \
             --title "3DBat iOS, build ${GITHUB_RUN_NUMBER}" \
-            --notes "IPA non signée, à installer avec SideStore ou Sideloadly." --latest
+            --notes "IPA non signée, à installer avec SideStore ou Sideloadly." --latest; then
+            gh release view "$TAG" >/dev/null
+            echo "Déjà publié par une autre machine"
+            exit 0
+          fi
           IPA_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/3DBat.ipa"
           python3 ../.github/scripts/sidestore_source.py \
             build/Build/Products/Release-iphoneos/Bat3D.app 3DBat.ipa "$IPA_URL" source.json
@@ -103,3 +113,5 @@ jobs:
               --latest=false
           fi
           gh release upload sidestore source.json --clobber
+          # Publication faite : inutile d'attendre les autres machines.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" || true
