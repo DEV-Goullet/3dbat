@@ -15,6 +15,7 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
   - Dans la 3D, tout équipement d'électricité ou d'eau se touche et se tire : le long des murs, dans la pièce ou au plafond, avec sa hauteur et sa distance aux angles à taper. Les hauteurs restent entre le sol et le plafond.
   - Un tracé choisi se corrige sur le plan et dans la 3D : tirer un point (il s'accroche aux équipements, aux murs, à l'équerre), décaler un tronçon, ajouter ou retirer un point, régler la hauteur de passage ou la pente.
   - 3D : maquette, visite à la 3e personne (clavier ZQSD ou joystick tactile), cotes, coupes horizontale et verticale, capture d'image.
+  - Pièces (3D) : masquer une pièce, l'isoler en un clic, tout réafficher. Une cloison commune reste visible tant qu'une de ses deux pièces l'est. Seul l'affichage change : plans, métrés, devis et exports gardent tout le logement.
   - Plan + 3D (écran d'au moins 1200 px) : les deux vues côte à côte, avec sélection, calques et modifications communs. Recliquer au même endroit de la 3D passe à l'élément situé derrière.
   - Devis : assistant travaux pièce par pièce, chiffrage par lots (prix modifiables), planning, devis PDF ; vue 3D avant / après travaux.
   - Exports : dossier de plans PDF à l'échelle avec cartouche (A3/A4), IFC (murs, portes, fenêtres, sols, pièces, mobilier), DXF par calques, OBJ.
