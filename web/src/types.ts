@@ -139,6 +139,8 @@ export interface Project {
   name: string
   createdAt: string
   updatedAt?: string
+  /** Fichier produit par « Sauvegarde du projet » (retiré à l'import) */
+  backup?: boolean
   /** Empreinte du projet reçu de l'iPhone (envoi automatique), pour savoir s'il a été retouché */
   receivedSig?: string
   rooms: Room[]
@@ -303,7 +305,15 @@ export interface WallInfo {
   updatedAt?: string
 }
 
-export interface Photo { id: string; x: number; z: number; caption?: string; at: string }
+export interface Photo {
+  id: string
+  x: number
+  z: number
+  caption?: string
+  at: string
+  /** image (data URL), seulement dans un fichier de sauvegarde */
+  data?: string
+}
 
 /** Objet scanné en 3D : dimensions réelles (m), contour vu de dessus normalisé (-0.5..0.5). */
 export interface ScanObject {
@@ -314,6 +324,6 @@ export interface ScanObject {
   d: number
   createdAt?: string
   outline?: [number, number][]
-  /** modèle GLB en base64, seulement dans le JSON reçu de l'iPhone */
+  /** modèle GLB en base64, seulement dans le JSON reçu de l'iPhone et dans un fichier de sauvegarde */
   glb?: string
 }

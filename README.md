@@ -17,7 +17,8 @@ Outil d'aide à la préparation des chantiers de rénovation : scan LiDAR sur iP
   - 3D : maquette, visite à la 3e personne (clavier ZQSD ou joystick tactile), cotes, coupes horizontale et verticale, capture d'image.
   - Plan + 3D (écran d'au moins 1200 px) : les deux vues côte à côte, avec sélection, calques et modifications communs. Recliquer au même endroit de la 3D passe à l'élément situé derrière.
   - Devis : assistant travaux pièce par pièce, chiffrage par lots (prix modifiables), planning, devis PDF ; vue 3D avant / après travaux.
-  - Exports : dossier de plans PDF à l'échelle avec cartouche (A3/A4), IFC (murs, portes, fenêtres, mobilier), DXF par calques, OBJ.
+  - Exports : dossier de plans PDF à l'échelle avec cartouche (A3/A4), IFC (murs, portes, fenêtres, sols, pièces, mobilier), DXF par calques, OBJ.
+  - Sauvegarde du projet : le fichier `.bat3d.json` contient aussi les photos, les modèles des objets scannés et le maillage LiDAR. Un élément absent de l'appareil est signalé, à la sauvegarde comme à l'import. Les anciennes sauvegardes restent lisibles.
 - `.github/workflows/web-deploy.yml` : publie la WebApp sur Firebase Hosting (si le secret `FIREBASE_SERVICE_ACCOUNT` existe) et sur GitHub Pages (si activé).
 
 Configuration complète (Firebase, GitHub, droits du robot, liaison iPhone) : [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
