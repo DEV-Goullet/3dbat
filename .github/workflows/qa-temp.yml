@@ -1,0 +1,36 @@
+name: QA temporaire
+on: {push: {branches: [claude/project-thread-oizib4]}}
+permissions: {contents: read}
+concurrency: {group: qa-oizib4, cancel-in-progress: true}
+jobs:
+  tout:
+    runs-on: macos-26-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -qo "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: |
+          cd ios && xcodegen generate
+          set -o pipefail
+          xcodebuild -project Bat3D.xcodeproj -scheme Bat3D -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error: |BUILD|App/.*warning"
+      - if: always()
+        run: |
+          cd ios/QA && xcodegen generate
+          set -o pipefail
+          xcodebuild -project QA.xcodeproj -scheme QA -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build build 2>&1 | grep -E "error: |BUILD"
+          for d in "iPhone 1[67] Pro " "iPad Pro 11-inch"; do
+            T=$(xcrun simctl list devicetypes | grep -E "^$d" | tail -1 | sed -E "s/.*\((com[^)]*)\).*/\1/"); echo "$T"
+            U=$(xcrun simctl create d "$T"); xcrun simctl bootstatus $U -b >/dev/null
+            xcrun simctl install $U build/Build/Products/Debug-iphonesimulator/QA.app
+            for i in 0 1 2 3 4; do
+              SIMCTL_CHILD_SCENE=$i xcrun simctl launch --terminate-running-process $U qa.scan >/dev/null
+              sleep 20; xcrun simctl io $U screenshot s.png 2>/dev/null
+              sips -Z 1300 -s format jpeg -s formatOptions 65 s.png --out s.jpg >/dev/null
+              echo "SHOT ${d%% *}-$i $(base64 -i s.jpg | tr -d '\n')"
+            done
+            xcrun simctl shutdown $U
+          done
