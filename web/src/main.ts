@@ -11,6 +11,7 @@ import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, doorLead } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
+import { markReceived, mergeRooms } from './rescan'
 import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, duplicateSection, straightenSection, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
@@ -220,10 +221,12 @@ async function receiveScan(raw: unknown, name: string) {
   let msg = `Nouveau scan reçu de l’iPhone : « ${p.name || name} »`
   if (i >= 0) {
     const old = projects[i]
-    if (old.receivedSig && old.receivedSig === receivedSig(old)) projects[i] = p
+    if (old.receivedSig && old.receivedSig === receivedSig(old)) { projects[i] = p; markReceived(p) }
     else {
       replaced = false
-      // Projet déjà retouché dans la WebApp : on garde ces retouches et on ajoute les nouvelles niches.
+      // Projet déjà retouché dans la WebApp : on garde ces retouches et on ajoute les nouvelles pièces et niches.
+      const { added, redone } = mergeRooms(old, p)
+      if (p.meshInfo) old.meshInfo = p.meshInfo
       const ids = new Set((old.niches ?? []).map((n) => n.id))
       const add = (p.niches ?? []).filter((n) => !ids.has(n.id) && old.rooms.some((r) => r.walls.some((w) => w.id === n.wallId)))
       old.niches = [...(old.niches ?? []), ...add]
@@ -231,9 +234,11 @@ async function receiveScan(raw: unknown, name: string) {
       const addO = (p.objects ?? []).filter((o) => !oids.has(o.id))
       old.objects = [...(old.objects ?? []), ...addO]
       old.updatedAt = now
-      msg = addO.length ? `${addO.length} objet${addO.length > 1 ? 's' : ''} scanné${addO.length > 1 ? 's' : ''} reçu${addO.length > 1 ? 's' : ''} pour « ${old.name} » : à poser depuis Mobilier, Objets scannés` : add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
+      const several = (l: string[]) => l.map((n) => `« ${n} »`).join(', ')
+      msg = added.length ? `${added.length > 1 ? 'Pièces ajoutées' : 'Pièce ajoutée'} à « ${old.name} » depuis l’iPhone : ${several(added)}`
+        : redone.length ? `${redone.length > 1 ? 'Pièces mises à jour' : 'Pièce mise à jour'} dans « ${old.name} » depuis l’iPhone : ${several(redone)}` : addO.length ? `${addO.length} objet${addO.length > 1 ? 's' : ''} scanné${addO.length > 1 ? 's' : ''} reçu${addO.length > 1 ? 's' : ''} pour « ${old.name} » : à poser depuis Mobilier, Objets scannés` : add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
     }
-  } else projects.unshift(p)
+  } else { markReceived(p); projects.unshift(p) }
   const target = projects.find((x) => x.id === p.id)!
   renderProjectSelect()
   if (!current() || current()!.id === p.id) openProject(p.id)

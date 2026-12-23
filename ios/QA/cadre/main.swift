@@ -1,25 +1,39 @@
 import SwiftUI
 import simd
 let demo = NicheScan(niches: [FoundNiche(wall: WallFace(id: UUID(), origin: [0, 0, 0], along: [1, 0, 0], outward: [0, 0, -1], length: 4, height: 2.5), s: 1.2, b: 1.1, w: 0.62, h: 0.4, d: 0.18)])
+struct ScanResume { var snapshot: UIImage?; var roomCount = 0; var redo: RoomData? }
+struct ScannedRoom { var name: String }
+struct ScanResult {}
+func photo() -> UIImage { UIGraphicsImageRenderer(size: CGSize(width: 480, height: 640)).image { c in
+  UIColor.brown.setFill(); c.fill(CGRect(x: 0, y: 0, width: 480, height: 640)); UIColor.lightGray.setFill(); c.fill(CGRect(x: 90, y: 120, width: 180, height: 400)) } }
 final class Fake: ObservableObject {
-  enum Phase { case scanning, processing, reviewing, details }
+  enum Phase { case locating, scanning, checking, processing, reviewing, details }
   static let n = Int(ProcessInfo.processInfo.environment["SCENE"] ?? "0")!
   static let flip = n == 4
-  @Published var phase: Phase = [.scanning, .scanning, .details, .reviewing, .scanning][n]
-  @Published var rooms = n == 3 ? [1] : []
-  @Published var names = ["Séjour"]
+  // 0 scan, 1 conseil long, 2 détails, 3 pièce validée, 4 tête en bas, 5 vérification, 6 rien reconnu, 7 reprise, 8 reprise sans photo, 9 recommence
+  @Published var phase: Phase = [.scanning, .scanning, .details, .reviewing, .scanning, .checking, .checking, .locating, .locating, .processing][n]
+  @Published var rooms: [ScannedRoom] = n == 3 ? [ScannedRoom(name: "Séjour")] : []
+  @Published var progress = n == 6 ? RoomProgress() : RoomProgress(walls: 5, doors: 1, windows: 2, furniture: 4)
+  @Published var restarting = n == 9
   @Published var errorMessage: String?
   @Published var nicheScan: NicheScan = n == 2 || n == 3 ? demo : NicheScan()
   @Published var tipIndex = n == 1 ? 3 : 0
   @Published var cameraAspect: CGFloat = 3 / 4
+  let resume: ScanResume? = n >= 7 ? ScanResume(snapshot: n == 7 ? photo() : nil, roomCount: 3) : nil
+  var isBlank: Bool { rooms.isEmpty && progress.isEmpty }
     static let tips = [
         "Faites lentement le tour de la pièce, l'iPhone à hauteur de poitrine.",
         "Visez aussi le haut des murs et le plafond.",
         "Approchez-vous des fenêtres et des portes une seconde.",
-        "Une pièce à la fois : touchez « Terminer cette pièce » avant de changer de pièce.",
+        "Une pièce à la fois : touchez « Pièce terminée » avant de changer de pièce.",
     ]
 
-  func startRoom() {}; func finishRoom() {}; func cancel() {}; func startDetails() {}; func finishDetails() {}
+  func begin() {}; func skipLocating() { phase = .scanning }; func startRoom() { phase = .scanning; progress = RoomProgress() }
+  func checkRoom() { phase = .checking }; func continueRoom() { phase = .scanning }
+  func validateRoom() { rooms.append(ScannedRoom(name: "Séjour")); phase = .reviewing }
+  func restartRoom() { startRoom() }; func redoLastRoom() { rooms.removeLast(); startRoom() }
+  func cancel() {}; func startDetails() {}; func finishDetails() {}
+  func result() async -> ScanResult { try? await Task.sleep(for: .seconds(1)); return ScanResult() }
 }
 struct Mire: View { var body: some View { Canvas { c, z in
   c.fill(Path(CGRect(origin: .zero, size: z)), with: .color(.gray))
@@ -29,10 +43,18 @@ struct Mire: View { var body: some View { Canvas { c, z in
 } } }
 struct RoomScanView: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var controller = Fake()
+    @StateObject private var controller: Fake
     @State private var saving = false
-    @State private var showHelp = true
+    @State private var showHelp: Bool
+    @State private var confirmClose = false
     @FocusState private var typing: Bool
+    private let onSave: (ScanResult) async -> Void
+
+    init(resume: ScanResume? = nil, onSave: @escaping (ScanResult) async -> Void) {
+        _controller = StateObject(wrappedValue: Fake())
+        _showHelp = State(initialValue: false)
+        self.onSave = onSave
+    }
 
     private let presets = ["Séjour", "Cuisine", "Chambre", "Salle de bain", "WC", "Entrée", "Couloir", "Bureau", "Buanderie"]
 
@@ -41,9 +63,6 @@ struct RoomScanView: View {
             FullCameraFrame(aspect: controller.cameraAspect) {
                 ZStack {
                     Mire()
-                    if controller.phase == .details {
-                        Mire()
-                    }
                 }
             }
             .ignoresSafeArea(.keyboard)
@@ -51,8 +70,7 @@ struct RoomScanView: View {
             VStack(spacing: 12) {
                 HStack {
                     Button {
-                        controller.cancel()
-                        dismiss()
+                        if controller.isBlank { close() } else { confirmClose = true }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.headline.bold())
@@ -60,6 +78,8 @@ struct RoomScanView: View {
                             .background(.white, in: Circle())
                             .foregroundStyle(Theme.bark)
                     }
+                    .accessibilityLabel("Fermer")
+                    .disabled(saving)
                     Spacer()
                     HStack(spacing: 6) {
                         Text("🏠")
@@ -82,20 +102,20 @@ struct RoomScanView: View {
 
                 if coachBelow { coaching }
                 Group {
+                    if saving { working("J'enregistre le projet…") } else {
                     switch controller.phase {
+                    case .locating:
+                        LocateCard(snapshot: controller.resume?.snapshot) { controller.skipLocating() }
                     case .scanning:
-                        Button { controller.finishRoom() } label: {
-                            Label("Terminer cette pièce", systemImage: "checkmark.circle.fill")
+                        Button { controller.checkRoom() } label: {
+                            Label("Pièce terminée", systemImage: "checkmark.circle.fill")
                         }
                         .buttonStyle(.candySun)
+                    case .checking:
+                        RoomCheckCard(progress: controller.progress, onContinue: { controller.continueRoom() },
+                                      onRestart: { controller.restartRoom() }, onValidate: { controller.validateRoom() })
                     case .processing:
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Je dessine la pièce…").font(.headline)
-                        }
-                        .padding(18)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 22))
-                        .foregroundStyle(Theme.bark)
+                        working(controller.restarting ? "Je recommence la pièce…" : "Je dessine la pièce…")
                     case .details:
                         Button { controller.finishDetails() } label: {
                             Label("Détails terminés", systemImage: "checkmark.circle.fill")
@@ -103,6 +123,7 @@ struct RoomScanView: View {
                         .buttonStyle(.candyLeaf)
                     case .reviewing:
                         reviewCard
+                    }
                     }
                 }
                 .controlSize(.large)
@@ -112,8 +133,42 @@ struct RoomScanView: View {
             .upright()
         }
         .environment(\.uprightAngle, Fake.flip ? 180 : 0)
-        .onAppear { controller.startRoom() }
+        .keepsScreenAwake()
+        .onAppear { controller.begin() }
+        .confirmationDialog(controller.rooms.isEmpty ? "Quitter sans garder cette pièce ?" : "Quitter le scan ?",
+                            isPresented: $confirmClose, titleVisibility: .visible) {
+            if !controller.rooms.isEmpty {
+                Button(controller.rooms.count > 1 ? "Enregistrer les \(controller.rooms.count) pièces validées" : "Enregistrer la pièce validée") { finish() }
+            }
+            Button("Quitter sans enregistrer", role: .destructive) { close() }
+            Button("Continuer le scan", role: .cancel) {}
+        }
         .sheet(isPresented: $showHelp) { ScanHelpSheet() }
+    }
+
+    private func close() {
+        controller.cancel()
+        dismiss()
+    }
+
+    /// Enregistre les pièces validées dans le projet, qui reste ouvert à d'autres scans.
+    private func finish() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            await onSave(await controller.result())
+            close()
+        }
+    }
+
+    private func working(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text(text).font(.headline)
+        }
+        .padding(18)
+        .background(.white, in: RoundedRectangle(cornerRadius: 22))
+        .foregroundStyle(Theme.bark)
     }
 
     /// Sur iPhone, les conseils vont dans la bande libre sous l'image, pour ne rien masquer.
@@ -130,10 +185,14 @@ struct RoomScanView: View {
     }
 
     private var counterText: String {
-        let n = controller.rooms.count
+        let before = controller.resume?.roomCount ?? 0
+        let n = before + controller.rooms.count - (controller.resume?.redo == nil || controller.rooms.isEmpty ? 0 : 1)
         switch controller.phase {
-        case .scanning, .processing: return "Pièce \(n + 1) en cours"
-        default: return n <= 1 ? "\(n) pièce scannée" : "\(n) pièces scannées"
+        case .locating: return before <= 1 ? "\(before) pièce au projet" : "\(before) pièces au projet"
+        case .scanning, .checking, .processing:
+            if let redo = controller.resume?.redo, controller.rooms.isEmpty { return "À refaire : \(redo.name)" }
+            return "Pièce \(n + 1) en cours"
+        default: return n <= 1 ? "\(n) pièce au projet" : "\(n) pièces au projet"
         }
     }
 
@@ -155,21 +214,29 @@ struct RoomScanView: View {
                 HStack {
                     Text("✅").font(.title2)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Pièce \(i + 1) enregistrée").font(.headline)
+                        Text("Pièce validée").font(.headline)
                         Text("Comment s'appelle-t-elle ?").font(.subheadline).foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    Button { controller.redoLastRoom() } label: {
+                        Label("Refaire", systemImage: "arrow.counterclockwise").font(.subheadline.bold())
+                            .padding(.horizontal, 12).frame(height: 44)
+                            .background(Theme.sand2, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Refaire cette pièce")
                 }
-                TextField("Nom de la pièce", text: Binding(get: { controller.names[i] }, set: { controller.names[i] = $0 }))
+                TextField("Nom de la pièce", text: Binding(get: { controller.rooms[i].name }, set: { controller.rooms[i].name = $0 }))
                     .focused($typing)
                     .padding(10)
                     .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(presets, id: \.self) { p in
-                            Button("\(roomEmoji(p)) \(p)") { controller.names[i] = p }
+                            Button("\(roomEmoji(p)) \(p)") { controller.rooms[i].name = p }
                                 .font(.subheadline.bold())
                                 .padding(.horizontal, 12).padding(.vertical, 8)
-                                .background(controller.names[i] == p ? Theme.sun : Theme.sand2, in: Capsule())
+                                .background(controller.rooms[i].name == p ? Theme.sun : Theme.sand2, in: Capsule())
                                 .foregroundStyle(Theme.bark)
                         }
                     }
@@ -191,19 +258,15 @@ struct RoomScanView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.candySun)
-                Button {
-                    saving = true
-                    Task {
-                        controller.cancel()
-                        dismiss()
-                    }
-                } label: {
-                    Label(saving ? "…" : "Terminer", systemImage: "checkmark")
+                Button { finish() } label: {
+                    Label("Terminer", systemImage: "checkmark")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.candyLeaf)
                 .disabled(saving || controller.rooms.isEmpty)
             }
+            Text("Terminer enregistre le projet. Vous pourrez y ajouter d'autres pièces plus tard.")
+                .font(.caption).foregroundStyle(Theme.bark.opacity(0.65))
         }
         .padding(16)
         .background(.white, in: RoundedRectangle(cornerRadius: 26))
@@ -215,10 +278,10 @@ struct RoomScanView: View {
 struct ScanHelpSheet: View {
     @Environment(\.dismiss) private var dismiss
     private let steps: [(String, String, String)] = [
-        ("1", "Une pièce à la fois", "Placez-vous dans la pièce, faites-en lentement le tour, puis touchez « Terminer cette pièce »."),
-        ("2", "Nommez-la", "Choisissez son nom d'un toucher : Séjour, Chambre, Cuisine…"),
-        ("3", "Les détails si besoin", "« Ajouter les détails » enregistre les niches et les corniches que le scan simple ignore."),
-        ("4", "Pièce suivante", "Passez dans la pièce voisine sans couper : l'app les assemble toutes seules."),
+        ("1", "Une pièce à la fois", "Placez-vous dans la pièce, faites-en lentement le tour, puis touchez « Pièce terminée »."),
+        ("2", "Vérifiez", "Continuez le scan s'il manque un mur, recommencez la pièce ou validez-la."),
+        ("3", "Pièce suivante", "Donnez un nom à la pièce, puis passez dans la voisine sans couper : l'app les assemble toute seule."),
+        ("4", "Terminez quand vous voulez", "Le projet reste ouvert : vous pourrez y ajouter des pièces un autre jour."),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -242,5 +305,7 @@ struct ScanHelpSheet: View {
     }
 }
 
-struct QAApp: App { var body: some Scene { WindowGroup { RoomScanView() } } }
+struct Root: View { @State var done = false
+  var body: some View { if done { Text("Enregistré") } else { RoomScanView { _ in done = true } } } }
+struct QAApp: App { var body: some Scene { WindowGroup { Root().tint(Theme.leaf).fontDesign(.rounded).environment(\.locale, Locale(identifier: "fr_FR")) } } }
 QAApp.main()

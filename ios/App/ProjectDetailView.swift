@@ -1,16 +1,24 @@
 import SwiftUI
 import QuickLook
+import RoomPlan
 
 struct ProjectDetailView: View {
     @EnvironmentObject private var store: ProjectStore
     @Environment(\.dismiss) private var dismiss
     @State var project: Bat3DProject
+    /// Ouvre directement le scan de nouvelles pièces
+    @State var scanOnAppear = false
     @State private var previewURL: URL?
     @State private var confirmDelete = false
     @State private var openRoom: UUID?
     @State private var measuringNiche = false
     @State private var scanningObject = false
     @State private var viewedObject: ScannedObject?
+    @State private var scan: ScanResume?
+    /// Pièces scannées sans repère, à placer dès que l'écran de scan est fermé
+    @State private var toPlace: Set<UUID> = []
+    @State private var placing: PlacementTask?
+    @State private var roomToRemove: RoomData?
 
     private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
@@ -62,7 +70,7 @@ struct ProjectDetailView: View {
                     Card {
                         HStack(alignment: .top, spacing: 10) {
                             Text("💡").font(.title2)
-                            Text("Tout le logement est dans une seule pièce. La WebApp peut le découper automatiquement en pièces (bouton « Découper en pièces »). Au prochain scan, touchez « Terminer cette pièce » avant de changer de pièce.")
+                            Text("Tout le logement est dans une seule pièce. La WebApp peut le découper automatiquement en pièces (bouton « Découper en pièces »). Au prochain scan, touchez « Pièce terminée » avant de changer de pièce.")
                                 .font(.subheadline).foregroundStyle(Theme.bark)
                         }
                     }
@@ -133,6 +141,18 @@ struct ProjectDetailView: View {
                 ForEach($project.rooms) { $room in
                     roomCard($room)
                 }
+                Button { scan = store.resume(project) } label: {
+                    Label("Ajouter des pièces", systemImage: "camera.viewfinder").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.candySun)
+                .disabled(!RoomCaptureSession.isSupported)
+                let movable = store.movableRooms(project)
+                if !movable.isEmpty {
+                    Button { placing = PlacementTask(rooms: movable) } label: {
+                        Label("Replacer les dernières pièces ajoutées", systemImage: "arrow.up.and.down.and.arrow.left.and.right").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.candySky)
+                }
 
                 Button(role: .destructive) { confirmDelete = true } label: {
                     Label("Supprimer le projet", systemImage: "trash").font(.subheadline.bold())
@@ -145,12 +165,36 @@ struct ProjectDetailView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($previewURL)
+        .onAppear {
+            guard scanOnAppear else { return }
+            scanOnAppear = false
+            scan = store.resume(project)
+        }
         .onDisappear { store.save(project) }
         .fullScreenCover(isPresented: $measuringNiche) {
             NicheMeasureView(project: project) { n in
                 project.niches = (project.niches ?? []) + [n]
                 store.save(project)
             }
+        }
+        .fullScreenCover(item: $scan, onDismiss: {
+            if !toPlace.isEmpty { placing = PlacementTask(rooms: toPlace) }
+            toPlace = []
+        }) { resume in
+            RoomScanView(resume: resume) { result in
+                var p = project
+                toPlace = await store.add(result, to: &p)
+                project = p
+            }
+        }
+        .fullScreenCover(item: $placing) { task in
+            RoomPlacementView(rooms: project.rooms, moving: task.rooms) { step in
+                store.move(task.rooms, by: step, in: &project)
+            }
+        }
+        .confirmationDialog("Supprimer « \(roomToRemove?.name ?? "") » du projet ?", isPresented: Binding(get: { roomToRemove != nil }, set: { if !$0 { roomToRemove = nil } }),
+                            titleVisibility: .visible, presenting: roomToRemove) { room in
+            Button("Supprimer la pièce", role: .destructive) { store.removeRoom(room.id, from: &project) }
         }
         .fullScreenCover(isPresented: $scanningObject) {
             ObjectScanFlow { r in store.addObject(r, to: &project) }
@@ -203,6 +247,16 @@ struct ProjectDetailView: View {
                     }
                     Text("\(room.wrappedValue.walls.count) murs · \(room.wrappedValue.doors.count) portes · \(room.wrappedValue.windows.count) fenêtres · \(room.wrappedValue.objects.count) meubles")
                         .font(.caption.bold()).foregroundStyle(Theme.bark.opacity(0.6))
+                    HStack(spacing: 10) {
+                        Button { scan = store.resume(project, redo: room.wrappedValue) } label: {
+                            Label("Refaire le scan", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.candySky)
+                        .disabled(!RoomCaptureSession.isSupported)
+                        Button { roomToRemove = room.wrappedValue } label: { Image(systemName: "trash") }
+                            .buttonStyle(.candySky)
+                            .accessibilityLabel("Supprimer la pièce")
+                    }
                 }
             }
         }
