@@ -9,6 +9,7 @@ concurrency:
   group: qa-codemagic
 jobs:
   codemagic:
+    if: contains(github.event.head_commit.message, '[codemagic]')
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -36,3 +37,7 @@ jobs:
         name: essai-codemagic
         path: recu
         retention-days: 7
+      - if: always()
+        run: |
+          cd recu; for z in *.zip; do unzip -qo "$z" -d z; done
+          cat $(find . -name compilation.txt) $(find . -name essai.txt)

@@ -1,0 +1,22 @@
+name: QA lire
+on:
+  push:
+    branches: [claude/project-thread-dc5rfo]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lire:
+    if: contains(github.event.head_commit.message, '[lire]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: essai-codemagic
+          run-id: 51394364181
+          github-token: ${{ github.token }}
+          path: recu
+      - run: |
+          cd recu; for z in *.zip; do unzip -qo "$z" -d z; done
+          find . -type f | sort
+          cat $(find . -name compilation.txt) $(find . -name essai.txt)
