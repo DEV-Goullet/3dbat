@@ -20,8 +20,7 @@ struct ObjectScanFlow: View {
             }
         }
         // iPhone posé ou calcul en cours : l'écran ne doit pas se verrouiller.
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .keepsScreenAwake()
     }
 
     private var chooser: some View {

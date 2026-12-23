@@ -315,6 +315,7 @@ struct RoomScanView: View {
             .upright()
         }
         .tracksDeviceFlip(paused: typing)
+        .keepsScreenAwake()
         .onAppear { controller.startRoom() }
         .sheet(isPresented: $showHelp) { ScanHelpSheet() }
     }
