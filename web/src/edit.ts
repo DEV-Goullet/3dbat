@@ -99,7 +99,7 @@ export function editTarget(p: Project, id: string): EditTarget | null {
   let kind: OpCat | 'niche' = 'niche', side: 0 | 1 = 0
   const rect: Rect = { s0: Infinity, s1: -Infinity, y0: 0, y1: 0, d: 0 }
   const lim = { s0: Infinity, s1: -Infinity, H: pc.h, d: 0 }
-  const blockers: Blocker[] = []
+  const blockers: Blocker[] = [], along: WallPiece[] = []
   const grow = (s0: number, s1: number) => { rect.s0 = Math.min(rect.s0, s0); rect.s1 = Math.max(rect.s1, s1) }
   for (const q of mine) {
     const [l0, l1] = span(q, Math.max(0, q.s0), Math.min(q.L, q.s1))
@@ -111,7 +111,25 @@ export function editTarget(p: Project, id: string): EditTarget | null {
       else blockers.push({ s0, s1, y0: niche ? g.op.y0 : -Infinity, y1: niche ? g.op.y1 : Infinity, name: LE[g.op.kind] })
     }
   }
-  const cuts = mine.flatMap((q) => nichesOnPiece(p, q).map((c) => ({ q, c })))
+  // une ouverture peut glisser sur tout son mur, au-delà de la partie commune avec la pièce voisine
+  if (!niche) {
+    const f = wallFrames(p).find((x) => x.w.id === pc.wallId)
+    const a = f && sOf(pc, f.a), b = f && sOf(pc, f.b)
+    for (const q of f ? all : []) {
+      if (mine.includes(q) || Math.abs(dot(q.u, pc.u)) < 0.98) continue
+      const off = (q.a.x - pc.a.x) * pc.n.x + (q.a.z - pc.a.z) * pc.n.z
+      if (q.wallId !== pc.wallId && (dot(q.n, pc.n) > 0 || off < -0.06 || off > 0.6)) continue
+      const [l0, l1] = span(q, Math.max(0, q.s0), Math.min(q.L, q.s1)), lo = Math.max(l0, Math.min(a!, b!)), hi = Math.min(l1, Math.max(a!, b!))
+      if (hi - lo < 0.02) continue
+      along.push(q)
+      lim.s0 = Math.min(lim.s0, lo); lim.s1 = Math.max(lim.s1, hi); lim.H = Math.max(rect.y1, Math.min(lim.H, q.h))
+      for (const g of q.segs) if (g.op && !twins.includes(g.op.id)) { const [s0, s1] = span(q, g.s0, g.s1); blockers.push({ s0, s1, y0: -Infinity, y1: Infinity, name: LE[g.op.kind] }) }
+    }
+  }
+  // largeur réelle : le dessin néglige les quelques centimètres qui dépassent sur le tronçon voisin
+  const own = niche ? undefined : surfaceOf(p, id)
+  if (own) { const c = sOf(pc, center(own)); grow(Math.max(lim.s0, c - own.width / 2), Math.min(lim.s1, c + own.width / 2)) }
+  const cuts = [...mine, ...along].flatMap((q) => nichesOnPiece(p, q).map((c) => ({ q, c })))
   if (niche) {
     for (const { q, c } of cuts) if (c.id === id) {
       grow(...span(q, c.s0, c.s1))
@@ -139,7 +157,7 @@ export function editTarget(p: Project, id: string): EditTarget | null {
   }
   const roomName = p.rooms.find((r) => niche ? r.walls.some((w) => w.id === niche.wallId) : [...r.doors, ...r.windows, ...r.openings].some((o) => o.id === id))?.name ?? ''
   const name = niche ? (niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche') : kind === 'opening' && p.openingProps?.[id]?.posts ? 'Claustra' : OP_NAME[kind]
-  return { id, kind, name, roomName, pc, walls: [...new Set(mine.map((q) => q.wallId))], rect, lim, side, blockers, levels, widths, twins }
+  return { id, kind, name, roomName, pc, walls: [...new Set([...mine, ...along].map((q) => q.wallId))], rect, lim, side, blockers, levels, widths, twins }
 }
 
 /** Poignées utiles : une porte reste posée au sol, seule une niche a une profondeur. */
@@ -168,6 +186,7 @@ function room(t: EditTarget, r: Rect, y0 = r.y0, y1 = r.y1) {
   o.s0 = Math.min(o.s0, r.s0); o.s1 = Math.max(o.s1, r.s1); o.y0 = Math.min(o.y0, r.y0); o.y1 = Math.max(o.y1, r.y1)
   return o
 }
+const FULL = 'Aucune place libre à côté : réduisez la largeur'
 const stop = (n: string) => `Bloqué par ${n}`
 
 /**
@@ -222,14 +241,14 @@ export function dragRect(t: EditTarget, h: Handle, ds: number, dy: number, dd: n
     r.y0 = clamp(y, 0, Math.max(0, t.lim.H - H)); r.y1 = r.y0 + H
     if (l && Math.min(Math.abs(r.y0 - l.y), Math.abs(r.y1 - l.y)) < EPS) guideY(l)
   }
-  const f = room(t, a, r.y0, r.y1)
+  const f = room(t, a, r.y0, r.y1), full = f.s1 - f.s0 < w + 0.015
   let s = a.s0 + ds
   const centers = [{ c: (t.lim.s0 + t.lim.s1) / 2, label: 'Centré sur le mur' }]
   if (f.n.s0 !== 'le mur' || f.n.s1 !== 'le mur') centers.push({ c: (f.s0 + f.s1) / 2, label: 'Centré dans l’espace libre' })
   const ct = centers.find((x) => Math.abs(x.c - w / 2 - s) < tol)
   s = ct ? ct.c - w / 2 : t.lim.s0 + cm(s - t.lim.s0)
-  if (s < f.s0 - 0.01) limit = stop(f.n.s0)
-  if (s + w > f.s1 + 0.01) limit = stop(f.n.s1)
+  if (s < f.s0 - 0.01) limit = full ? FULL : stop(f.n.s0)
+  if (s + w > f.s1 + 0.01) limit = full ? FULL : stop(f.n.s1)
   r.s0 = clamp(s, f.s0, Math.max(f.s0, f.s1 - w)); r.s1 = r.s0 + w
   if (ct && Math.abs(r.s0 - s) < EPS) guides.push({ axis: 's', at: ct.c, from: 0, to: t.lim.H, label: ct.label })
   const was = (b: Blocker) => hitS(b, a.s0, a.s1) && hitY(b, a.y0, a.y1)
