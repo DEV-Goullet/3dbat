@@ -94,6 +94,7 @@ function restore(s: string) {
   p.updatedAt = new Date().toISOString()
   saveProjects(projects)
   if (cloud.user) cloud.pushProject(p).catch(() => {})
+  freshNotes()
   editor.select(null)
   // l'ouverture ou la niche en cours de correction reste choisie si elle existe toujours
   if (keep && (editTarget(p, keep) || wallTarget(p, keep) || [...(p.equipments ?? []), ...(p.networks ?? [])].some((e) => e.id === keep) || p.furniture?.some((f) => f.id === keep))) editor.select(keep)
@@ -124,6 +125,7 @@ function persist() {
   if (tab === 'split') sync3d()
   saveProjects(projects)
   if (currentId) localStorage.setItem('bat3d.current', currentId)
+  freshNotes()
   if (p && cloud.user) {
     clearTimeout(syncTimer)
     setSyncState('Enregistrement…')
@@ -249,6 +251,8 @@ function receivedSig(p: Project): string {
   return `${str.length}:${(h >>> 0).toString(36)}`
 }
 
+/** Action proposée par le dernier message : un message dépassé est retiré. */
+let toastFor: (() => void) | null = null
 function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 12000, action = 'Ouvrir') {
   document.querySelector('.toast')?.remove()
   const t = document.createElement('div')
@@ -257,6 +261,7 @@ function toast(text: string, onOpen: (() => void) | null, icon = 'phone', ms = 1
   t.innerHTML = `${ic(icon, 18)}<span>${esc(text)}</span>${onOpen ? `<button class="btn primary">${action}</button>` : ''}<button class="ne-x" title="Fermer">${ic('x', 16)}</button>`
   t.querySelector('.btn')?.addEventListener('click', () => { onOpen?.(); t.remove() })
   t.querySelector('.ne-x')!.addEventListener('click', () => t.remove())
+  toastFor = onOpen
   // au-dessus des boutons de l'élément choisi dans la 3D
   const bar = [...document.querySelectorAll('.e3d:not([hidden]) .e3d-bar')].find((x) => x.getClientRects().length)
   if (bar) t.style.bottom = `${Math.round(innerHeight - bar.getBoundingClientRect().top + 10)}px`
@@ -760,7 +765,7 @@ function makeGroup3D(v: Viewer3D) {
 }
 function makeRoom3D(v: Viewer3D) {
   return new Room3D(v, $('#view3dHost'), {
-    commit: techHooks.commit, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
+    commit: () => { shutRooms(); techHooks.commit() }, live: techHooks.live, close: techHooks.close, undo, redo, history: techHooks.history,
     remove: (id) => { editor.select(id); editor.deleteSelected(); refresh3d() },
     duplicate: dupRoom, turn: turnRoom,
   })
@@ -770,6 +775,7 @@ function makeRoom3D(v: Viewer3D) {
 
 /** Une pièce déplacée change ce qui se recouvre : le sol et les avertissements sont recalculés. */
 function roomDone(id: string, msg: string, icon: 'copy' | 'rotate') {
+  shutRooms()
   persist()
   editor.select(id)
   renderTools()
@@ -931,6 +937,14 @@ function warnOverlap() {
   warned.add(p.id)
   toast(`${o.names[0]} et ${o.names[1]} se recouvrent sur ${m2(o.area)}.`, overlapUI, 'layers', 15000, 'Corriger')
 }
+let shownNotes = ''
+const wallNotes = () => (layer === 'archi' ? `${overlapNote()}|${strayCount()}` : '')
+/** Après chaque modification : l'avertissement de recouvrement suit le plan, et un message qui proposait d'annuler l'étape d'avant disparaît. */
+function freshNotes() {
+  const stale = wallNotes() !== shownNotes
+  if (toastFor === undo || (toastFor === overlapUI && stale)) { document.querySelector('.toast')?.remove(); toastFor = null }
+  if (stale) renderTools()
+}
 function bindOverlap(host: HTMLElement) { host.querySelector<HTMLButtonElement>('[data-overlap]')?.addEventListener('click', overlapUI) }
 function overlapUI() {
   const p = current(), o = overlapList()[0]
@@ -991,6 +1005,8 @@ function syncEdit(focus = false) {
   furn3d.target(p, id, focus)
   group3d.target(p, on ? editor.multi : [], on && editor.multiMode)
   room3d?.target(p, id, focus)
+  // les poignées de la pièce passent avant l'avertissement, qui reste écrit sur le plan
+  if (room3d?.active && toastFor === overlapUI) { document.querySelector('.toast')?.remove(); toastFor = null }
   viewer.multi = editor.multiMode
   const editing = anyEdit()
   $('#view3dHost').parentElement?.classList.toggle('editing', editing)
@@ -1060,6 +1076,8 @@ function leaveSplit() {
 function onSelection() {
   renderInspector()
   updateHint()
+  // une fois la fiche en place, et un double appui passé
+  if (tab === 'plan' && editor.selected) setTimeout(() => editor.showCross(), 320)
   for (const [sel, on] of [['#multiBtn', 'on'], ['#v3dMulti', 'active']]) $(sel).classList.toggle(on, editor.multiMode)
   if (tab === 'view3d' && viewer) viewer.highlight(picked())
   if (tab !== 'split' || !viewer) return
@@ -1123,6 +1141,7 @@ function renderTools() {
   document.getElementById('measureBtn')?.classList.toggle('on', editor.tool.kind === 'measure')
   const host = $('#toolList')
   const t = editor.tool
+  shownNotes = wallNotes()
   const active = (kind: string, type?: string) => (t.kind === kind && (!type || (t as { type?: string }).type === type) ? 'active' : '')
   let html = `<button class="tool ${active('select')}" data-kind="select"><span class="sym">${ic('pointer')}</span>Sélectionner, déplacer</button>`
   if (layer === 'archi') {
