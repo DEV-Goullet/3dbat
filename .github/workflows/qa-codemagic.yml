@@ -1,0 +1,38 @@
+name: QA Codemagic
+'on':
+  push:
+    branches:
+    - claude/project-thread-dc5rfo
+permissions:
+  contents: read
+concurrency:
+  group: qa-codemagic
+jobs:
+  codemagic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+    - uses: actions/checkout@v4
+    - name: Compiler et contrôler sur un Mac de Codemagic
+      env:
+        CODEMAGIC_TOKEN: ${{ secrets.CODEMAGIC_TOKEN }}
+      run: |
+        python3 .github/scripts/codemagic.py "$GITHUB_REF_NAME" recu
+    - name: Reconnaître l'app
+      id: ipa
+      if: always()
+      run: |
+        [ -f recu/3DBat.ipa ] && echo "nom=$(.github/scripts/ios_empreinte.sh)" >> "$GITHUB_OUTPUT" || true
+    - if: always() && steps.ipa.outputs.nom
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.ipa.outputs.nom }}
+        path: recu/3DBat.ipa
+        retention-days: 30
+        overwrite: true
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: essai-codemagic
+        path: recu
+        retention-days: 7
