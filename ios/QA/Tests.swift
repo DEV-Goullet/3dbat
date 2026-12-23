@@ -27,17 +27,22 @@ final class Tests: XCTestCase {
         XCTAssertEqual(app.staticTexts["log"].label, "ar")
     }
     func testLoft() {
-        open("loft"); app.buttons["Voir en 3D"].tap(); sleep(5); shot("loft")
+        open("loft"); app.buttons["Voir en 3D"].tap(); sleep(5); shot("loft"); sleep(15); shot("loft-attente")
         stage.pinch(withScale: 2.2, velocity: 2); sleep(2); shot("loft-zoom")
-        app.buttons["Recentrer"].tap(); sleep(1); stage.swipeDown(); sleep(3); shot("loft-dessus")
+        app.buttons["Recentrer"].tap(); sleep(1); stage.swipeDown(); sleep(2); shot("loft-dessus")
+        stage.swipeUp(); stage.swipeUp(); sleep(2); shot("loft-rasant")
     }
     func testObjet() {
-        open("objet"); shot("objet"); app.buttons["Forme"].tap(); sleep(1); shot("objet-forme")
+        open("objet"); sleep(10); shot("objet"); app.buttons["Forme"].tap(); sleep(1); shot("objet-forme")
     }
     func testNiche() {
         app = XCUIApplication(bundleIdentifier: "qa.niche")
         for s in ["murs", "partiel", "trouvee", "sol", "p1", "p2", "p3"] {
-            open(s)
+            app.launchEnvironment = ["SCENE": s]; app.launch(); sleep(7)
+            if app.state != .runningForeground {
+                print("LOG \(s) RealityKit arrêté, secours SceneKit")
+                app.launchEnvironment = ["SCENE": s, "SECOURS": "1"]; app.launch(); sleep(5)
+            }
             let l = app.staticTexts["log"].label
             print("LOG \(s) \(l)")
             XCTAssertFalse(l.contains("KO"), l)

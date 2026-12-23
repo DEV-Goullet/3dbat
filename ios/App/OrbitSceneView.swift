@@ -11,12 +11,19 @@ final class OrbitStage {
     private let radius: Float
     private let directions: [SIMD3<Float>]
     private let points: [SIMD3<Float>]
+    /// Hauteur du regard au-dessus de l'horizon, en radians : bornée, la vue ne passe jamais à l'envers.
+    private let pitchRange: ClosedRange<Float>
+    private var yaw: Float = 0
+    private var pitch: Float = 0
+    private var distance: Float = 1
 
     private static let slope = tan(Float.pi / 9)
 
     /// `directions` : points de vue possibles, celui qui montre le sujet le plus grand est retenu selon l'écran.
     /// `points` : contour à cadrer au plus près ; vide, on garde la marge pour tourner sans rien couper.
-    init(scene: SCNScene, min lo: SIMD3<Float>, max hi: SIMD3<Float>, directions: [SIMD3<Float>], points: [SIMD3<Float>] = []) {
+    init(scene: SCNScene, min lo: SIMD3<Float>, max hi: SIMD3<Float>, directions: [SIMD3<Float>], points: [SIMD3<Float>] = [],
+         pitchRange: ClosedRange<Float> = -1.5...1.5) {
+        self.pitchRange = pitchRange
         self.scene = scene
         center = (lo + hi) / 2
         target = center
@@ -37,8 +44,49 @@ final class OrbitStage {
         let views = directions.map { fit(from: $0, aspect: Float(aspect)) }
         guard let best = views.min(by: { $0.distance < $1.distance }) else { return }
         target = best.target
-        camera.simdPosition = best.target + best.direction * best.distance
-        camera.look(at: SCNVector3(best.target))
+        yaw = atan2(best.direction.x, best.direction.z)
+        pitch = asin(best.direction.y)
+        distance = best.distance
+        placeCamera()
+    }
+
+    /// Tourne autour du sujet, qui suit le doigt. `move` en points d'écran.
+    func orbit(_ move: CGPoint) {
+        yaw -= Float(move.x) * 0.008
+        pitch = min(max(pitch + Float(move.y) * 0.008, pitchRange.lowerBound), pitchRange.upperBound)
+        placeCamera()
+    }
+
+    /// Fait glisser le sujet dans le plan de l'écran, sans jamais le perdre de vue.
+    func pan(_ move: CGPoint, in size: CGSize) {
+        let side = Float(min(size.width, size.height))
+        guard side > 0 else { return }
+        let meters = 2 * distance * Self.slope / side
+        let direction = self.direction
+        let right = simd_normalize(simd_cross(SIMD3(0, 1, 0), direction))
+        let up = simd_cross(direction, right)
+        var offset = target - center
+        offset -= right * (Float(move.x) * meters)
+        offset += up * (Float(move.y) * meters)
+        let length = simd_length(offset)
+        target = center + (length > radius ? offset * (radius / length) : offset)
+        placeCamera()
+    }
+
+    /// `scale` > 1 rapproche.
+    func zoom(_ scale: CGFloat) {
+        guard scale > 0 else { return }
+        distance = min(max(distance / Float(scale), radius * 0.15), radius * 10)
+        placeCamera()
+    }
+
+    private var direction: SIMD3<Float> {
+        SIMD3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+    }
+
+    private func placeCamera() {
+        camera.simdPosition = target + direction * distance
+        camera.simdOrientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: -pitch, axis: SIMD3(1, 0, 0))
     }
 
     private func fit(from direction: SIMD3<Float>, aspect: Float) -> (direction: SIMD3<Float>, target: SIMD3<Float>, distance: Float) {
@@ -78,7 +126,7 @@ struct OrbitSceneView: UIViewRepresentable {
     var onReady: (SCNView) -> Void = { _ in }
     var onTap: ((SCNView, CGPoint) -> Void)?
 
-    final class StageView: SCNView {
+    final class StageView: SCNView, UIGestureRecognizerDelegate {
         var stage: OrbitStage?
         var resetCount = 0
         var onResize: (CGSize) -> Void = { _ in }
@@ -89,15 +137,51 @@ struct OrbitSceneView: UIViewRepresentable {
             guard let stage, bounds.width > 0, bounds.height > 0 else { return }
             framedSize = bounds.size
             onResize(bounds.size)
-            defaultCameraController.stopInertia()
             stage.frameCamera(aspect: bounds.width / bounds.height)
             pointOfView = stage.camera
-            defaultCameraController.target = SCNVector3(stage.target)
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
             if bounds.size != framedSize { frameModel() }
+        }
+
+        private var turn = UIPanGestureRecognizer()
+        private var slide = UIPanGestureRecognizer()
+        private var pinch = UIPinchGestureRecognizer()
+
+        func addGestures() {
+            turn = UIPanGestureRecognizer(target: self, action: #selector(turned))
+            turn.maximumNumberOfTouches = 1
+            slide = UIPanGestureRecognizer(target: self, action: #selector(slid))
+            slide.minimumNumberOfTouches = 2
+            slide.maximumNumberOfTouches = 2
+            pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
+            for g in [turn, slide, pinch] as [UIGestureRecognizer] {
+                g.delegate = self
+                addGestureRecognizer(g)
+            }
+        }
+
+        /// Déplacer et zoomer se font dans le même geste, et un second doigt peut se poser pendant une rotation.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other.view === self && other.delegate === self
+        }
+
+        @objc private func turned(_ g: UIPanGestureRecognizer) {
+            let twoFingers = ([slide, pinch] as [UIGestureRecognizer]).contains { $0.state == .began || $0.state == .changed }
+            if !twoFingers { stage?.orbit(g.translation(in: self)) }
+            g.setTranslation(.zero, in: self)
+        }
+
+        @objc private func slid(_ g: UIPanGestureRecognizer) {
+            stage?.pan(g.translation(in: self), in: bounds.size)
+            g.setTranslation(.zero, in: self)
+        }
+
+        @objc private func pinched(_ g: UIPinchGestureRecognizer) {
+            stage?.zoom(g.scale)
+            g.scale = 1
         }
 
         @objc func tapped(_ g: UITapGestureRecognizer) { onTap?(self, g.location(in: self)) }
@@ -108,10 +192,10 @@ struct OrbitSceneView: UIViewRepresentable {
         v.backgroundColor = .clear
         v.antialiasingMode = .multisampling4X
         v.autoenablesDefaultLighting = true
-        v.allowsCameraControl = true
-        v.defaultCameraController.interactionMode = .orbitTurntable
-        v.defaultCameraController.minimumVerticalAngle = -89
-        v.defaultCameraController.maximumVerticalAngle = 89
+        v.addGestures()
+        // La première image peut manquer tant que les matériaux se préparent : on redessine sans attendre un geste.
+        v.rendersContinuously = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak v] in v?.rendersContinuously = false }
         v.stage = stage
         v.onResize = onResize
         v.delegate = delegate

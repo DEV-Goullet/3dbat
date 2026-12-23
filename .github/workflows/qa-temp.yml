@@ -51,6 +51,16 @@ jobs:
                   print('SHOT '+N+'-'+n[5:].split('_')[0],base64.b64encode(open('o.jpg','rb').read()).decode(),flush=True)
           P
           done
+          python3 - <<'P'
+          import glob,json,os
+          for f in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*.ips')))[:6]:
+              if not os.path.basename(f).startswith(('Niche','Plan','Cadre')): continue
+              t=open(f).read(); d=json.loads(t[t.index('\n'):])
+              im=d['usedImages']
+              print('CRASH',os.path.basename(f),d.get('exception'),d.get('termination'),d.get('asi'))
+              for x in d['threads'][d['faultingThread']]['frames'][:22]:
+                  print('CRASH  ',im[x['imageIndex']].get('name'),x.get('symbol'),x.get('sourceFile'),x.get('sourceLine'))
+          P
           exit $FAIL
       - name: Bilan, puis libérer les autres machines
         env: {GH_TOKEN: "${{ github.token }}"}

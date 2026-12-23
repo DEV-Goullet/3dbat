@@ -31,7 +31,7 @@ struct RoomScanView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = Fake()
     @State private var saving = false
-    @State private var showHelp = true
+    @State private var showHelp = false
     @FocusState private var typing: Bool
 
     private let presets = ["Séjour", "Cuisine", "Chambre", "Salle de bain", "WC", "Entrée", "Couloir", "Bureau", "Buanderie"]

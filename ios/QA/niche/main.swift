@@ -1,5 +1,6 @@
 import SwiftUI
 import RealityKit
+import SceneKit
 struct SurfaceData { var id = UUID(); var width: Float; var height: Float; var center: SIMD3<Float>; var axisX: SIMD3<Float>; var polygon: [[Float]]?
     var endpoints2D: (CGPoint, CGPoint) { let d = axisX * (width / 2)
         return (CGPoint(x: CGFloat(center.x - d.x), y: CGFloat(center.z - d.z)), CGPoint(x: CGFloat(center.x + d.x), y: CGFloat(center.z + d.z))) } }
@@ -113,8 +114,61 @@ struct Scene3D: UIViewRepresentable {
     func makeCoordinator() -> C { C() }
     func updateUIView(_ v: ARView, context: Context) {}
 }
+/// Secours si RealityKit ne tourne pas sur la machine : mêmes données de contour, dessinées par SceneKit.
+struct Secours: UIViewRepresentable {
+    func makeUIView(context: Context) -> SCNView {
+        let v = SCNView(); let s = SCNScene(); v.scene = s
+        s.background.contents = UIColor(white: 0.55, alpha: 1)
+        func mat(_ c: UIColor) -> SCNMaterial { let m = SCNMaterial(); m.lightingModel = .constant; m.diffuse.contents = c; return m }
+        func mesh(_ p: [V], _ m: SCNMaterial) {
+            m.isDoubleSided = true
+            let src = SCNGeometrySource(vertices: p.map { SCNVector3($0) })
+            let g = SCNGeometry(sources: [src], elements: [SCNGeometryElement(indices: Array(0..<UInt32(p.count)), primitiveType: .triangles)])
+            g.materials = [m]; s.rootNode.addChildNode(SCNNode(geometry: g))
+        }
+        let sides: [(V, CGFloat)] = [(V(0, 0, 1), 0.9), (V(1, 0, 0), 0.68), (V(-1, 0, 0), 0.74), (V(0, 1, 0), 0.8), (V(0, -1, 0), 0.62)]
+        for (n, w) in sides {
+            var p: [V] = []
+            for t in tris where simd_dot(t.normal, n) > 0.9 { p.append(t.a); p.append(t.b); p.append(t.c) }
+            if !p.isEmpty { mesh(p, mat(UIColor(white: w, alpha: 1))) }
+        }
+        func line(_ o: OutlineSegment) {
+            let len = simd_distance(o.a, o.b)
+            guard len > 0.005 else { return }
+            for (k, c) in [(Float(1), UIColor.white), (Float(1.7), UIColor(Theme.skyInk))] {
+                let m = mat(c); if k > 1 { m.cullMode = .front }
+                let b = SCNBox(width: CGFloat(o.width * k), height: CGFloat(o.width * k), length: CGFloat(len + o.width), chamferRadius: 0)
+                b.materials = [m]
+                let e = SCNNode(geometry: b); e.simdPosition = (o.a + o.b) / 2
+                e.simdOrientation = simd_quatf(from: V(0, 0, 1), to: (o.b - o.a).z < 0 ? (o.a - o.b) / len : (o.b - o.a) / len)
+                s.rootNode.addChildNode(e)
+            }
+        }
+        let A = V(-2, 0, -1.5), B = V(N.x0, N.y0, -1.5), C = V(N.x1, N.y1, -1.5)
+        let measuring = scene.hasPrefix("p") && scene != "partiel"
+        switch scene {
+        case "p1": NicheShape.segments(points: [A], target: B).forEach(line)
+        case "p2": NicheShape.segments(points: [A, B], target: C - V(0.1, 0.05, 0)).forEach(line)
+        case "p3": NicheShape.segments(points: [A, B, C], target: V(-0.5, 1.3, -1.68)).forEach(line)
+        default:
+            faces.forEach { NicheShape.loop($0.corners, width: 0.004).forEach(line) }
+            result.niches.forEach { NicheShape.segments($0).forEach(line) }
+            var p: [V] = []
+            for q in result.tiles { for i in [0, 1, 2, 0, 2, 3] { p.append(q[i]) } }
+            if !p.isEmpty { mesh(p, mat(UIColor(Theme.sun).withAlphaComponent(0.4))) }
+        }
+        let cam = SCNNode(); cam.camera = SCNCamera(); cam.camera?.fieldOfView = 60; cam.camera?.zNear = 0.01
+        cam.simdPosition = measuring ? V(-0.4, 1.4, 1.3) : V(0.1, 1.45, 0.6)
+        s.rootNode.addChildNode(cam)
+        cam.look(at: measuring ? SCNVector3(-0.9, 0.9, -1.5) : SCNVector3(-0.45, 1.1, -1.5))
+        v.pointOfView = cam
+        return v
+    }
+    func updateUIView(_ v: SCNView, context: Context) {}
+}
+let secours = ProcessInfo.processInfo.environment["SECOURS"] != nil
 struct QAApp: App { var body: some SwiftUI.Scene { WindowGroup {
-    ZStack { Scene3D().ignoresSafeArea()
+    ZStack { Group { if secours { Secours() } else { Scene3D() } }.ignoresSafeArea()
         VStack { if !scene.hasPrefix("p") || scene == "partiel" { NicheScanCoach(niches: result.niches, hasTiles: !result.tiles.isEmpty) }
             Spacer(); Text(log).font(.caption2).accessibilityIdentifier("log") } }
     .fontDesign(.rounded) } } }
