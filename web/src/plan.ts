@@ -10,8 +10,9 @@ import { addNiche, addOpening, duplicateNear, noRoomFor, editTarget, removeEleme
 import { OpenDrag, rankHits, SectionDrag, sectionDims, sectionName, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
-import { at, nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
+import { at, nearestWall, roomLabelPoint, roomPoly, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
 import { duplicateGroup, groupBox, groupKind, GroupMove, inBand, removeGroup, turnGroup } from './group'
+import { RoomMove, roomPivot } from './rooms'
 import { addPoint, dragPoint, dragSegment, grab, legs, nearestSeg, removePoint, resetRoute, settle, type Grab } from './route'
 
 export type Tool =
@@ -69,6 +70,8 @@ export class PlanEditor {
   onPart: (v: { s0: number; s1: number } | null, live: boolean) => void = () => {}
   onWallDelete: (id: string) => void = () => {}
   onWallDuplicate: (id: string) => void = () => {}
+  onRoomDuplicate: (id: string) => void = () => {}
+  onRoomTurn: (id: string, deg: number) => void = () => {}
   private measure: { a: P2; b: P2 | null } | null = null
   private cursor: P2 | null = null
   private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo'; box?: FurnBox } | null = null
@@ -82,6 +85,8 @@ export class PlanEditor {
   /** toucher en cours : tant que le doigt ne bouge pas, le relever peut choisir un autre élément au même endroit */
   private tap: { x: number; y: number; next: string | null; again: boolean } | null = null
   /** toucher ou geste sur un groupe : le déplacer, tracer un cadre, ou déplacer la vue */
+  /** pièce entière tirée par sa croix ou sa flèche */
+  private room: { g: RoomMove; turn: boolean; from: P2; text: string; moved: boolean } | null = null
   private press: { x: number; y: number; from: P2; at: P2; kind: 'move' | 'band' | 'pan'; moved: boolean; tap: () => void; add: string | null; g: GroupMove | null; text: string } | null = null
   /** éléments superposés au dernier point touché, dans l'ordre où ils sont proposés ; vide après un déplacement */
   stack: string[] = []
@@ -113,6 +118,7 @@ export class PlanEditor {
       if (e.key === 'Escape' && (this.wall || this.slide)) { this.dropWall(); this.dropSlide(); return }
       if (e.key === 'Escape' && this.press?.moved) { this.dropPress(); return }
       if (e.key === 'Escape' && this.size) { this.dropSize(); return }
+      if (e.key === 'Escape' && this.room) { this.dropRoom(); return }
       if (e.key === 'Escape' && this.route) { this.dropRoute(); return }
       if (e.key === 'Escape' && this.vertex !== null) { this.vertex = null; this.onSelect(this.selected); this.render(); return }
       if (e.key === 'Escape' && this.part) { this.onPart(null, false); return }
@@ -216,6 +222,7 @@ export class PlanEditor {
         if (this.poly && Date.now() - this.lastPolyAt < 400) { this.poly.pop(); if (!this.poly.length) this.poly = null }
         if (this.drag && !this.dragMoved) this.drag = null
         if (this.size) this.dropSize()
+        this.dropRoom()
         if (this.wallA && Date.now() - this.lastPolyAt < 400) this.wallA = null
         this.dropPress()
         this.dropWall()
@@ -366,6 +373,13 @@ export class PlanEditor {
       const under = this.hitsAt(p, e)
       this.tap = oh === 'move' || sh === 'm' ? this.tapAt(e, under) : null
       if (this.tap) this.stack = under.filter((h) => h.kind !== 'room').map((h) => h.id)
+      this.svg.setPointerCapture(e.pointerId)
+      return
+    }
+    // croix et flèche de la pièce choisie
+    const rk = (e.target as Element).closest('[data-rk]')?.getAttribute('data-rk')
+    if (rk && p.rooms.some((r) => r.id === this.selected)) {
+      this.room = { g: new RoomMove(p, this.selected!), turn: rk === 'turn', from: w, text: '', moved: false }
       this.svg.setPointerCapture(e.pointerId)
       return
     }
@@ -621,6 +635,7 @@ export class PlanEditor {
     if (this.wall) { this.moveWall(p, w); return }
     if (this.slide) { this.slide.g.move(w, this.vb.w / Math.max(1, this.svg.clientWidth)); this.render(); this.onDrag(); return }
     if (this.size) { this.sizeFurn(p, w, e.shiftKey); return }
+    if (this.room) { this.moveRoom(w, e.shiftKey); return }
     if (this.route) { this.moveRoute(p, w, e); return }
     if (this.drag) {
       this.dragMoved = true
@@ -675,6 +690,13 @@ export class PlanEditor {
     if (this.size) {
       const { moved } = this.size
       this.size = null
+      if (moved) { this.changed(); this.onSelect(this.selected) }
+      return
+    }
+    if (this.room) {
+      if (this.room.moved && e.type === 'pointercancel') { this.dropRoom(); return }
+      const { moved } = this.room
+      this.room = null
       if (moved) { this.changed(); this.onSelect(this.selected) }
       return
     }
@@ -988,6 +1010,86 @@ export class PlanEditor {
     }
   }
 
+  // ---- pièce entière ----
+
+  private moveRoom(w: P2, free: boolean) {
+    const d = this.room!, k = this.px(), m = { x: w.x - d.from.x, z: w.z - d.from.z }
+    if (!d.moved && Math.hypot(m.x, m.z) < 4 * k) return
+    d.moved = true
+    if (d.turn) {
+      const c = d.g.pivot, o = { x: d.from.x - c.x, z: d.from.z - c.z }, q = { x: w.x - c.x, z: w.z - c.z }
+      const r = d.g.turn((Math.atan2(o.x * q.z - o.z * q.x, o.x * q.x + o.z * q.z) * 180) / Math.PI, free)
+      d.text = [`Tournée de ${(Math.round(r.deg * 10) / 10).toLocaleString('fr-FR')}°`, r.note].filter(Boolean).join(' · ')
+    } else {
+      const r = d.g.move(m.x, m.z, free ? 0 : Math.min(0.15, 10 * k))
+      d.text = [`Déplacée de ${fm(Math.hypot(r.by.x, r.by.z))} m`, r.note].filter(Boolean).join(' · ')
+    }
+    this.render()
+    this.onDrag()
+  }
+  private dropRoom() {
+    const d = this.room
+    this.room = null
+    if (!d) return
+    d.g.reset()
+    this.render()
+    if (d.moved) this.onDrag()
+  }
+  /** Croix au milieu de la pièce choisie, sous son nom, et flèche ronde vers un coin. */
+  private drawRoomHandles(p: Project) {
+    const r = p.rooms.find((x) => x.id === this.selected), c = r && roomPivot(r)
+    if (!r || !c || this.tool.kind !== 'select' || this.activeLayer !== 'archi') return
+    const px = this.px(), touch = matchMedia('(pointer: coarse)').matches, R = 12 * px, n = (v: number) => v * px
+    const g = el('g', { class: 'room-handles' }, this.svg), line = { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
+    const poly = roomPoly(r)!, d = this.room
+    // sous l'étiquette, ou au bord bas de la pièce si elle est trop petite
+    const low = Math.max(...poly.map((v) => v[2])), right = Math.max(...poly.map((v) => v[0])), lab = roomLabelPoint(r)
+    const M = { x: lab.x, z: Math.max(lab.z + n(46), Math.min(lab.z + 0.75, low - n(30))) }
+    const T = d?.turn ? this.roomSpin(d) : { x: Math.max(right + n(touch ? 26 : 20), M.x + n(60)), z: M.z }
+    const knob = (k: string, q: P2, label: string) => {
+      const e = el('g', { 'data-rk': k, transform: `translate(${q.x} ${q.z})`, class: 'wh' }, g)
+      el('title', {}, e).textContent = label
+      el('circle', { r: n(touch ? 24 : 16), fill: 'transparent' }, e)
+      return e
+    }
+    if (!d?.turn) {
+      const e = knob('move', M, 'Déplacer toute la pièce')
+      el('circle', { r: R, fill: '#B4622B', stroke: '#fff', 'stroke-width': n(2) }, e)
+      const arm = [0, 90, 180, 270].map((a) => { const t = (a * Math.PI) / 180, P = (s: number, o: number) => `${n(s * Math.cos(t) - o * Math.sin(t))} ${n(s * Math.sin(t) + o * Math.cos(t))}`; return `M 0 0 L ${P(6.5, 0)} M ${P(4.3, -2.2)} L ${P(6.5, 0)} L ${P(4.3, 2.2)}` }).join(' ')
+      el('path', { ...line, d: arm, stroke: '#fff', 'stroke-width': n(1.7) }, e)
+    }
+    if (!d || d.turn) {
+      const e = knob('turn', T, 'Tourner toute la pièce'), s = n(4.6)
+      el('circle', { r: n(10.5), fill: '#fff', stroke: SEL_COLOR, 'stroke-width': n(2) }, e)
+      el('path', { ...line, stroke: '#7A3B14', 'stroke-width': n(1.8), d: `M ${s * 0.87} ${-s * 0.5} A ${s} ${s} 0 1 0 ${s} ${s * 0.25} M ${n(4.9)} ${n(-6)} L ${n(4.3)} ${n(-2)} L ${n(0.5)} ${n(-2.8)}` }, e)
+    }
+    if (d?.text) this.pill(el('g', { 'pointer-events': 'none' }, g), d.turn ? T : M, d.text, false)
+  }
+  private roomSpin(d: NonNullable<PlanEditor['room']>): P2 {
+    const a = (d.g.step.deg * Math.PI) / 180, c = d.g.pivot, o = { x: d.from.x - c.x, z: d.from.z - c.z }
+    return { x: c.x + o.x * Math.cos(a) - o.z * Math.sin(a), z: c.z + o.x * Math.sin(a) + o.z * Math.cos(a) }
+  }
+  /** Recadre le plan si cette pièce sort de la vue (une copie posée à côté, par exemple). */
+  showRoom(id: string) {
+    const r = this.project()?.rooms.find((x) => x.id === id), P = r && roomPoly(r), wrap = this.host.parentElement, h = this.host.getBoundingClientRect()
+    if (!P || !h.width || !h.height) return
+    // zone libre du plan, entre la barre d'outils et la fiche ou le message posés dessus
+    const covers = [wrap?.querySelector('.inspector'), document.querySelector('.toast')].flatMap((e) => { const q = e?.getBoundingClientRect(); return q?.height && q.top > h.top && q.top < h.bottom && q.left < h.right && q.right > h.left ? [q.top] : [] })
+    const top = Math.max(h.top, wrap?.querySelector('.plan-ctrl')?.getBoundingClientRect().bottom ?? 0) + 8, low = Math.min(h.bottom, ...covers) - 8
+    const xs = P.map((v) => v[0]), zs = P.map((v) => v[2]), k0 = this.px(), w = h.width - 16, free = low - top
+    if (free < 60) return
+    // les deux poignées dépassent un peu de la pièce
+    const x0 = Math.min(...xs) - 0.3, x1 = Math.max(...xs) + 0.3 + 40 * k0, z0 = Math.min(...zs) - 0.3, z1 = Math.max(...zs) + 0.3
+    const k = Math.max(k0, (x1 - x0) / w, (z1 - z0) / free), inside = (lo: number, hi: number, a: number, b: number) => (lo < a ? lo - a : hi > b ? hi - b : 0)
+    // même centre si la vue doit s'élargir, puis glissement juste suffisant
+    let x = this.vb.x + (this.vb.w - h.width * k) / 2, y = this.vb.y + (this.vb.h - h.height * k) / 2
+    x += inside(x0, x1, x + 8 * k, x + (8 + w) * k)
+    y += inside(z0, z1, y + (top - h.top) * k, y + (low - h.top) * k)
+    if (k === k0 && x === this.vb.x && y === this.vb.y) return
+    this.vb = { x, y, w: h.width * k, h: h.height * k }
+    this.render()
+  }
+
   /** Partie du mur choisie : sa zone, sa longueur et ses deux limites à tirer. */
   private drawPart(p: Project, f: ReturnType<typeof wallFrames>[number]) {
     const v = this.part!, px = this.vb.w / Math.max(1, this.host.clientWidth), touch = matchMedia('(pointer: coarse)').matches
@@ -1101,6 +1203,7 @@ export class PlanEditor {
       if (turnGroup(p, this.multi, deg)) this.changed(); else this.onNotice('Seuls des meubles peuvent tourner ensemble.')
       return
     }
+    if (p && this.selected && p.rooms.some((r) => r.id === this.selected)) { this.onRoomTurn(this.selected, deg); return }
     if (!f) return
     f.rot = ((f.rot + deg) % 360 + 360) % 360
     this.changed()
@@ -1109,6 +1212,7 @@ export class PlanEditor {
   duplicateSelected() {
     const p = this.project()
     if (p && this.selected && p.rooms.some((r) => r.walls.some((w) => w.id === this.selected))) { this.onWallDuplicate(this.selected); return }
+    if (p && this.selected && p.rooms.some((r) => r.id === this.selected)) { this.onRoomDuplicate(this.selected); return }
     if (p && this.multi.length) {
       const l = duplicateGroup(p, this.multi)
       if (!l.length) { this.onNotice('Une photo ne se duplique pas.'); return }
@@ -1279,6 +1383,7 @@ export class PlanEditor {
     this.drawWallHandles(p)
     this.drawSlideHandles(p)
     this.drawFurnHandles()
+    this.drawRoomHandles(p)
     this.drawRouteHandles()
     if (this.multi.length || this.press) this.drawGroup(p)
     // Échelle graphique
