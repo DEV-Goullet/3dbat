@@ -5,14 +5,14 @@ import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings, unconnectedNetworks } from './types'
 import { loadProjects, mend, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
-import { sectionDims, setSection, sideNames } from './planedit'
+import { sectionDims, sectionSkew, setSection, sideNames } from './planedit'
 import { PlanEditor } from './plan'
 import { Viewer3D, networkClashes } from './view3d'
-import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, givesOutside } from './metres'
+import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, doorLead } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
 import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
-import { autoSections, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
+import { autoSections, duplicateSection, straightenSection, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
 import { setOnOutline, registerObjects, stashObjects, uploadMissingObjects, importGLB, library } from './objects'
@@ -630,6 +630,7 @@ function refresh3d() {
     viewer.onPhotoPick = (id) => { openPhotoViewer(id) }
     viewer.onRoomPick = (id) => renderFinishSheet($('#wallSheet'), id)
     viewer.onPick = (id) => {
+      editor.stack = viewer!.stack.filter((x) => !current()?.rooms.some((r) => r.id === x))
       editor.select(id)
       const c = viewer!.selectionCenter()
       if (c) editor.reveal(c)
@@ -1243,6 +1244,33 @@ function groupInspector(p: Project, host: HTMLElement) {
   if (lastInspected !== 'multi') { lastInspected = 'multi'; host.classList.toggle('folded', isPhone()) }
 }
 
+/** Nom court d'un élément du plan, pour le proposer dans une liste. */
+function shortName(p: Project, id: string): string {
+  const f = p.furniture?.find((x) => x.id === id), e = p.equipments?.find((x) => x.id === id), s = p.sections?.find((x) => x.id === id), n = p.networks?.find((x) => x.id === id)
+  if (f) return f.label || furnDef(f.type).label
+  if (e) return e.label || eqDef(e.type)?.label || 'Équipement'
+  if (n) return n.name || 'Tracé'
+  if (s) return s.kind === 'facade' ? s.name : `Coupe ${s.name}-${s.name}`
+  if (p.rooms.some((r) => r.walls.some((w) => w.id === id))) return 'Mur'
+  return p.photos?.some((x) => x.id === id) ? 'Photo' : editTarget(p, id)?.name ?? 'Ouverture'
+}
+/** Éléments superposés au point touché : un bouton chacun, pour ne pas avoir à retoucher plusieurs fois. */
+function stackRow(p: Project, host: HTMLElement, id: string) {
+  const l = editor.stack
+  if (l.length < 2 || !l.includes(id)) return
+  const names = l.map((x) => shortName(p, x)), row = document.createElement('div')
+  row.className = 'ins-stack'
+  row.setAttribute('role', 'group')
+  row.setAttribute('aria-label', 'Au même endroit')
+  row.innerHTML = `<span>Au même endroit</span>${l.map((x, i) => {
+    // deux éléments du même nom se distinguent par un numéro
+    const same = names.filter((n) => n === names[i]).length > 1 ? ` ${names.slice(0, i + 1).filter((n) => n === names[i]).length}` : ''
+    return `<button class="chip${x === id ? ' active' : ''}" aria-pressed="${x === id}" data-pick="${x}">${esc(names[i])}${same}</button>`
+  }).join('')}`
+  row.querySelectorAll<HTMLButtonElement>('[data-pick]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); editor.select(b.dataset.pick!) } })
+  host.querySelector('h4')?.after(row)
+}
+
 function renderInspector() {
   const host = $('#inspector')
   const p = current()
@@ -1368,13 +1396,17 @@ function renderInspector() {
         <label>Longueur (cm)<input id="sL" type="number" min="50" value="${cm(sd.L)}"></label>
         <label>Angle (°)<input id="sA" type="number" step="15" value="${Math.round(sd.angle * 10) / 10}"></label>
       </div>
+      ${sectionSkew(p, sec) ? `<p class="note skew">${ic('alert', 15)}De travers : ${Math.round(sectionSkew(p, sec))}° avec les murs. Leurs épaisseurs paraissent plus grandes.</p><button id="sFix" class="btn secondary wide">${ic('ruler', 16)}Redresser</button>` : ''}
       <p class="note">Glissez la ligne pour la déplacer, tirez un bout pour l'allonger ou la faire pivoter.</p>
-      <div class="ins-acts more"><button id="sTurn">${ic('rotate', 16)}Tourner 90°</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
+      <div class="ins-acts more"><button id="sDup">${ic('copy', 16)}Dupliquer</button><button id="sTurn" title="Tourner de 90°">${ic('rotate', 16)}Tourner</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
     $<HTMLInputElement>('#sN').onchange = (e) => { sec.name = (e.target as HTMLInputElement).value || sec.name; persist(); editor.render() }
     num('#sP', (v) => secSet('pos', v / 100))
     num('#sL', (v) => secSet('len', v / 100))
     num('#sA', (v) => secSet('angle', v))
     $('#sTurn').onclick = () => { secSet('angle', sd.angle + 90); persist(); editor.render(); renderInspector() }
+    $('#sDup').onclick = () => editor.duplicateSelected()
+    const fix = host.querySelector<HTMLButtonElement>('#sFix')
+    if (fix) fix.onclick = () => { straightenSection(p, sec); persist(); editor.render(); renderInspector() }
     $('#sFlip').onclick = () => { const a = sec.a; sec.a = sec.b; sec.b = a; persist(); editor.render() }
     $('#sSee').onclick = () => { selectedSection = sec.id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
   } else if (niche) {
@@ -1480,7 +1512,7 @@ function renderInspector() {
     const fy = Math.min(...p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2)))
     const bottom = o.transform[13] - o.height / 2 - fy
     const props = (p.openingProps ??= {})[id] ?? {}
-    const isCl = o.category === 'opening' && !!props.posts
+    const isCl = o.category === 'opening' && !!props.posts, lead = o.category === 'door' ? doorLead(p, id) : null
     const title = o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : isCl ? ic('claustra') + 'Claustra (poteaux bois)' : ic('bay') + 'Baie libre'
     host.innerHTML = `<h4>${title}</h4>
       <div class="grid2">
@@ -1491,7 +1523,7 @@ function renderInspector() {
       </div>
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
       ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>
-      <label class="check-row"><input id="oExt" type="checkbox"${givesOutside(p, id) ? ' checked' : ''}> Donne sur l'extérieur ou le palier</label>` : ''}
+      <label class="check-row"><input id="oExt" type="checkbox"${lead!.outside ? ' checked' : ''}> Donne sur l'extérieur ou le palier</label>${lead!.why && props.outside === undefined ? `<p class="note">${esc(lead!.why)}</p>` : ''}` : ''}
       ${placeRow()}
       <div class="row"><button id="oDup">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>
       <p class="note">Glissez sur le plan pour déplacer, même jusqu'à un autre mur.</p>`
@@ -1511,6 +1543,7 @@ function renderInspector() {
     if (sb) sb.onclick = () => { flipSide(p, id); persist(); editor.render(); renderInspector() }
   } else { host.innerHTML = ''; return }
   if (del) $('#insDel').onclick = () => editor.deleteSelected()
+  stackRow(p, host, id)
   if (del && groupKind(p, id)) {
     const more = document.createElement('button')
     more.className = 'btn secondary wide ins-more'
@@ -1769,7 +1802,7 @@ function renderSections() {
     <div class="group-title">Coupes</div>${cuts.map(btn).join('') || '<p class="note">Aucune coupe.</p>'}
     <button id="autoSec" class="btn secondary wide">${ic('refresh', 16)}Recalculer coupes et façades</button>
     <p class="note">Coupe sur mesure : onglet Plan, outil « Ligne de coupe ».</p>
-    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : `<button id="secMove" class="btn secondary wide">${ic('move', 16)}Déplacer sur le plan</button><button id="secDel" class="danger wide">Supprimer</button>`}` : ''}`
+    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : `<button id="secMove" class="btn secondary wide">${ic('move', 16)}Déplacer sur le plan</button><button id="secDup" class="btn secondary wide">${ic('copy', 16)}Dupliquer</button><button id="secDel" class="danger wide">Supprimer</button>`}` : ''}`
   list.querySelectorAll<HTMLButtonElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => { selectedSection = b.dataset.sec!; renderSections(); if (window.innerWidth <= 760) host.scrollIntoView({ behavior: 'smooth' }) }))
   $('#autoSec').onclick = () => {
     const auto = autoSections(p)
@@ -1795,11 +1828,16 @@ function renderSections() {
   if (pb && sec) pb.onclick = () => printSheets(p, [{ title: sec.kind === 'facade' ? sec.name : `Coupe ${sec.name}-${sec.name}`, kind: 'section', build: (z) => sectionSvg(p, sec, z, true) }], 'A4')
   const mb = list.querySelector<HTMLButtonElement>('#secMove')
   if (mb && sec) mb.onclick = () => { document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')!.click(); document.querySelector<HTMLButtonElement>('.tabs button[data-tab="plan"]')!.click(); editor.select(sec.id) }
+  const dup = list.querySelector<HTMLButtonElement>('#secDup')
+  if (dup && sec) dup.onclick = () => { const c = duplicateSection(p, sec.id); if (c) { selectedSection = c.id; persist(); renderSections() } }
   const db = list.querySelector<HTMLButtonElement>('#secDel')
   if (db && sec) db.onclick = () => { p.sections = secs.filter((x) => x.id !== sec.id); persist(); renderSections() }
   if (!sec) { host.innerHTML = `<div class="sec-empty">${ic('scissors', 40)}<br>Choisissez une vue</div>`; return }
-  const r = sectionSvg(p, sec, fs)
-  host.innerHTML = `<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Inter Variable, Inter, sans-serif">${r.body}</svg>`
+  const r = sectionSvg(p, sec, fs), skew = sectionSkew(p, sec), all = secs.filter((x) => sectionSkew(p, x))
+  host.innerHTML = `${skew ? `<div class="overlap-note skew-note"><p>${ic('alert', 18)}<span><b>${sec.kind === 'facade' ? 'Cette façade est vue' : 'Cette coupe est'} de travers</b>, à ${Math.round(skew)}° des murs : les longueurs et les épaisseurs sont faussées.</span></p><button id="secFix" class="btn primary">Redresser</button>${all.length > 1 ? `<button id="secFixAll" class="btn secondary">Tout redresser (${all.length})</button>` : ''}</div>` : ''}<div class="sec-head"><div class="sec-title">${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</div>${keyPlanSvg(p, undefined, sec)}</div><svg class="plan" viewBox="${r.box.x} ${r.box.y} ${r.box.w} ${r.box.h}" font-family="Inter Variable, Inter, sans-serif">${r.body}</svg>`
+  const mend = (l: Section[]) => { for (const x of l) straightenSection(p, x); persist(); renderSections() }
+  host.querySelector<HTMLButtonElement>('#secFix')?.addEventListener('click', () => mend([sec]))
+  host.querySelector<HTMLButtonElement>('#secFixAll')?.addEventListener('click', () => mend(all))
   attachPanZoom(host.querySelector<SVGSVGElement>('svg.plan')!)
 }
 
