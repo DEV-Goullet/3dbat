@@ -3,7 +3,7 @@ import './style.css'
 import { ic, hydrateIcons } from './icons'
 import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings, unconnectedNetworks } from './types'
-import { dropSpecks, loadProjects, saveProjects, validateProject } from './store'
+import { loadProjects, mend, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
 import { sectionDims, setSection, sideNames } from './planedit'
 import { PlanEditor } from './plan'
@@ -38,7 +38,8 @@ import { canTurn, groupKind, groupNames } from './group'
 import { applyBox, boxOf, canBeColumn, columnNote, keepRound, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
 import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, outside, outsOf, placeEquipment, setHeight, setMount, SLOPE, usedOuts } from './plumbing'
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
-import { addAcross, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
+import { addAcross, closeRooms, detach, duplicateWall, openPart, removePart, removeWall, suggestPart, type Done } from './build'
+import { fitFloors } from './floors'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
@@ -142,7 +143,7 @@ async function syncAll() {
     for (const r of remote) {
       const i = projects.findIndex((x) => x.id === r.id)
       ensureFurniture(r)
-      dropSpecks(r)
+      mend(r)
       if (upgradeDemo(r)) r.updatedAt = new Date().toISOString()
       if (i < 0) projects.push(r)
       else if ((r.updatedAt ?? '') > (projects[i].updatedAt ?? '')) {
@@ -692,6 +693,7 @@ function makeWall3D(v: Viewer3D) {
     mode: setWallMode,
     tidy: tidyUI,
     remove: (id) => wallDo(id, 'del'),
+    duplicate: dupWall,
     part: (v, live) => { if (v === 'start') startPart(wall3d!.id!); else setPart(v, !!live, false) },
     partAct: (a) => partDo(a),
     sheet: (id) => { if (tab === 'split') { openWallSheetModal(id); return } editor.select(null); syncEdit(); viewer?.highlight(id); renderWallSheet($('#wallSheet'), id) },
@@ -777,6 +779,7 @@ function shutRooms() {
   const p = current()
   if (!p) return
   const made = closeRooms(p)
+  fitFloors(p)
   if (made.length) setTimeout(() => toast(`Pièce partagée en deux : « ${made[0]} » est créée, vous pouvez la renommer.`, undo, 'wall', 9000, 'Annuler'))
 }
 /** Choix d'une partie du mur, montré à la fois sur le plan et dans la 3D. */
@@ -812,6 +815,18 @@ function wallDo(id: string, a: PartAct | 'del', v: WallPart = { s0: 0, s1: 0 }) 
   if (a === 'del' || a === 'cut') toast(`${a === 'del' ? 'Mur supprimé' : 'Partie supprimée'}${gone ? `, avec ${gone}` : ''}.`, undo, 'trash', 8000, 'Annuler')
   else if (gone) toast(`Retiré à cet endroit : ${gone}.`, undo, 'wall', 8000, 'Annuler')
 }
+/** Copie parallèle du mur, prête à être tirée à sa place ; elle partage la pièce une fois posée. */
+function dupWall(id: string) {
+  const p = current()
+  if (!p) return
+  const n = duplicateWall(p, id)
+  if (!n) { toast('Pas assez de place dans la pièce pour une copie.', null, 'wall', 5000); return }
+  persist()
+  editor.select(n)
+  renderTools()
+  if (tab === 'view3d' || tab === 'split') { refresh3d(); syncEdit() }
+  toast('Mur dupliqué. Tirez la copie à sa place.', undo, 'copy', 8000, 'Annuler')
+}
 /** Nombre de petits murs parasites que le nettoyage peut retirer. */
 let strayKey = '', strayN = 0
 function strayCount() {
@@ -831,6 +846,8 @@ function tidyUI(id: string) {
   toast(`Coin simplifié : ${n > 1 ? `${n} petits murs` : '1 petit mur'} en moins.`, undo, 'sparkles', 9000, 'Annuler')
 }
 function afterTidy() {
+  const p = current()
+  if (p) fitFloors(p)
   persist()
   editor.select(null)
   renderTools()
@@ -870,6 +887,7 @@ function overlapUI() {
   const tries = [[0, 1], [1, 0]].flatMap(([a, b], i) => {
     const q = JSON.parse(JSON.stringify({ ...p, scan: undefined, photos: undefined, sections: [], sheets: undefined })) as Project
     if (!giveZone(q, o.rooms[a], o.rooms[b])) return []
+    fitFloors(q)
     const fs = 0.34, B = planBox(q, fs, false)
     return [{ a, b, i, total: total(q), svg: `<svg viewBox="${B.x} ${B.y} ${B.w} ${B.h}" aria-hidden="true">${planSvg(q, { fs, sel: o.rooms[a], dims: false, sections: false, furniture: false })}</svg>` }]
   })
@@ -899,6 +917,7 @@ function cleanUI() {
   const p = current()
   if (!p) return
   const n = tidyWalls(p)
+  fitFloors(p)
   persist()
   editor.select(null)
   renderTools()
@@ -1186,6 +1205,7 @@ $('#fitBtn').addEventListener('click', () => editor.fit())
 
 editor.onSelect = onSelection
 editor.onPart = (v, live) => { editor.part = v; setPart(v, live) }
+editor.onWallDuplicate = dupWall
 editor.onWallDelete = (id) => { if (editor.part) partDo('cut'); else wallDo(id, 'del') }
 editor.onDrag = () => { if (tab === 'split') sync3d() }
 editor.onToolDone = () => { renderTools() }
@@ -1425,7 +1445,7 @@ function renderInspector() {
     const wt = wallTarget(p, id, wallMode.alone), far = wt && ([0, 1] as const).flatMap((e) => { const r = nextReach(p, wt, e); return r ? [{ e, d: r.d }] : [] }).sort((a, b) => a.d - b.d)[0]
     const small = canTidy(p, id), skew = !small && wt && canStraighten(p, wt) && wallDims(wt).a
     host.innerHTML = `<h4>${ic('wall')}Mur · ${esc(wallRoom.name)}</h4>
-      <div class="ins-acts"><button id="wDel" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button id="wPart" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button id="wJoin" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder (+${cm(far.d)} cm)</button>` : ''}</div>
+      <div class="ins-acts"><button id="wDel" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button id="wPart" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button><button id="wDup" title="Copie parallèle de ce mur (Ctrl+D)">${ic('copy', 16)}Dupliquer</button>${far ? `<button id="wJoin" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder (+${cm(far.d)} cm)</button>` : ''}</div>
       ${modeRow()}
       <p>${ext ? 'Mur extérieur' : w.free ? 'Cloison dans la pièce' : 'Cloison entre deux pièces'} · hauteur ${fm(w.height)} m</p>
       ${small ? `<button id="wTidy" class="btn primary wide" title="Remplacer les petits murs de ce coin par un coin franc">${ic('sparkles', 16)}Simplifier ce coin</button>` : ''}
@@ -1440,6 +1460,7 @@ function renderInspector() {
     del = false
     host.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => (b.onclick = () => setWallMode(b.dataset.mode === '1')))
     $('#wDel').onclick = () => wallDo(id, 'del')
+    $('#wDup').onclick = () => dupWall(id)
     $('#wPart').onclick = () => startPart(id)
     const wj = host.querySelector<HTMLButtonElement>('#wJoin')
     if (wj) wj.onclick = () => { changeWall(id, (q, t) => connect(q, t, far!.e)); editor.render(); renderInspector() }

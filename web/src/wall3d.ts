@@ -28,6 +28,8 @@ export interface Wall3DHooks {
   /** composition, porteur, ajouter une ouverture */
   sheet(id: string): void
   remove(id: string): void
+  /** copie parallèle dans la même pièce */
+  duplicate(id: string): void
   /** remplace les petits murs de ce coin par un coin franc */
   tidy(id: string): void
   /** ouvre le choix d'une partie du mur (null : revient au mur entier) */
@@ -159,14 +161,14 @@ export class Wall3D {
     const far = this.reach()
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic('wall', 18)}<b></b></span>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
-      <button data-a="sheet" title="Fiche du mur : ouvertures, composition" aria-label="Fiche du mur">${ic('layers', 18)}</button>
+      <button data-a="dup" title="Dupliquer ce mur (Ctrl+D)" aria-label="Dupliquer ce mur">${ic('copy', 18)}</button><button data-a="sheet" title="Fiche du mur : ouvertures, composition" aria-label="Fiche du mur">${ic('layers', 18)}</button>
       <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${modeRow()}<div class="e3d-row e3d-door"><button data-a="del" class="danger" title="Supprimer ce mur (Suppr)">${ic('trash', 16)}Supprimer</button><button data-a="part" title="Supprimer, ouvrir ou détacher une partie du mur">${ic('scissors', 16)}Une partie…</button>${far ? `<button data-a="join" title="Étirer le mur jusqu'au suivant">${ic('link', 16)}Raccorder</button>` : ''}</div>${small ? `<div class="e3d-row e3d-door"><button data-a="tidy" class="go" title="Remplacer les petits murs de ce coin par un coin franc">${ic('sparkles', 17)}Simplifier ce coin</button></div>` : off ? `<div class="e3d-row e3d-door"><button data-a="straight" class="go" title="Remettre le mur d'équerre avec le logement">${ic('compass', 17)}Redresser (${txt('a', wallDims(t).a!)} de travers)</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     this.bar.querySelector('b')!.textContent = `Mur · ${t.roomName}`
     this.bar.querySelector('.e3d-msg')!.textContent = msg ?? (wallMode.alone ? 'Les autres murs gardent leur place.' : 'Les murs voisins suivent, la pièce reste fermée.')
     this.bar.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((x) => (x.onclick = () => this.on.mode(x.dataset.mode === '1')))
     const act: Record<string, () => void> = {
       del: () => this.on.remove(t.id), part: () => this.on.part('start'), join: () => { const r = this.reach(); if (r) this.run((p, x) => connect(p, x, r.e)) },
-      tidy: () => this.on.tidy(t.id),
+      tidy: () => this.on.tidy(t.id), dup: () => this.on.duplicate(t.id),
       straight: () => this.run((p, x) => straighten(p, x)), undo: () => this.on.undo(), redo: () => this.on.redo(),
       sheet: () => this.on.sheet(t.id), ok: () => { if (this.field) this.applyField(); this.on.close() },
     }
@@ -429,6 +431,7 @@ export class Wall3D {
   private key(e: KeyboardEvent) {
     if (!this.t || !this.host.offsetParent || /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return
     if ((e.key === 'Delete' || e.key === 'Backspace') && !this.drag) { e.preventDefault(); e.stopImmediatePropagation(); if (this.part) this.on.partAct('cut'); else this.on.remove(this.t.id); return }
+    if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && !this.drag && !this.part) { e.preventDefault(); e.stopImmediatePropagation(); this.on.duplicate(this.t.id); return }
     if (e.key !== 'Escape') return
     e.preventDefault(); e.stopImmediatePropagation()
     if (this.drag) this.cancel(); else if (this.field) this.closeField(); else if (this.part) this.on.part(null); else this.on.close()

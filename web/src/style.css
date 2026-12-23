@@ -967,3 +967,7 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
   .room-panel { top: auto; bottom: 28px; left: 21px; right: 28px; width: auto; max-height: 42%; }
   .rl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 14px; }
 }
+@media (min-width: 761px) and (max-width: 1000px) {
+  .room-panel { top: auto; bottom: 28px; left: 28px; right: 28px; width: auto; max-height: 42%; }
+  .rl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 14px; }
+}

@@ -68,6 +68,7 @@ export class PlanEditor {
   lastAt: P2 | null = null
   onPart: (v: { s0: number; s1: number } | null, live: boolean) => void = () => {}
   onWallDelete: (id: string) => void = () => {}
+  onWallDuplicate: (id: string) => void = () => {}
   private measure: { a: P2; b: P2 | null } | null = null
   private cursor: P2 | null = null
   private drag: { id: string; dx: number; dz: number; kind: 'eq' | 'furn' | 'photo'; box?: FurnBox } | null = null
@@ -1104,6 +1105,7 @@ export class PlanEditor {
 
   duplicateSelected() {
     const p = this.project()
+    if (p && this.selected && p.rooms.some((r) => r.walls.some((w) => w.id === this.selected))) { this.onWallDuplicate(this.selected); return }
     if (p && this.multi.length) {
       const l = duplicateGroup(p, this.multi)
       if (!l.length) { this.onNotice('Une photo ne se duplique pas.'); return }

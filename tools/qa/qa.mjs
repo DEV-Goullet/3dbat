@@ -262,6 +262,9 @@ for (const s of sizes) {
     if ((await lire()) === r0) problems.push(`${s} : « Supprimer » ne retire pas la partie du mur`)
     await annuler()
     if ((await lire()) !== r0) problems.push(`${s} : annuler ne remet pas la partie du mur`)
+    await fermer(); await ouvrir(); await click('.ws-move'); await calme(); await click('.w3d [data-a="dup"]'); await calme(); await shot('10m2-3d-mur-double')
+    if ((await pg.evaluate(() => window.__v3d.project.rooms.flatMap((r) => r.walls.filter((w) => w.free)).length)) !== 1) problems.push(`${s} : « Dupliquer » n'ajoute pas une copie du mur`)
+    await annuler(); if ((await lire()) !== r0) problems.push(`${s} : annuler ne retire pas la copie du mur`)
     await fermer(); await ouvrir(); await click('[data-add3d="wall"]'); await calme(); await shot('10o-3d-cloison-ajoutee')
     if (!(await pg.$('.w3d [data-a="join"]'))) problems.push(`${s} : pas de bouton « Raccorder » sur une cloison libre`)
     else { await click('.w3d [data-a="join"]'); await wait(600); await shot('10p-3d-cloison-raccordee'); if (await pg.evaluate(() => window.__v3d.project.rooms.some((r) => r.walls.some((w) => w.free)))) console.log(`${s} : la cloison raccordée ne ferme pas la pièce (information)`) }
