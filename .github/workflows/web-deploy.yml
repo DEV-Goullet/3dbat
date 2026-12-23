@@ -3,10 +3,11 @@ name: WebApp (build et mise en ligne)
 on:
   push:
     branches: [main]
-    paths: ["web/**", "tools/qa/**", ".github/workflows/web-deploy.yml", "firebase.json", ".firebaserc", "*.rules"]
+    paths: ["web/**", "tools/qa/**", ".github/workflows/web-deploy.yml", ".github/scripts/ordre-publication.sh", "firebase.json", ".firebaserc", "*.rules"]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -134,9 +135,26 @@ jobs:
           name: captures-controle
           path: tools/qa/shots
 
-  # 3. Mise en ligne : seulement si le contrôle est réussi
-  firebase:
+  # 3. Une version ancienne ne remplace jamais une version plus récente
+  ordre:
     needs: qa
+    runs-on: ubuntu-latest
+    outputs:
+      publier: ${{ steps.ordre.outputs.publier }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ordre
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PUBLIER=$(.github/scripts/ordre-publication.sh)
+          echo "publier=$PUBLIER" >> "$GITHUB_OUTPUT"
+          [ "$PUBLIER" = oui ] || echo "Non publiée : une version plus récente a déjà passé le contrôle" >> "$GITHUB_STEP_SUMMARY"
+
+  # 4. Mise en ligne : seulement si le contrôle est réussi
+  firebase:
+    needs: [qa, ordre]
+    if: needs.ordre.outputs.publier == 'oui'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -181,7 +199,8 @@ jobs:
           echo "Règles Storage publiées" >> "$GITHUB_STEP_SUMMARY"
 
   pages:
-    needs: qa
+    needs: [qa, ordre]
+    if: needs.ordre.outputs.publier == 'oui'
     runs-on: ubuntu-latest
     continue-on-error: true
     environment:
