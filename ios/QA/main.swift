@@ -100,7 +100,7 @@ struct RoomScanView: View {
                     }
                 }
                 .controlSize(.large)
-                .padding(.bottom, 30)
+                .padding(.bottom, coachBelow ? 12 : 30)
                 .padding(.horizontal)
             }
             .upright()
