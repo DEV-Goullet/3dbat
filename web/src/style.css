@@ -902,6 +902,8 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .fh[data-fh="r"] { cursor: alias; }
 .ws-add3d { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .ws-add3d button { flex-direction: column; gap: 4px; min-height: 58px; padding: 6px 2px; font-size: 12px; }
+@media (min-width: 761px) and (max-width: 1500px) { .v3d-bar button { padding: 0 9px; } }
+.ins-more { margin: 10px 0 0; }
 .editing .v3d-badge, .editing .dim-chip.show { display: none; }
 .editing .labels3d * { visibility: hidden !important; }
 @media (max-width: 760px) {

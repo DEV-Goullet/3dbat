@@ -15,6 +15,7 @@ export interface Furn3DHooks {
   close(): void
   remove(id: string): void
   duplicate(id: string): void
+  more(): void
   undo(): void
   redo(): void
   history(): { undo: boolean; redo: boolean }
@@ -120,6 +121,7 @@ export class Furn3D {
       `<button data-a="turn" title="Tourner d'un quart de tour" aria-label="Tourner d'un quart de tour">${ic('rotate', 17)}<span>Tourner</span></button>`,
       `<button data-a="angle" title="Taper l'angle" aria-label="Angle : ${nb(norm(f.rot) / 100)} degrés">${nb(norm(f.rot) / 100)}°</button>`,
       `<button data-a="dup" title="Dupliquer" aria-label="Dupliquer">${ic('copy', 17)}</button>`,
+      `<button data-a="more" title="Choisir d'autres éléments, pour les déplacer ensemble" aria-label="Choisir d'autres éléments">${ic('multi', 17)}</button>`,
     ].join('')
     this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic('sofa', 18)}${scan ? '<b></b>' : `<select class="e3d-kind" aria-label="Type de meuble">${furnOptions(f.type)}</select>`}</span>
       <button data-a="zoom" class="primary" title="Rapprocher la vue pour voir les poignées" aria-label="Zoom">${ic('zoomIn', 18)}<span>Zoom</span></button>
@@ -136,7 +138,7 @@ export class Furn3D {
       floor: () => { f.y = undefined; this.on.commit() },
       turn: () => { applyBox(f, turnFurn(p, boxOf(f))); this.on.commit() },
       angle: () => this.edit('a'),
-      zoom: () => this.focus(true), undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(f.id), del: () => this.on.remove(f.id),
+      zoom: () => this.focus(true), undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(f.id), more: () => this.on.more(), del: () => this.on.remove(f.id),
       ok: () => { if (this.field) this.applyField(); this.on.close() },
     }
     this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = act[x.dataset.a!]))

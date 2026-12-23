@@ -3,7 +3,7 @@ import { eqDef, netDef, connectNetwork, NET_SOURCES } from './types'
 import { ceilingOver, DEF_OUTS, FLOOR_OUT_H, growManifold, isManifold, placeEquipment, plumbGlyph, WALL_OUT_H } from './plumbing'
 import { bounds, snapToWall, dist, makeSurface, type P2 } from './geometry'
 import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
-import { newFurniture, snapFurniture } from './furniture'
+import { furnCorners, newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
 import { addNiche, addOpening, duplicateNear, editTarget, removeElement } from './edit'
@@ -11,6 +11,7 @@ import { OpenDrag, rankHits, SectionDrag, sectionDims, type Hit, type HitKind, t
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
 import { at, nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
+import { duplicateGroup, groupBox, groupKind, GroupMove, inBand, removeGroup, turnGroup } from './group'
 import { addPoint, dragPoint, dragSegment, grab, legs, nearestSeg, removePoint, resetRoute, settle, type Grab } from './route'
 
 export type Tool =
@@ -42,6 +43,10 @@ export class PlanEditor {
   tool: Tool = { kind: 'select' }
   activeLayer: LayerKind | 'archi' = 'archi'
   selected: string | null = null
+  /** plusieurs éléments choisis ensemble ; `selected` est alors vide */
+  multi: string[] = []
+  /** chaque toucher ajoute ou retire un élément (bouton « Plusieurs », pour le doigt) */
+  multiMode = false
   showFurniture = true
   onNotice: (msg: string) => void = () => {}
   showLayer: Record<LayerKind, boolean> = { elec: false, plumb: false }
@@ -75,6 +80,8 @@ export class PlanEditor {
   private slide: { g: OpenDrag | SectionDrag; from: P2 } | null = null
   /** toucher en cours : tant que le doigt ne bouge pas, le relever peut choisir un autre élément au même endroit */
   private tap: { x: number; y: number; next: string | null; again: boolean } | null = null
+  /** toucher ou geste sur un groupe : le déplacer, tracer un cadre, ou déplacer la vue */
+  private press: { x: number; y: number; from: P2; at: P2; kind: 'move' | 'band' | 'pan'; moved: boolean; tap: () => void; add: string | null; g: GroupMove | null; text: string } | null = null
   private lastTap: { x: number; y: number; at: number } | null = null
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
   private touches = new Map<number, { x: number; y: number }>()
@@ -101,6 +108,7 @@ export class PlanEditor {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
       if (e.key === 'Escape' && (this.wall || this.slide)) { this.dropWall(); this.dropSlide(); return }
+      if (e.key === 'Escape' && this.press?.moved) { this.dropPress(); return }
       if (e.key === 'Escape' && this.size) { this.dropSize(); return }
       if (e.key === 'Escape' && this.route) { this.dropRoute(); return }
       if (e.key === 'Escape' && this.vertex !== null) { this.vertex = null; this.onSelect(this.selected); this.render(); return }
@@ -111,7 +119,7 @@ export class PlanEditor {
         if (busy) this.render(); else this.select(null)
       }
       if (e.key === 'Enter') this.finishDraft()
-      if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { e.preventDefault(); if (this.vertex !== null && this.selectedNet()) this.cutVertex(); else this.deleteSelected() }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && (this.selected || this.multi.length)) { e.preventDefault(); if (this.vertex !== null && this.selectedNet()) this.cutVertex(); else this.deleteSelected() }
       if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey) this.rotateSelected(e.shiftKey ? 15 : 90)
       if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.duplicateSelected() }
     })
@@ -145,6 +153,7 @@ export class PlanEditor {
 
   setTool(t: Tool) {
     this.tool = t
+    if (t.kind !== 'select' && (this.multi.length || this.multiMode)) this.select(null)
     this.draft = null
     this.poly = null
     this.secA = null
@@ -205,6 +214,7 @@ export class PlanEditor {
         if (this.drag && !this.dragMoved) this.drag = null
         if (this.size) this.dropSize()
         if (this.wallA && Date.now() - this.lastPolyAt < 400) this.wallA = null
+        this.dropPress()
         this.dropWall()
         this.dropSlide()
         this.tap = null
@@ -333,6 +343,7 @@ export class PlanEditor {
       this.onNichePlaced(id)
       return
     }
+    if (this.downGroup(p, e, w)) return
     // limites de la partie choisie
     const ph = (e.target as Element).closest('[data-ph]')?.getAttribute('data-ph')
     if (ph && this.part) { this.pull = ph === '1' ? 1 : 0; this.svg.setPointerCapture(e.pointerId); return }
@@ -421,6 +432,123 @@ export class PlanEditor {
     return { x: e.clientX, y: e.clientY, next: next === this.selected ? null : next, again }
   }
 
+  // ---- plusieurs éléments à la fois ----
+
+  /** Commence un choix de plusieurs éléments, avec celui qui est déjà choisi. */
+  startMulti() {
+    if (this.tool.kind !== 'select') { this.setTool({ kind: 'select' }); this.onToolDone() }
+    this.setGroup(this.selected ? [this.selected] : this.multi, true)
+  }
+  /** Choisit ces éléments ensemble. Un seul, hors du mode « Plusieurs » : choix ordinaire. */
+  setGroup(ids: string[], mode = this.multiMode) {
+    const p = this.project(), l = p ? [...new Set(ids)].filter((id) => groupKind(p, id)) : []
+    if (!mode && l.length < 2) { this.select(l[0] ?? null); return }
+    this.part = null; this.vertex = null
+    this.selected = null
+    this.multi = l
+    this.multiMode = mode
+    this.onSelect(null)
+    this.render()
+  }
+  /** Ajoute un élément au choix, ou l'en retire. */
+  toggle(id: string | null) {
+    const p = this.project()
+    if (!p || !id) return
+    if (!groupKind(p, id)) {
+      if (!p.rooms.some((r) => r.id === id)) this.onNotice('Les murs, ouvertures et coupes se déplacent un par un.')
+      return
+    }
+    const now = this.multi.length || !this.selected ? this.multi : [this.selected]
+    this.setGroup(now.includes(id) ? now.filter((x) => x !== id) : [...now, id])
+  }
+
+  private downGroup(p: Project, e: PointerEvent, w: P2): boolean {
+    const add = e.shiftKey || e.ctrlKey || e.metaKey, on = this.multi.length > 0 || this.multiMode, el0 = e.target as Element
+    if (!on && (!add || el0.closest('[data-fh],[data-wh],[data-oh],[data-sh],[data-nh],[data-ph]'))) return false
+    const knob = !!el0.closest('[data-gm]'), hits = this.hitsAt(p, e), top = hits.find((h) => groupKind(p, h.id))
+    // Maj sur l'élément déjà choisi seul : le geste ordinaire, sans aimant
+    if (!on && (top ? top.id === this.selected : hits[0]?.id === this.selected && hits[0]?.kind !== 'room')) return false
+    const member = knob || hits.some((h) => this.multi.includes(h.id)), toggles = add || this.multiMode
+    const kind = member || (top && add && !this.multiMode) ? 'move' : toggles ? 'band' : 'pan'
+    const tap = () => {
+      if (knob) return
+      if (toggles) this.toggle(top?.id ?? hits[0]?.id ?? null)
+      else this.select(hits[0]?.id ?? null)
+    }
+    this.press = { x: e.clientX, y: e.clientY, from: w, at: w, kind, moved: false, tap, add: member ? null : top?.id ?? null, g: null, text: '' }
+    if (kind === 'pan') this.pan = { sx: e.clientX, sy: e.clientY, vx: this.vb.x, vy: this.vb.y }
+    this.svg.setPointerCapture(e.pointerId)
+    return true
+  }
+  private movePress(p: Project, e: PointerEvent) {
+    const g = this.press!
+    if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < (e.pointerType === 'mouse' ? 3 : 7)) return
+    const first = !g.moved
+    g.moved = true
+    g.at = this.world(e)
+    if (g.kind === 'pan') return
+    if (g.kind === 'move') {
+      if (first) {
+        if (g.add) this.setGroup([...(this.selected ? [this.selected] : this.multi), g.add])
+        g.g = new GroupMove(p, this.selected ? [this.selected] : this.multi)
+      }
+      const r = g.g!.move(g.at.x - g.from.x, g.at.z - g.from.z, e.shiftKey ? 0 : Math.min(0.06, 9 * this.px()))
+      g.text = [`Déplacé de ${fm(Math.hypot(r.by.x, r.by.z))} m`, r.note].filter(Boolean).join(' · ')
+      this.onDrag()
+    }
+    this.render()
+  }
+  private upPress(e: PointerEvent) {
+    const g = this.press!, p = this.project()
+    if (e.type === 'pointercancel') { this.dropPress(); return }
+    this.press = null
+    this.pan = null
+    if (!g.moved) { g.tap(); return }
+    if (g.kind === 'move') { this.changed(); this.onSelect(this.selected) }
+    else if (g.kind === 'band' && p) {
+      const l = this.activeLayer
+      const got = inBand(p, g.from, g.at, (k) => this.showLayer[k] && (l === 'archi' || l === k), this.showFurniture && l === 'archi')
+      this.setGroup([...(this.selected ? [this.selected] : this.multi), ...got])
+    }
+  }
+  private dropPress() {
+    const g = this.press
+    this.press = null
+    if (!g) return
+    this.pan = null
+    g.g?.reset()
+    this.render()
+    if (g.g) this.onDrag()
+  }
+
+  /** Éléments choisis ensemble : leur contour, le cadre du groupe et la croix qui le déplace. */
+  private drawGroup(p: Project) {
+    const px = this.px(), touch = matchMedia('(pointer: coarse)').matches, on = new Set(this.multi)
+    const g = el('g', { class: 'group-sel' }, this.svg), off = { 'pointer-events': 'none' }
+    if (on.size) {
+      for (const f of p.furniture ?? []) if (on.has(f.id) && this.showFurniture) el('polygon', { ...off, points: furnCorners(f).map((q) => `${q.x},${q.z}`).join(' '), fill: SEL_COLOR, 'fill-opacity': 0.22, stroke: SEL_COLOR, 'stroke-width': 2.2 * px, 'stroke-linejoin': 'round' }, g)
+      for (const q of p.photos ?? []) if (on.has(q.id)) el('circle', { ...off, cx: q.x, cy: q.z, r: 7 * px, fill: SEL_COLOR, 'fill-opacity': 0.35, stroke: SEL_COLOR, 'stroke-width': 2 * px }, g)
+      const b = groupBox(p, this.multi)
+      if (b) {
+        const m = 12 * px, x = b.x0 - m, y = b.z0 - m, w = b.x1 - b.x0 + 2 * m, h = b.z1 - b.z0 + 2 * m
+        el('rect', { ...off, x, y, width: w, height: h, rx: 6 * px, fill: 'none', stroke: '#B4622B', 'stroke-width': 1.5 * px, 'stroke-dasharray': `${6 * px} ${4 * px}` }, g)
+        // la croix se tient au-dessus du cadre, sinon dessous, toujours dans la vue
+        const R = 12 * px, gap = (touch ? 26 : 20) * px, lim = (v: number, a: number, z: number) => Math.max(a, Math.min(z, v))
+        // assez bas pour que le message du geste reste sous la barre d'outils
+        const roof = this.vb.y + (touch ? 132 : 112) * px, up = y - gap > roof, q = { x: lim(x + w / 2, this.vb.x + 2 * R, this.vb.x + this.vb.w - 2 * R), z: lim(up ? y - gap : y + h + gap, roof, this.vb.y + this.vb.h - 3 * R) }
+        const k = el('g', { 'data-gm': 1, transform: `translate(${q.x} ${q.z})`, class: 'wh' }, g), c = (n: number) => n * px
+        el('title', {}, k).textContent = 'Déplacer tout le groupe'
+        el('circle', { r: (touch ? 24 : 16) * px, fill: 'transparent' }, k)
+        el('circle', { r: R, fill: '#B4622B', stroke: '#fff', 'stroke-width': 2 * px }, k)
+        const arm = [0, 90, 180, 270].map((a) => { const t = (a * Math.PI) / 180, P = (s: number, o: number) => `${c(s * Math.cos(t) - o * Math.sin(t))} ${c(s * Math.sin(t) + o * Math.cos(t))}`; return `M 0 0 L ${P(6.5, 0)} M ${P(4.3, -2.2)} L ${P(6.5, 0)} L ${P(4.3, 2.2)}` }).join(' ')
+        el('path', { d: arm, fill: 'none', stroke: '#fff', 'stroke-width': 1.7 * px, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, k)
+        if (this.press?.text) this.pill(el('g', off, g), q, this.press.text, false)
+      }
+    } else if (this.press?.kind === 'move' && this.press.text) this.pill(el('g', off, g), this.press.at, this.press.text, false)
+    const d = this.press
+    if (d?.kind === 'band' && d.moved) el('rect', { ...off, x: Math.min(d.from.x, d.at.x), y: Math.min(d.from.z, d.at.z), width: Math.abs(d.at.x - d.from.x), height: Math.abs(d.at.z - d.from.z), fill: '#1D8494', 'fill-opacity': 0.12, stroke: '#1D8494', 'stroke-width': 1.5 * px, 'stroke-dasharray': `${5 * px} ${3 * px}` }, g)
+  }
+
   private startSlide(p: Project, id: string, w: P2, oh: OpenHandle = 'move', sh: SecHandle = 'm') {
     const s = p.sections?.find((x) => x.id === id), g = s ? new SectionDrag(p, s, sh, w) : OpenDrag.start(p, id, oh, w)
     this.slide = g && { g, from: w }
@@ -449,6 +577,7 @@ export class PlanEditor {
       this.render()
       return
     }
+    if (this.press) { this.movePress(p, e); if (this.press.kind !== 'pan') return }
     if (this.pan) {
       if (this.tap && Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) > 7) this.tap = null
       const k = this.vb.w / this.svg.clientWidth
@@ -507,6 +636,7 @@ export class PlanEditor {
       this.drag = null; this.pan = null
       return
     }
+    if (this.press) { this.upPress(e); return }
     if (this.pull !== null) { this.pull = null; this.onPart(this.part, false); return }
     const tap = this.tap
     this.tap = null
@@ -926,6 +1056,8 @@ export class PlanEditor {
 
   select(id: string | null) {
     if (id !== this.selected) { this.part = null; this.vertex = null }
+    this.multi = []
+    this.multiMode = false
     this.selected = id
     this.onSelect(id)
     this.render()
@@ -945,7 +1077,11 @@ export class PlanEditor {
   }
 
   rotateSelected(deg: number) {
-    const f = this.selectedFurniture()
+    const f = this.selectedFurniture(), p = this.project()
+    if (p && this.multi.length) {
+      if (turnGroup(p, this.multi, deg)) this.changed(); else this.onNotice('Seuls des meubles peuvent tourner ensemble.')
+      return
+    }
     if (!f) return
     f.rot = ((f.rot + deg) % 360 + 360) % 360
     this.changed()
@@ -953,6 +1089,13 @@ export class PlanEditor {
 
   duplicateSelected() {
     const p = this.project()
+    if (p && this.multi.length) {
+      const l = duplicateGroup(p, this.multi)
+      if (!l.length) { this.onNotice('Une photo ne se duplique pas.'); return }
+      this.setGroup(l)
+      this.changed()
+      return
+    }
     const f = this.selectedFurniture()
     if (p && !f && this.selected && editTarget(p, this.selected)) {
       const c = duplicateNear(p, this.selected)
@@ -971,6 +1114,12 @@ export class PlanEditor {
 
   deleteSelected() {
     const p = this.project()
+    if (p && this.multi.length) {
+      removeGroup(p, this.multi)
+      this.select(null)
+      this.changed()
+      return
+    }
     if (!p || !this.selected) return
     const id = this.selected
     if (p.rooms.some((r) => r.walls.some((w) => w.id === id))) { this.onWallDelete(id); return }
@@ -978,13 +1127,9 @@ export class PlanEditor {
       if (!confirm('Supprimer cette pièce et ses murs ?')) return
       p.rooms = p.rooms.filter((r) => r.id !== id)
     }
-    p.equipments = (p.equipments ?? []).filter((e) => e.id !== id)
-    p.networks = (p.networks ?? []).filter((n) => n.id !== id)
-    p.furniture = (p.furniture ?? []).filter((f) => f.id !== id)
+    removeGroup(p, [id])
     p.sections = (p.sections ?? []).filter((s) => s.id !== id)
-    if (p.photos) p.photos = p.photos.filter((x) => x.id !== id)
     removeElement(p, id)
-    for (const n of p.networks) for (const pt of n.points) if (pt.eq === id) delete pt.eq
     this.select(null)
     this.changed()
   }
@@ -1067,7 +1212,7 @@ export class PlanEditor {
       const def = netDef(n.type)
       const pts = [...n.points]
       if (draft && this.cursor) pts.push(this.cursor)
-      const sel = n.id === this.selected
+      const sel = n.id === this.selected || this.multi.includes(n.id)
       if (!layerShown(n.layer) && !draft) return
       const g2 = el('g', { 'data-id': n.id, opacity: layerOpacity(n.layer), class: 'net' }, this.svg)
       el('polyline', { points: pts.map((q) => `${q.x},${q.z}`).join(' '), fill: 'none', stroke: 'transparent', 'stroke-width': fs * 1.2 }, g2)
@@ -1086,14 +1231,15 @@ export class PlanEditor {
       if (!layerShown(e.layer)) continue
       const isSrc = Object.values(NET_SOURCES).some((s) => s.types.includes(e.type))
       const r = isSrc ? sr * 1.35 : sr
+      const on = e.id === this.selected || this.multi.includes(e.id)
       const g2 = el('g', { 'data-id': e.id, transform: `translate(${e.x} ${e.z})`, opacity: layerOpacity(e.layer), class: 'eq' }, this.svg)
-      if (e.id === this.selected) el('circle', { r: r * 1.75, fill: selColorOf(e.layer), 'fill-opacity': 0.35, stroke: selColorOf(e.layer), 'stroke-width': r * 0.25 }, g2)
-      const glyph = plumbGlyph(p, e, r, { sw: r * (e.id === this.selected ? 0.4 : 0.2), fill: '#fff' })
+      if (on) el('circle', { r: r * 1.75, fill: selColorOf(e.layer), 'fill-opacity': 0.35, stroke: selColorOf(e.layer), 'stroke-width': r * 0.25 }, g2)
+      const glyph = plumbGlyph(p, e, r, { sw: r * (on ? 0.4 : 0.2), fill: '#fff' })
       if (glyph) { const gg = el('g', {}, g2); gg.innerHTML = glyph; continue }
       const shape = e.layer === 'elec'
         ? el('circle', { r, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
         : el('rect', { x: -r, y: -r, width: 2 * r, height: 2 * r, rx: r * 0.3, fill: isSrc ? (def?.color ?? '#000') + '26' : '#fff', stroke: def?.color ?? '#000', 'stroke-width': r * 0.2 }, g2)
-      if (e.id === this.selected) shape.setAttribute('stroke-width', String(r * 0.45))
+      if (on) shape.setAttribute('stroke-width', String(r * 0.45))
       const sym = def?.symbol ?? '?'
       const t = el('text', { 'font-size': r * (sym.length > 2 ? 0.62 : sym.length > 1 ? 0.85 : 1.05), 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: def?.color ?? '#000', 'font-weight': 700 }, g2)
       t.textContent = def?.symbol ?? '?'
@@ -1112,6 +1258,7 @@ export class PlanEditor {
     this.drawSlideHandles(p)
     this.drawFurnHandles()
     this.drawRouteHandles()
+    if (this.multi.length || this.press) this.drawGroup(p)
     // Échelle graphique
     const step = this.vb.w > 30 ? 5 : this.vb.w > 12 ? 2 : 1
     const sx = this.vb.x + this.vb.w * 0.04, sy = this.vb.y + this.vb.h * 0.95
