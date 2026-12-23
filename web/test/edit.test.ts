@@ -5,7 +5,8 @@ import type { Project, Room } from '../src/types'
 import { makeSurface, endpoints } from '../src/geometry'
 import { wallPieces } from '../src/arch'
 import { roomMetrics } from '../src/metres'
-import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicate, editTarget, handlesOf, openingTwins, removeElement, setDim, setKind, surfaceOf, type Handle } from '../src/edit'
+import { OpenDrag, rankHits, SectionDrag, sectionDims, setSection, sideNames, type Hit } from '../src/planedit'
+import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicate, duplicateNear, editTarget, handlesOf, moveToWall, openingTwins, removeElement, setDim, setKind, surfaceOf, type Handle } from '../src/edit'
 
 const near = (a: number, b: number, tol = 1e-6, m = '') => assert.ok(Math.abs(a - b) <= tol, `${m} ${a} au lieu de ${b}`)
 type XZ = [number, number]
@@ -136,4 +137,92 @@ test('2 000 gestes au hasard : jamais hors du mur ni sur une voisine', () => {
     const n = shown(p, t.id).rect
     for (const k of ['s0', 's1', 'y0', 'y1', 'd'] as const) near(n[k], r[k], 1e-5, `geste ${i} ${t.name} ${k}`)
   }
+})
+
+// ---------- Gestes du plan ----------
+
+for (const deg of [0, 33, 180]) {
+  const T = (deg * Math.PI) / 180, R = (x: number, z: number) => ({ x: x * Math.cos(T) - z * Math.sin(T), z: x * Math.sin(T) + z * Math.cos(T) })
+  test(`plan : glisser une fenêtre le long du mur puis vers un autre, logement tourné de ${deg}°`, () => {
+    const p = flat(deg), before = JSON.stringify(p.rooms), d = OpenDrag.start(p, 'f1', 'move', R(1, 0))!
+    d.move(R(1.3, 0.05), 0.005)
+    near(shown(p, 'f1').rect.s1 - shown(p, 'f1').rect.s0, 1, 1e-6, 'largeur gardée')
+    near(dimsOf(shown(p, 'f1'), shown(p, 'f1').rect).l, 0.8, 1e-6, 'suivi du pointeur')
+    // arrêtée par sa voisine
+    d.move(R(3, 0.05), 0.005)
+    assert.ok(d.stop && /fenêtre/.test(d.text), d.text)
+    // vers le mur d'en face, puis abandon
+    d.move(R(1.5, 2.95), 0.005)
+    assert.equal(surfaceOf(p, 'f1')!.parentId, 'A2')
+    near(surfaceOf(p, 'f1')!.width, 1, 1e-6); near(shown(p, 'f1').rect.y0, 0.9, 1e-6, 'allège gardée')
+    d.move(R(2, 2.95), 0.005)
+    const c = surfaceOf(p, 'f1')!.transform; near(c[12], R(2, 3).x, 1e-6); near(c[14], R(2, 3).z, 1e-6)
+    // retour sur son mur d'origine
+    d.move(R(1, 0.02), 0.005)
+    assert.equal(p.rooms.flatMap((r) => r.windows).length, 2)
+    near(surfaceOf(p, 'f1')!.transform[12], R(1, 0).x, 1e-6)
+    d.reset()
+    assert.equal(JSON.stringify(p.rooms), before)
+  })
+}
+test('plan : une porte commune portée ailleurs quitte les deux pièces', () => {
+  const p = flat()
+  assert.ok(moveToWall(p, 'pA', 'A2', 1.5))
+  assert.deepEqual(p.rooms.map((r) => r.doors.length), [1, 0])
+  near(surfaceOf(p, 'pA')!.width, 0.8, 1e-6)
+  assert.equal(wallPieces(p).flatMap((pc) => pc.segs.filter((g) => g.kind === 'door')).length, 1)
+  // un mur trop court ne change rien
+  const q = flat(), s = JSON.stringify(q.rooms)
+  surfaceOf(q, 'f1')!.width = 1
+  assert.equal(moveToWall(q, 'f1', 'rien', 1), false)
+  assert.equal(JSON.stringify(q.rooms), s)
+})
+test('plan : une niche change de mur et garde ses mesures', () => {
+  const p = flat(), id = addNiche(p, 'A3', 1.5)!, d = OpenDrag.start(p, id, 'move', { x: 0, z: 1.5 })!
+  d.move({ x: 2, z: 2.95 }, 0.005)
+  const n = p.niches!.find((x) => x.id === id)!
+  assert.equal(n.wallId, 'A2'); near(n.w, 0.6, 1e-6); near(n.h, 0.4, 1e-6)
+  d.reset()
+  assert.equal(p.niches!.find((x) => x.id === id)!.wallId, 'A3')
+})
+test('niche : les mesures tapées restent dans le mur', () => {
+  const p = flat(), id = addNiche(p, 'A2', 2)!
+  for (const [k, v] of [['w', 7], ['h', 5], ['b', 9], ['d', 3], ['l', 50]] as const) { const t = shown(p, id), r = setDim(t, k, v); assert.ok(r.limit, k); applyRect(p, t, r.rect) }
+  const t = shown(p, id)
+  assert.ok(t.rect.s0 >= -1e-6 && t.rect.s1 <= 4 + 1e-6 && t.rect.y0 >= 0 && t.rect.y1 <= 2.5 + 1e-6 && t.rect.d < 0.2, JSON.stringify(t.rect))
+})
+test('plan : côtés nommés comme on les voit', () => {
+  assert.deepEqual([sideNames({ x: 1, z: 0 }), sideNames({ x: -1, z: 0.2 }), sideNames({ x: 0, z: 1 })], [{ l: 'À gauche', r: 'À droite' }, { l: 'À droite', r: 'À gauche' }, { l: 'En haut', r: 'En bas' }])
+})
+test('ligne de coupe : position, longueur, angle, et sens du regard gardé', () => {
+  const p = flat(), s = { id: 's', name: 'A', a: { x: 9, z: 1.5 }, b: { x: -1, z: 1.5 } }, d0 = sectionDims(p, s)
+  near(d0.L, 10); near(d0.angle, 0, 1e-6)
+  assert.equal(setSection(p, s, 'pos', d0.pos + 0.5), null)
+  near(s.a.z, 2, 1e-9); near(s.b.z, 2, 1e-9)
+  assert.ok(setSection(p, s, 'pos', 50)); assert.ok(s.a.z < 3.5)
+  setSection(p, s, 'len', 6); near(sectionDims(p, s).L, 6); assert.ok(s.a.x > s.b.x)
+  setSection(p, s, 'angle', 30); near(sectionDims(p, s).angle, 30, 1e-6); assert.ok(s.a.x > s.b.x, 'même sens')
+  setSection(p, s, 'angle', 0)
+  const g = new SectionDrag(p, s, 'm', { x: 4, z: 0 }), z = s.a.z
+  g.move({ x: 7, z: -1 }); near(s.a.z, z - 1, 0.006); g.reset(); near(s.a.z, z, 1e-9)
+  // un bout tiré presque droit s'accroche à l'axe du logement
+  const e = new SectionDrag(p, s, 'a', { ...s.a }); e.move({ x: s.a.x + 1, z: s.a.z + 0.1 })
+  near(sectionDims(p, s).angle, 0, 1e-6); near(sectionDims(p, s).L, 7, 0.02)
+})
+test('élément touché : le petit d’abord au doigt, le dessous ensuite', () => {
+  const h = (id: string, kind: Hit['kind'], d = 0, small = false): Hit => ({ id, kind, d, small }), ids = (l: Hit[], t = true) => rankHits(l, t).map((x) => x.id).join()
+  assert.equal(ids([h('coupe', 'secmark'), h('mur', 'wall'), h('p', 'room')]), 'mur,coupe,p')
+  assert.equal(ids([h('p', 'room'), h('mur', 'wall', 6), h('f', 'op', 9)]), 'f,mur,p')
+  assert.equal(ids([h('p', 'room'), h('f', 'op', 9)], false), 'p')
+  assert.equal(ids([h('plan', 'furn'), h('évier', 'furn'), h('p', 'room')]), 'plan,évier,p')
+  assert.equal(ids([h('table', 'furn', 0, true), h('mur', 'wall', 3)]), 'table')
+  assert.equal(ids([h('lit', 'furn'), h('mur', 'wall', 3)]), 'mur,lit')
+})
+test('dupliquer sur un mur plein : la copie va sur un mur proche, l’original ne bouge pas', () => {
+  const p = flat()
+  applyRect(p, shown(p, 'pA'), setDim(shown(p, 'pA'), 'w', 1.6).rect)
+  const o = JSON.stringify(surfaceOf(p, 'pA')), c = duplicateNear(p, 'pA')!
+  assert.ok(c.elsewhere)
+  assert.equal(JSON.stringify(surfaceOf(p, 'pA')), o); assert.ok(surfaceOf(p, 'pB'))
+  near(surfaceOf(p, c.id)!.width, 1.6, 1e-6); assert.ok(p.rooms[0].doors.some((d) => d.id === c.id), 'même pièce')
 })

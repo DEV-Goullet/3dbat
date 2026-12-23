@@ -6,11 +6,12 @@ import { planSvg, planBox, sectionMarkSvg, dimSvg, fm } from './drawing'
 import { newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
-import { addNiche, addOpening, removeElement } from './edit'
+import { addNiche, addOpening, duplicateNear, editTarget, removeElement } from './edit'
+import { OpenDrag, rankHits, SectionDrag, sectionDims, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
+import { at, nearestWall, wallFrames, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
 import { addPoint, dragPoint, dragSegment, grab, legs, nearestSeg, removePoint, resetRoute, settle, type Grab } from './route'
-import { nearestWall, wallFrames, wallPieces, floorLevel, SEL_COLOR, settingsOf, selColorOf } from './arch'
 
 export type Tool =
   | { kind: 'select' }
@@ -70,6 +71,11 @@ export class PlanEditor {
   private size: { h: FurnKnob; from: P2; box: FurnBox; text: string; stop: boolean; moved: boolean } | null = null
   /** mur en cours de déplacement, d'allongement ou de rotation */
   private wall: { t: WallTarget; h: WallHandle; from: P2; text: string; stop: boolean; moved: boolean } | null = null
+  /** ouverture, niche ou ligne de coupe en cours de déplacement */
+  private slide: { g: OpenDrag | SectionDrag; from: P2 } | null = null
+  /** toucher en cours : tant que le doigt ne bouge pas, le relever peut choisir un autre élément au même endroit */
+  private tap: { x: number; y: number; next: string | null; again: boolean } | null = null
+  private lastTap: { x: number; y: number; at: number } | null = null
   private pan: { sx: number; sy: number; vx: number; vy: number } | null = null
   private touches = new Map<number, { x: number; y: number }>()
   private pinch: { d: number; wx: number; wz: number; w: number } | null = null
@@ -94,7 +100,7 @@ export class PlanEditor {
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
       if (!this.host.offsetParent) return
-      if (e.key === 'Escape' && this.wall) { this.dropWall(); return }
+      if (e.key === 'Escape' && (this.wall || this.slide)) { this.dropWall(); this.dropSlide(); return }
       if (e.key === 'Escape' && this.size) { this.dropSize(); return }
       if (e.key === 'Escape' && this.route) { this.dropRoute(); return }
       if (e.key === 'Escape' && this.vertex !== null) { this.vertex = null; this.onSelect(this.selected); this.render(); return }
@@ -200,6 +206,8 @@ export class PlanEditor {
         if (this.size) this.dropSize()
         if (this.wallA && Date.now() - this.lastPolyAt < 400) this.wallA = null
         this.dropWall()
+        this.dropSlide()
+        this.tap = null
         this.dropRoute()
         this.pull = null
         this.pan = null
@@ -338,6 +346,14 @@ export class PlanEditor {
       this.svg.setPointerCapture(e.pointerId)
       return
     }
+    // poignées d'une ouverture ou d'une ligne de coupe
+    const oh = (e.target as Element).closest('[data-oh]')?.getAttribute('data-oh') as OpenHandle | undefined
+    const sh = (e.target as Element).closest('[data-sh]')?.getAttribute('data-sh') as SecHandle | undefined
+    if (this.selected && (oh || sh) && this.startSlide(p, this.selected, w, oh, sh)) {
+      this.tap = oh === 'move' || sh === 'm' ? this.tapAt(e, this.hitsAt(p, e)) : null
+      this.svg.setPointerCapture(e.pointerId)
+      return
+    }
     // poignées du meuble choisi
     const fh = (e.target as Element).closest('[data-fh]')?.getAttribute('data-fh') as FurnKnob | undefined, fs = fh && this.selectedFurniture()
     if (fh && fs) {
@@ -346,38 +362,77 @@ export class PlanEditor {
       return
     }
     // sélection / déplacement
-    const target = (e.target as Element).closest('[data-id]')
-    if (target) {
-      const id = this.wallUnder(p, target, w, e.pointerType === 'mouse') ?? target.getAttribute('data-id')!
+    const hits = this.hitsAt(p, e), held = hits.find((h) => h.id === this.selected && h.kind !== 'room' && h.kind !== 'wall')
+    const tap = (this.tap = this.tapAt(e, hits)), wait = !!held || tap.again
+    if (!wait || held?.kind === 'photo') tap.next = null
+    // l'élément déjà choisi se glisse même si un autre le recouvre ; relever sans bouger choisit celui du dessus
+    const hit = held ?? hits[0]
+    if (!hit) this.select(null)
+    else {
+      const id = hit.id
       const eq = p.equipments?.find((x) => x.id === id)
       const fu = p.furniture?.find((x) => x.id === id)
       const ph = p.photos?.find((x) => x.id === id)
-      this.select(id)
-      if (eq || fu || ph) {
+      if (!tap.next) this.select(id)
+      if (tap.next && !held) { /* le toucher choisira l'élément suivant ; glisser déplace la vue */ } else if (eq || fu || ph) {
         const o = (eq ?? fu ?? ph)!
         this.drag = { id, dx: o.x - w.x, dz: o.z - w.z, kind: eq ? 'eq' : fu ? 'furn' : 'photo', box: fu && boxOf(fu) }
         this.dragMoved = false
         this.svg.setPointerCapture(e.pointerId)
         return
       }
-      if (!target.classList.contains('room') || id !== target.getAttribute('data-id')) return
-    } else this.select(null)
+      else if (hit.kind !== 'room') { this.startSlide(p, id, w); this.svg.setPointerCapture(e.pointerId); return }
+    }
     this.pan = { sx: e.clientX, sy: e.clientY, vx: this.vb.x, vy: this.vb.y }
     this.svg.setPointerCapture(e.pointerId)
   }
 
-  /** Mur visé quand un trait de coupe, un meuble ou un sol passe dessus ou juste à côté. */
-  private wallUnder(p: Project, target: Element, q: P2, mouse: boolean): string | null {
-    const cut = target.classList.contains('secmark')
-    if (this.activeLayer !== 'archi' || (target.classList.contains('furn') && target.getAttribute('data-id') === this.selected) || (!cut && !target.matches('.furn, .room'))) return null
-    const tol = (mouse ? 0 : cut ? 9 : 4) * (this.vb.w / Math.max(1, this.svg.clientWidth))
-    let best: string | null = null, bd = tol
-    for (const k of wallPieces(p)) {
-      const s = (q.x - k.a.x) * k.u.x + (q.z - k.a.z) * k.u.z, n = (q.x - k.a.x) * k.n.x + (q.z - k.a.z) * k.n.z
-      const d = Math.max(k.s0 - s, s - k.s1, k.off0 - n, n - k.off1, 0)
-      if (d <= bd) { bd = d; best = k.wallId }
+  /** Éléments sous le doigt, puis autour de lui, dans l'ordre où ils seront proposés. */
+  private hitsAt(p: Project, e: PointerEvent): Hit[] {
+    const touch = e.pointerType !== 'mouse', px = this.vb.w / Math.max(1, this.svg.clientWidth), seen = new Map<string, Hit>()
+    const look = (x: number, y: number, d: number) => {
+      for (const n of document.elementsFromPoint(x, y)) {
+        const g = this.svg.contains(n) ? n.closest('[data-id]') : null, id = g?.getAttribute('data-id')
+        if (!g || !id || seen.has(id)) continue
+        const kind = (['op', 'niche', 'eq', 'net', 'wall', 'furn', 'secmark', 'room'] as HitKind[]).find((k) => g.classList.contains(k)) ?? 'photo'
+        const f = kind === 'furn' ? p.furniture?.find((q) => q.id === id) : undefined
+        seen.set(id, { id, kind, d, small: !!f && Math.min(f.w, f.d) < 28 * px })
+      }
     }
-    return best
+    look(e.clientX, e.clientY, 0)
+    // un meuble haut n'est dessiné que par son contour : il compte aussi quand on touche l'intérieur
+    const m = this.world(e)
+    if (this.showFurniture && this.activeLayer === 'archi') for (const f of p.furniture ?? []) {
+      const c = Math.cos((f.rot * Math.PI) / 180), s = Math.sin((f.rot * Math.PI) / 180), x = m.x - f.x, z = m.z - f.z
+      if (!seen.has(f.id) && Math.abs(x * c + z * s) < f.w / 2 && Math.abs(z * c - x * s) < f.d / 2) seen.set(f.id, { id: f.id, kind: 'furn', d: 0, small: Math.min(f.w, f.d) < 28 * px })
+    }
+    for (const d of touch ? [3, 6, 9, 12, 14] : [2, 4]) for (let k = 0; k < 12; k++) look(e.clientX + d * Math.cos((k * Math.PI) / 6), e.clientY + d * Math.sin((k * Math.PI) / 6), d)
+    // deux appareillages côte à côte : celui dont le centre est le plus proche
+    const gap = (h: Hit) => { const q = p.equipments?.find((x) => x.id === h.id); return q ? dist(q, m) : 0 }
+    const l = rankHits([...seen.values()], touch), eqs = l.filter((h) => h.kind === 'eq').sort((a, b) => gap(a) - gap(b))
+    return l.map((h) => (h.kind === 'eq' ? eqs.shift()! : h))
+  }
+
+  /** Retoucher au même endroit passe à l'élément suivant, comme dans la 3D. */
+  private tapAt(e: PointerEvent, hits: Hit[]) {
+    const i = hits.findIndex((h) => h.id === this.selected), t = this.lastTap, r = e.pointerType === 'mouse' ? 5 : 14
+    const again = !!t && Math.hypot(t.x - e.clientX, t.y - e.clientY) < r && Date.now() - t.at > 250
+    const next = i < 0 ? null : again ? hits[(i + 1) % hits.length].id : hits[0].id
+    return { x: e.clientX, y: e.clientY, next: next === this.selected ? null : next, again }
+  }
+
+  private startSlide(p: Project, id: string, w: P2, oh: OpenHandle = 'move', sh: SecHandle = 'm') {
+    const s = p.sections?.find((x) => x.id === id), g = s ? new SectionDrag(p, s, sh, w) : OpenDrag.start(p, id, oh, w)
+    this.slide = g && { g, from: w }
+    return !!g
+  }
+  private dropSlide() {
+    const g = this.slide?.g
+    this.slide = null
+    if (!g?.moved) return
+    g.reset()
+    this.render()
+    this.onDrag()
   }
 
   private move(e: PointerEvent) {
@@ -395,12 +450,16 @@ export class PlanEditor {
       return
     }
     if (this.pan) {
+      if (this.tap && Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) > 7) this.tap = null
       const k = this.vb.w / this.svg.clientWidth
       this.vb.x = this.pan.vx - (e.clientX - this.pan.sx) * k
       this.vb.y = this.pan.vy - (e.clientY - this.pan.sy) * k
       this.applyViewBox()
       return
     }
+    // un doigt qui tremble ne déplace rien
+    if (this.tap && Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) > (e.pointerType === 'mouse' ? 3 : 7)) this.tap = null
+    if (this.tap && (this.drag || this.slide)) return
     const w = this.world(e)
     if (this.pull !== null && this.part && this.selected) {
       const f = wallFrames(p).find((x) => x.w.id === this.selected)
@@ -413,6 +472,7 @@ export class PlanEditor {
     }
     if (this.tool.kind === 'wall') { this.wallCur = snapWallPoint(p, w, this.wallA, this.snapTol()); this.render(); return }
     if (this.wall) { this.moveWall(p, w); return }
+    if (this.slide) { this.slide.g.move(w, this.vb.w / Math.max(1, this.svg.clientWidth)); this.render(); this.onDrag(); return }
     if (this.size) { this.sizeFurn(p, w, e.shiftKey); return }
     if (this.route) { this.moveRoute(p, w, e); return }
     if (this.drag) {
@@ -448,6 +508,16 @@ export class PlanEditor {
       return
     }
     if (this.pull !== null) { this.pull = null; this.onPart(this.part, false); return }
+    const tap = this.tap
+    this.tap = null
+    if (tap) this.lastTap = e.type === 'pointerup' ? { x: e.clientX, y: e.clientY, at: Date.now() } : null
+    if (this.slide) {
+      const { moved } = this.slide.g
+      if (moved && e.type === 'pointercancel') { this.dropSlide(); return }
+      this.slide = null
+      if (moved) { this.changed(); this.onSelect(this.selected); return }
+    }
+    if (tap?.next && e.type === 'pointerup' && !this.wall) { this.drag = null; this.pan = null; this.select(tap.next); return }
     if (this.wall) {
       const { moved } = this.wall
       this.wall = null
@@ -473,6 +543,64 @@ export class PlanEditor {
     this.setTool({ kind: 'select' })
     this.onToolDone()
     this.select(id)
+  }
+
+  /** Pastille de texte au-dessus d'un geste, gardée dans la vue. */
+  private pill(g: Element, q: P2, text: string, stop: boolean) {
+    const px = this.vb.w / Math.max(1, this.host.clientWidth), s = Math.min(13 * px, (this.vb.w - 16 * px) / (text.length * 0.56 + 3.4)), w = text.length * s * 0.56 + s * 1.4
+    const x = Math.max(this.vb.x + w / 2 + s, Math.min(this.vb.x + this.vb.w - w / 2 - s, q.x)), y = q.z - (matchMedia('(pointer: coarse)').matches ? 58 : 38) * px
+    el('rect', { x: x - w / 2, y: y - s, width: w, height: s * 2, rx: s * 0.6, fill: stop ? '#B3372B' : '#0B2A30' }, g)
+    el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g).textContent = text
+  }
+
+  /** Poignées de l'ouverture, de la niche ou de la ligne de coupe choisie : la croix la déplace, les carrés règlent ses bouts. */
+  private drawSlideHandles(p: Project) {
+    if (this.tool.kind !== 'select' || this.activeLayer !== 'archi' || !this.selected) return
+    const s = p.sections?.find((x) => x.id === this.selected), t = s ? null : editTarget(p, this.selected)
+    if (!s && !t) return
+    const px = this.vb.w / Math.max(1, this.host.clientWidth), touch = matchMedia('(pointer: coarse)').matches, R = 10 * px
+    const g = el('g', { class: 'slide-handles' }, this.svg)
+    const knob = (attr: string, h: string, q: P2, u: P2, label: string, main: boolean) => {
+      const k = el('g', { [attr]: h, transform: `translate(${q.x} ${q.z}) rotate(${(Math.atan2(u.z, u.x) * 180) / Math.PI})`, class: 'wh' }, g)
+      el('title', {}, k).textContent = label
+      el('circle', { r: (touch ? 20 : 14) * px, fill: 'transparent' }, k)
+      if (main) el('circle', { r: R, fill: '#B4622B', stroke: '#fff', 'stroke-width': 2 * px }, k)
+      else el('rect', { x: -R * 0.8, y: -R * 0.8, width: R * 1.6, height: R * 1.6, rx: R * 0.35, fill: '#fff', stroke: '#1D8494', 'stroke-width': 2 * px }, k)
+      const a = 5 * px, b = 2.6 * px
+      el('path', { d: `M ${-a} 0 H ${a} M ${-a + b} ${-b} L ${-a} 0 L ${-a + b} ${b} M ${a - b} ${-b} L ${a} 0 L ${a - b} ${b}`, fill: 'none', stroke: main ? '#fff' : '#1D8494', 'stroke-width': 1.9 * px, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, k)
+    }
+    let c: P2
+    if (t) {
+      const { pc, rect: r } = t, o = (pc.off0 + pc.off1) / 2, gap = 22 * px
+      c = at(pc, (r.s0 + r.s1) / 2, o)
+      knob('data-oh', 's0', at(pc, r.s0 - gap, o), pc.u, 'Tirer ce bord', false)
+      knob('data-oh', 's1', at(pc, r.s1 + gap, o), pc.u, 'Tirer ce bord', false)
+      knob('data-oh', 'move', c, pc.u, 'Déplacer le long du mur, ou vers un autre mur', true)
+    } else {
+      const d = sectionDims(p, s!), [k0, k1] = this.visible(s!.a, d.u, d.L, 24 * px), q = (k: number) => ({ x: s!.a.x + d.u.x * k, z: s!.a.z + d.u.z * k })
+      // la croix reste dans la partie visible de la ligne, les bouts un peu en retrait des flèches
+      c = q((k0 + k1) / 2)
+      const inset = Math.min(20 * px, (k1 - k0) / 5)
+      knob('data-sh', 'a', q(k0 + inset), d.u, 'Allonger ou faire pivoter', false)
+      knob('data-sh', 'b', q(k1 - inset), d.u, 'Allonger ou faire pivoter', false)
+      knob('data-sh', 'm', c, d.n, 'Déplacer la ligne de coupe', true)
+    }
+    const sl = this.slide?.g
+    if (sl?.moved && sl.text) this.pill(g, c, sl.text, sl.stop)
+  }
+  /** Partie d'une ligne qui se voit à l'écran, barre d'outils exclue. */
+  private visible(a: P2, u: P2, L: number, m: number): [number, number] {
+    const bar = this.host.parentElement?.querySelector('.plan-ctrl')?.getBoundingClientRect(), k = this.vb.w / Math.max(1, this.svg.clientWidth)
+    const top = bar?.height ? Math.max(0, bar.bottom - this.host.getBoundingClientRect().top) * k : 0
+    // sur téléphone, la fiche repliée couvre le bas du plan
+    const sheet = this.host.parentElement?.querySelector('.inspector.folded h4')?.getBoundingClientRect(), low = sheet ? Math.max(0, this.host.getBoundingClientRect().bottom - sheet.top) * k : 0
+    let k0 = 0, k1 = L
+    for (const [o, d, lo, hi] of [[a.x, u.x, this.vb.x + m, this.vb.x + this.vb.w - m], [a.z, u.z, this.vb.y + top + m, this.vb.y + this.vb.h - low - m]]) {
+      if (Math.abs(d) < 1e-9) continue
+      const s = [(lo - o) / d, (hi - o) / d].sort((x, y) => x - y)
+      k0 = Math.max(k0, s[0]); k1 = Math.min(k1, s[1])
+    }
+    return k1 - k0 > m ? [k0, k1] : [0, L]
   }
 
   // ---- tracé choisi : tirer un sommet ou un tronçon ----
@@ -632,12 +760,7 @@ export class PlanEditor {
       pth(r, [['M', -6, 0], ['L', 6, 0], ['M', -3, -3], ['L', -6.2, 0], ['L', -3, 3], ['M', 3, -3], ['L', 6.2, 0], ['L', 3, 3]], '#fff')
     })
     const wd = this.wall
-    if (wd?.text) {
-      const q = wd.h === 'm' ? at(f.L / 2) : at(wd.h[1] === '0' ? 0 : f.L), s = 13 * px, wdt = wd.text.length * s * 0.56 + s * 1.4
-      const x = Math.max(this.vb.x + wdt / 2 + s, Math.min(this.vb.x + this.vb.w - wdt / 2 - s, q.x)), y = q.z - (touch ? 58 : 38) * px
-      el('rect', { x: x - wdt / 2, y: y - s, width: wdt, height: s * 2, rx: s * 0.6, fill: wd.stop ? '#B3372B' : '#0B2A30' }, g)
-      el('text', { x, y, 'font-size': s, 'font-weight': 600, fill: '#fff', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g).textContent = wd.text
-    }
+    if (wd?.text) this.pill(g, wd.h === 'm' ? at(f.L / 2) : at(wd.h[1] === '0' ? 0 : f.L), wd.text, wd.stop)
   }
 
   /** Mètres par pixel à l'écran. */
@@ -831,6 +954,14 @@ export class PlanEditor {
   duplicateSelected() {
     const p = this.project()
     const f = this.selectedFurniture()
+    if (p && !f && this.selected && editTarget(p, this.selected)) {
+      const c = duplicateNear(p, this.selected)
+      if (!c) { this.onNotice('Aucun mur n’a la place pour une copie.'); return }
+      if (c.elsewhere) this.onNotice('Ce mur est plein : la copie est posée sur un mur proche. Glissez-la où vous voulez.')
+      this.select(c.id)
+      this.changed()
+      return
+    }
     if (!p || !f) return
     const c = { ...f, id: crypto.randomUUID(), x: f.x + 0.3, z: f.z + 0.3 }
     p.furniture = [...(p.furniture ?? []), c]
@@ -978,6 +1109,7 @@ export class PlanEditor {
       el('rect', { x: -r * 0.22, y: cy - r * 0.5, width: r * 0.44, height: r * 0.18, rx: r * 0.05, fill: '#fff' }, g2)
     }
     this.drawWallHandles(p)
+    this.drawSlideHandles(p)
     this.drawFurnHandles()
     this.drawRouteHandles()
     // Échelle graphique

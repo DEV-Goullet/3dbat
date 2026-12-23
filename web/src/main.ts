@@ -5,6 +5,7 @@ import type { Project, LayerKind, Settings, Section } from './types'
 import { ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS, eqDef, netDef, defaultSettings, unconnectedNetworks } from './types'
 import { loadProjects, saveProjects, validateProject } from './store'
 import { demoProject, DEMO_ID, isStaleDemo, upgradeDemo } from './demo'
+import { sectionDims, setSection, sideNames } from './planedit'
 import { PlanEditor } from './plan'
 import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
@@ -36,7 +37,7 @@ import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifold
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
-import { flipHinge, flipSide, addNiche, addOpening, applyRect, duplicate, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
+import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
 import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -661,7 +662,7 @@ function makeEdit3D(v: Viewer3D) {
     live: () => { if (tab === 'split') editor.render() },
     close: () => { editor.select(null); syncEdit() },
     remove: (id) => { const p = current(); if (p) { removeElement(p, id); done(null); toast('Élément supprimé. « Annuler » (Ctrl+Z) le rétablit.', null, 'trash', 5000) } },
-    duplicate: (id) => { const p = current(); if (!p) return; const n = duplicate(p, id); if (n) { done(n); edit3d!.focus() } else edit3d!.say('Pas assez de place sur ce mur pour une copie.') },
+    duplicate: (id) => { const p = current(); if (!p) return; const n = duplicateNear(p, id); if (n) { done(n.id); edit3d!.focus(); if (n.elsewhere) edit3d!.say('Ce mur est plein : copie posée sur un mur proche.') } else edit3d!.say('Aucun mur n’a la place pour une copie.') },
     setKind: (id, k) => { const p = current(); if (p) { setKind(p, id, k); done(id) } },
     hinge: (id) => { const p = current(); if (p) { flipHinge(p, id); done(id) } },
     side: (id) => { const p = current(); if (p) { flipSide(p, id); done(id) } },
@@ -1176,7 +1177,17 @@ function renderInspector() {
   const opRoom = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((x) => x.id === id))
   const niche = p.niches?.find((n) => n.id === id)
   const cm = (v: number) => Math.round(v * 100)
-  const num = (sel: string, fn: (v: number) => void) => { const i = host.querySelector<HTMLInputElement>(sel); if (i) i.onchange = () => { fn(+i.value); persist(); editor.render(); renderInspector() } }
+  // un champ vidé ou illisible ne change rien : la mesure d'avant revient
+  const num = (sel: string, fn: (v: number) => void) => { const i = host.querySelector<HTMLInputElement>(sel); if (i) i.onchange = () => { if (i.value.trim() !== '' && Number.isFinite(+i.value)) { fn(+i.value); persist(); editor.render() } renderInspector() } }
+  // ouvertures et niches : mêmes limites qu'en 3D, et la copie de la pièce voisine suit
+  const dim = (k: DimKey, v: number) => { const t = editTarget(p, id); if (!t) return; const r = setDim(t, k, v / 100); applyRect(p, t, r.rect); if (r.limit) toast(`${r.limit}.`, null, 'ruler', 5000) }
+  const placeRow = () => {
+    const t = editTarget(p, id)
+    if (!t) return ''
+    const D = dimsOf(t, t.rect), n = sideNames(t.pc.u), f = { l: `<label>${n.l} (cm)<input id="oL" type="number" min="0" value="${cm(D.l)}"></label>`, r: `<label>${n.r} (cm)<input id="oR" type="number" min="0" value="${cm(D.r)}"></label>` }
+    return `<div class="sub-title">Distance au bout du mur</div><div class="grid2">${n.l === 'À gauche' || n.l === 'En haut' ? f.l + f.r : f.r + f.l}</div>`
+  }
+  const placeActs = () => { num('#oL', (v) => dim('l', v)); num('#oR', (v) => dim('r', v)); $('#oDup').onclick = () => editor.duplicateSelected() }
   /** Mesure tapée : champ vidé, l'ancienne valeur revient ; hors limites, on s'arrête à la limite et on le dit. */
   const typed = (sel: string, fn: (v: number | null) => string | null) => { const i = host.querySelector<HTMLInputElement>(sel); if (i) i.onchange = () => { const t = i.value.trim(), v = t === '' ? null : +t; const limit = Number.isNaN(v) ? null : fn(v); persist(); editor.render(); renderInspector(); if (limit) toast(`${limit}.`, null, 'ruler', 5000) } }
   let del = true
@@ -1266,11 +1277,21 @@ function renderInspector() {
     const real = document.querySelector<HTMLButtonElement>('#fReal')
     if (real) real.onclick = () => { fu.w = def.w; fu.d = def.d; fu.h = def.h; persist(); editor.render(); renderInspector() }
   } else if (sec) {
+    const sd = sectionDims(p, sec), secSet = (k: 'pos' | 'len' | 'angle', v: number) => { const l = setSection(p, sec, k, v); if (l) toast(`${l}.`, null, 'scissors', 5000) }
     host.innerHTML = `<h4>${ic('scissors')}${sec.kind === 'facade' ? esc(sec.name) : `Coupe ${esc(sec.name)}-${esc(sec.name)}`}</h4>
       <label>Nom <input id="sN" value="${esc(sec.name)}"></label>
-      <div class="row"><button id="sFlip">${ic('flip', 16)}Inverser le regard</button><button id="sSee">${ic('eye', 16)}Voir</button></div>
-      <button id="insDel" class="danger">Supprimer</button>`
+      <div class="grid2">
+        <label>${sd.from === 'gauche' ? 'De la gauche' : 'Du haut'} (cm)<input id="sP" type="number" value="${cm(sd.pos)}"></label>
+        <label>Longueur (cm)<input id="sL" type="number" min="50" value="${cm(sd.L)}"></label>
+        <label>Angle (°)<input id="sA" type="number" step="15" value="${Math.round(sd.angle * 10) / 10}"></label>
+      </div>
+      <p class="note">Glissez la ligne pour la déplacer, tirez un bout pour l'allonger ou la faire pivoter.</p>
+      <div class="ins-acts more"><button id="sTurn">${ic('rotate', 16)}Tourner 90°</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
     $<HTMLInputElement>('#sN').onchange = (e) => { sec.name = (e.target as HTMLInputElement).value || sec.name; persist(); editor.render() }
+    num('#sP', (v) => secSet('pos', v / 100))
+    num('#sL', (v) => secSet('len', v / 100))
+    num('#sA', (v) => secSet('angle', v))
+    $('#sTurn').onclick = () => { secSet('angle', sd.angle + 90); persist(); editor.render(); renderInspector() }
     $('#sFlip').onclick = () => { const a = sec.a; sec.a = sec.b; sec.b = a; persist(); editor.render() }
     $('#sSee').onclick = () => { selectedSection = sec.id; document.querySelector<HTMLButtonElement>('.tabs button[data-tab="sections"]')!.click() }
   } else if (niche) {
@@ -1286,12 +1307,14 @@ function renderInspector() {
         <label>Depuis le sol (cm)<input id="nB" type="number" value="${cm(niche.b)}"></label>
         <label>Profondeur (cm)<input id="nD" type="number" value="${cm(niche.d)}"></label>
       </div></details>
-      <button id="insDel" class="danger">Supprimer</button>`
+      ${placeRow()}
+      <div class="row"><button id="oDup">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>`
     host.querySelector<HTMLButtonElement>('#nEdit')!.onclick = () => editNiche(niche.id)
-    num('#nW', (v) => { niche.w = Math.max(0.05, v / 100) })
-    num('#nH', (v) => { niche.h = Math.max(0.05, v / 100) })
-    num('#nB', (v) => { niche.b = Math.max(0, v / 100) })
-    num('#nD', (v) => { niche.d = Math.max(0.02, v / 100) })
+    num('#nW', (v) => dim('w', v))
+    num('#nH', (v) => dim('h', v))
+    num('#nB', (v) => dim('b', v))
+    num('#nD', (v) => dim('d', v))
+    placeActs()
   } else if (room) {
     const m = roomMetrics(room)
     host.innerHTML = `<h4>${ic('square')}${esc(room.name)}</h4>
@@ -1379,14 +1402,15 @@ function renderInspector() {
       <div class="grid2">
         <label>Largeur (cm)<input id="oW" type="number" value="${cm(o.width)}"></label>
         <label>Hauteur (cm)<input id="oH" type="number" value="${cm(o.height)}"></label>
-        ${o.category === 'window' ? `<label>Allège (cm)<input id="oB" type="number" value="${cm(bottom)}"></label>` : ''}
+        ${o.category === 'door' ? '' : `<label>${o.category === 'window' ? 'Allège' : 'Depuis le sol'} (cm)<input id="oB" type="number" min="0" value="${Math.max(0, cm(bottom))}"></label>`}
         ${isCl ? `<label>Poteaux<input id="oN" type="number" min="1" max="30" value="${props.posts}"></label><label>Muret (cm)<input id="oM" type="number" min="0" value="${cm(props.base ?? 0)}"></label>` : ''}
       </div>
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
       ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>` : ''}
-      <button id="insDel" class="danger">Supprimer</button>`
-    // mêmes limites qu'en 3D, et la copie de la pièce voisine suit
-    const dim = (k: DimKey, v: number) => { const t = editTarget(p, id); if (t) applyRect(p, t, setDim(t, k, v / 100).rect) }
+      ${placeRow()}
+      <div class="row"><button id="oDup">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>
+      <p class="note">Glissez sur le plan pour déplacer, même jusqu'à un autre mur.</p>`
+    placeActs()
     num('#oW', (v) => dim('w', v))
     num('#oH', (v) => dim('h', v))
     num('#oB', (v) => dim('b', v))
@@ -1649,7 +1673,7 @@ function renderSections() {
     <div class="group-title">Coupes</div>${cuts.map(btn).join('') || '<p class="note">Aucune coupe.</p>'}
     <button id="autoSec" class="btn secondary wide">${ic('refresh', 16)}Recalculer coupes et façades</button>
     <p class="note">Coupe sur mesure : onglet Plan, outil « Ligne de coupe ».</p>
-    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : '<button id="secDel" class="danger wide">Supprimer</button>'}` : ''}`
+    ${selectedSection ? `<button id="secPrint" class="btn primary wide">${ic('print', 16)}Imprimer à l'échelle</button>${isElev ? '' : `<button id="secMove" class="btn secondary wide">${ic('move', 16)}Déplacer sur le plan</button><button id="secDel" class="danger wide">Supprimer</button>`}` : ''}`
   list.querySelectorAll<HTMLButtonElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => { selectedSection = b.dataset.sec!; renderSections(); if (window.innerWidth <= 760) host.scrollIntoView({ behavior: 'smooth' }) }))
   $('#autoSec').onclick = () => {
     const auto = autoSections(p)
@@ -1673,6 +1697,8 @@ function renderSections() {
   }
   const sec = secs.find((x) => x.id === selectedSection)
   if (pb && sec) pb.onclick = () => printSheets(p, [{ title: sec.kind === 'facade' ? sec.name : `Coupe ${sec.name}-${sec.name}`, kind: 'section', build: (z) => sectionSvg(p, sec, z, true) }], 'A4')
+  const mb = list.querySelector<HTMLButtonElement>('#secMove')
+  if (mb && sec) mb.onclick = () => { document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')!.click(); document.querySelector<HTMLButtonElement>('.tabs button[data-tab="plan"]')!.click(); editor.select(sec.id) }
   const db = list.querySelector<HTMLButtonElement>('#secDel')
   if (db && sec) db.onclick = () => { p.sections = secs.filter((x) => x.id !== sec.id); persist(); renderSections() }
   if (!sec) { host.innerHTML = `<div class="sec-empty">${ic('scissors', 40)}<br>Choisissez une vue</div>`; return }

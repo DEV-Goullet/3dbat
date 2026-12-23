@@ -348,6 +348,33 @@ export function addNiche(p: Project, wallId: string, s: number): string | null {
   return n.id
 }
 
+/** Porte l'élément sur un autre mur, au plus près de l'abscisse s, sans changer sa taille ; false si la place manque. */
+export function moveToWall(p: Project, id: string, wallId: string, s: number, twins = new Set(openingTwins(p, id))): boolean {
+  const f = wallFrames(p).find((x) => x.w.id === wallId), n = p.niches?.find((x) => x.id === id), o = n ? undefined : surfaceOf(p, id)
+  if (!f || (!n && !o)) return false
+  const w = n ? n.w : o!.width, y0 = n ? n.b : Math.max(0, o!.transform[13] - o!.height / 2 - floorLevel(p)), h = Math.min(n ? n.h : o!.height, f.h - y0)
+  if (h < (n ? MIN.niche.h : MIN.op.h)) return false
+  const spot = freeSpot(busyOn(p, wallId, y0, y0 + h, !!n), f.L, s, w, w - EPS)
+  if (!spot) return false
+  const mid = spot.s0 + spot.w / 2
+  if (n) {
+    n.wallId = wallId; n.s = mid; n.h = h
+    // une cloison plus mince ne se laisse pas traverser
+    const t = editTarget(p, id)
+    if (!t) return false
+    n.d = Math.min(n.d, Math.max(0.02, t.lim.d))
+    return true
+  }
+  const cat = o!.category as OpCat, at0 = (k: number) => ({ x: f.a.x + f.u.x * k, z: f.a.z + f.u.z * k })
+  for (const r of p.rooms) {
+    r.doors = r.doors.filter((x) => x !== o && !twins.has(x.id))
+    r.windows = r.windows.filter((x) => x !== o && !twins.has(x.id))
+    r.openings = r.openings.filter((x) => x !== o && !twins.has(x.id))
+  }
+  put(p.rooms[f.i], cat, { ...o!, ...makeSurface(cat, at0(mid - w / 2), at0(mid + w / 2), h, floorLevel(p) + y0), id, parentId: wallId })
+  return true
+}
+
 const listOf = (r: Project['rooms'][number], c: OpCat) => (c === 'door' ? r.doors : c === 'window' ? r.windows : r.openings)
 function put(r: Project['rooms'][number], c: OpCat, s: Surface) { s.category = c; listOf(r, c).push(s) }
 
@@ -392,4 +419,29 @@ export function duplicate(p: Project, id: string): string | null {
   }
   applyRect(p, { ...t, id: nid, twins: [] }, { ...t.rect, s0: s, s1: s + w })
   return nid
+}
+
+/** Copie sur le même mur, sinon sur le mur le plus proche qui a la place (la même pièce d'abord). */
+export function duplicateNear(p: Project, id: string): { id: string; elsewhere: boolean } | null {
+  const same = duplicate(p, id)
+  if (same) return { id: same, elsewhere: false }
+  const t = editTarget(p, id), n = p.niches?.find((x) => x.id === id), o = surfaceOf(p, id)
+  if (!t || (!n && !o)) return null
+  const c = at(t.pc, (t.rect.s0 + t.rect.s1) / 2, 0), home = p.rooms.findIndex((r) => (n ? r.walls.some((w) => w.id === n.wallId) : listOf(r, t.kind as OpCat).includes(o!)))
+  const far = (f: { a: { x: number; z: number }; u: { x: number; z: number }; L: number; i: number }) => {
+    const s = clamp((c.x - f.a.x) * f.u.x + (c.z - f.a.z) * f.u.z, 0, f.L)
+    return { s, d: Math.hypot(f.a.x + f.u.x * s - c.x, f.a.z + f.u.z * s - c.z) + (f.i === home ? 0 : 100) }
+  }
+  const nid = crypto.randomUUID()
+  if (n) p.niches!.push({ ...n, id: nid })
+  else put(p.rooms[home], t.kind as OpCat, { ...o!, id: nid, transform: [...o!.transform] })
+  const w = t.rect.s1 - t.rect.s0
+  for (const f of wallFrames(p).filter((x) => x.L > w && !t.walls.includes(x.w.id)).map((f) => ({ f, ...far(f) })).sort((a, b) => a.d - b.d)) {
+    if (!moveToWall(p, nid, f.f.w.id, f.s, new Set())) continue
+    if (p.openingProps?.[id]) p.openingProps[nid] = { ...p.openingProps[id] }
+    return { id: nid, elsewhere: true }
+  }
+  if (n) p.niches = p.niches!.filter((x) => x.id !== nid)
+  else { const l = listOf(p.rooms[home], t.kind as OpCat); l.splice(l.findIndex((x) => x.id === nid), 1) }
+  return null
 }

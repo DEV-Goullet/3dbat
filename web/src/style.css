@@ -887,6 +887,7 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 .e3d-bar .wmode { margin-top: 6px; }
 .inspector .wmode { margin-bottom: 10px; }
 .ins-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.plan-wrap .inspector.folded > .ins-acts.more { display: none !important; }
 .ins-acts button { justify-content: center; padding: 0 4px; gap: 5px; font-size: 13px; white-space: nowrap; }
 .ins-acts button:nth-child(3):last-child { grid-column: 1 / -1; }
 .w3d .e3d-row [data-a="back"] { margin-left: auto; }
