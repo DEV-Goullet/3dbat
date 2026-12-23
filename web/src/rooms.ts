@@ -14,16 +14,43 @@ const turn = (v: P2, a: number): P2 => ({ x: v.x * Math.cos(a) - v.z * Math.sin(
 const norm = (d: number) => ((d % 360) + 360) % 360
 const indexOf = (p: Project, id: string) => p.rooms.findIndex((r) => r.id === id)
 
+/**
+ * Pièce d'où vient chaque élément, tant qu'il reste où un déplacement de pièce l'a laissé : posée en partie sur sa
+ * voisine, une pièce n'emporte pas au geste suivant ce qui n'est pas à elle.
+ */
+const NOWHERE = ''
+const owner = new Map<string, string>()
+const at = (key: string, q: P2) => `${key}@${q.x.toFixed(3)},${q.z.toFixed(3)}`
+/** Retient que ces éléments sont à la pièce. Rend les entrées ajoutées. */
+function own(p: Project, id: string, c: RoomContent): string[] {
+  const l: string[] = []
+  for (const f of p.furniture ?? []) if (c.furniture.has(f.id)) l.push(at(f.id, f))
+  for (const e of p.equipments ?? []) if (c.equipments.has(e.id)) l.push(at(e.id, e))
+  for (const e of p.photos ?? []) if (c.photos.has(e.id)) l.push(at(e.id, e))
+  for (const n of p.networks ?? []) n.points.forEach((q, k) => { const key = `${n.id}/${k}`; if (c.points.has(key)) l.push(at(key, q)) })
+  const added = l.filter((k) => !owner.has(k))
+  for (const k of l) owner.set(k, id)
+  return added
+}
+/** Avant qu'une pièce bouge : le contenu de chacune des autres lui reste, et ce qui n'est dans aucune (compteur dehors) aussi. */
+function ownOthers(p: Project, id: string) {
+  const all = p.rooms.map((r) => [r.id, roomContent(p, r.id)] as const), held = (k: keyof RoomContent, x: string) => all.some(([, c]) => c[k].has(x))
+  const free = (k: 'furniture' | 'equipments' | 'photos') => new Set((p[k] ?? []).filter((x) => !held(k, x.id)).map((x) => x.id))
+  own(p, NOWHERE, { furniture: free('furniture'), equipments: free('equipments'), photos: free('photos'), points: new Set((p.networks ?? []).flatMap((n) => n.points.flatMap((_, k) => (held('points', `${n.id}/${k}`) ? [] : [`${n.id}/${k}`])))) })
+  for (const [r, c] of all) if (r !== id) own(p, r, c)
+}
+
 /** Ce qui se trouve dans la pièce, par identifiant. points : points de tracé, « tracé/rang ». */
 export interface RoomContent { furniture: Set<string>; equipments: Set<string>; photos: Set<string>; points: Set<string> }
 export function roomContent(p: Project, id: string): RoomContent {
+  const other = (key: string, q: P2) => { const o = owner.get(at(key, q)); return o !== undefined && o !== id && (o === NOWHERE || indexOf(p, o) >= 0) }
   const i = indexOf(p, id), poly = i < 0 ? null : roomPoly(p.rooms[i]), own = wallFrames(p).filter((f) => f.i === i)
   // posé contre un mur : du côté de la pièce, ou dans la première moitié de la cloison
   const inside = (q: P2) => !!poly && (pointInPoly(q, poly) || own.some((f) => { const s = dot(sub(q, f.a), f.u), d = dot(sub(q, f.a), f.n); return s > -0.05 && s < f.L + 0.05 && d > -0.15 && d < 0.045 }))
-  const ids = <T extends P2 & { id: string }>(l: T[] | undefined) => new Set((l ?? []).filter(inside).map((x) => x.id))
+  const ids = <T extends P2 & { id: string }>(l: T[] | undefined) => new Set((l ?? []).filter((x) => inside(x) && !other(x.id, x)).map((x) => x.id))
   const equipments = ids(p.equipments)
   // un point raccordé suit son équipement, les autres suivent la pièce où ils passent
-  const points = new Set((p.networks ?? []).flatMap((n) => n.points.flatMap((q, k) => ((q.eq ? equipments.has(q.eq) : inside(q)) ? [`${n.id}/${k}`] : []))))
+  const points = new Set((p.networks ?? []).flatMap((n) => n.points.flatMap((q, k) => ((q.eq ? equipments.has(q.eq) : inside(q) && !other(`${n.id}/${k}`, q)) ? [`${n.id}/${k}`] : []))))
   return { furniture: ids(p.furniture), equipments, photos: ids(p.photos), points }
 }
 
@@ -69,15 +96,17 @@ function carry(p: Project, r: Room, c: RoomContent, T: (q: P2) => P2, ang: numbe
 }
 
 /** Déplace la pièce de `by` (m) et la tourne de `deg` degrés autour de `about` (son milieu par défaut). */
-export function moveRoom(p: Project, id: string, by: P2, deg = 0, about?: P2): boolean {
+export function moveRoom(p: Project, id: string, by: P2, deg = 0, about?: P2, held?: RoomContent): boolean {
   const i = indexOf(p, id), r = p.rooms[i], c0 = about ?? (r && roomPivot(r))
   if (!r || !c0) return false
   if (!by.x && !by.z && !deg) return true
-  const content = roomContent(p, id), poly = roomPoly(r)!, a = (deg * Math.PI) / 180
+  const content = held ?? roomContent(p, id), poly = roomPoly(r)!, a = (deg * Math.PI) / 180
+  if (!held) ownOthers(p, id)
   shareOpenings(p, i)
   const T = (q: P2) => { const v = turn(sub(q, c0), a); return { x: c0.x + v.x + by.x, z: c0.z + v.z + by.z } }
   for (const z of p.zones ?? []) if (pointInPoly({ x: z.center[0], z: z.center[2] }, poly)) { const q = T({ x: z.center[0], z: z.center[2] }); z.center = [q.x, z.center[1], q.z] }
   carry(p, r, content, T, a)
+  if (!held) own(p, id, content)
   return true
 }
 
@@ -88,6 +117,8 @@ export interface RoomStep { by: P2; deg: number; note?: string }
 export class RoomMove {
   private base: Pick<Project, (typeof KEPT)[number]>
   private others: WallFrame[]
+  private content: RoomContent
+  private left: string[] = []
   readonly pivot: P2
   step: RoomStep = { by: { x: 0, z: 0 }, deg: 0 }
 
@@ -95,6 +126,8 @@ export class RoomMove {
     const i = indexOf(p, id)
     this.base = clone(Object.fromEntries(KEPT.map((k) => [k, p[k]]))) as typeof this.base
     this.others = wallFrames(p).filter((f) => f.i !== i && !f.w.free)
+    this.content = roomContent(p, id)
+    ownOthers(p, id)
     this.pivot = roomPivot(p.rooms[i]) ?? { x: 0, z: 0 }
   }
 
@@ -102,7 +135,14 @@ export class RoomMove {
     const b = clone(this.base)
     for (const k of KEPT) if (b[k] === undefined) delete this.p[k]; else (this.p as unknown as Record<string, unknown>)[k] = b[k]
   }
-  private put(s: RoomStep) { this.reset(); moveRoom(this.p, this.id, s.by, s.deg, this.pivot); return (this.step = s) }
+  private put(s: RoomStep) {
+    this.reset()
+    moveRoom(this.p, this.id, s.by, s.deg, this.pivot, this.content)
+    // seule la dernière position compte
+    for (const k of this.left) owner.delete(k)
+    this.left = own(this.p, this.id, this.content)
+    return (this.step = s)
+  }
 
   /** tol : distance d'aimantation (m), 0 pour aucune. */
   move(dx: number, dz: number, tol: number): RoomStep {

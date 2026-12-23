@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { Project } from '../src/types'
-import { roomPoly, wallFrames, wallPieces } from '../src/arch'
+import { roomLabelPoint, roomPoly, wallFrames, wallPieces } from '../src/arch'
 import { roomMetrics } from '../src/metres'
 import { duplicateRoom, moveRoom, roomContent, RoomMove, roomSpan } from '../src/rooms'
 import { fitFloors } from '../src/floors'
@@ -104,4 +104,20 @@ test('dimensions de la pièce dans son orientation ; le sol reste juste après u
   near(s[0], 4); near(s[1], 5)
   moveRoom(p, 'S', { x: 20, z: 1 }, 13)
   assert.ok(fitFloors(p) < 0.6); near(roomMetrics(R(p, 'S')).floorArea!, 20, 1e-6)
+})
+
+test('pièce posée en partie sur sa voisine : au geste suivant, chacune garde ses affaires', () => {
+  for (const drag of [true, false]) {
+    const p = demoProject(), id = p.rooms.find((r) => r.name === 'Chambre 1')!.id, next = p.rooms.find((r) => r.name === 'Chambre 2')!.id
+    const mine = roomContent(p, id), hers = roomContent(p, next)
+    const go = (x: number, z: number, room = id) => { if (drag) { const g = new RoomMove(p, room); g.move(x / 2, z / 2, 0); g.move(x, z, 0) } else moveRoom(p, room, { x, z }) }
+    go(1.5, 0.2)
+    assert.deepEqual(roomContent(p, id), mine); assert.deepEqual(roomContent(p, next), hers)
+    go(0, 6); go(0, -5, next)
+    assert.deepEqual(roomContent(p, id), mine); assert.deepEqual(roomContent(p, next), hers)
+    // un meuble ajouté depuis est à la pièce où il se trouve
+    const c = roomLabelPoint(R(p, id))
+    p.furniture!.push({ id: 'neuf', type: 'chair', x: c.x, z: c.z, w: 0.4, d: 0.4, h: 0.8, rot: 0 })
+    assert.ok(roomContent(p, id).furniture.has('neuf'))
+  }
 })
