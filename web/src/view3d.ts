@@ -13,12 +13,17 @@ import { worksOf, wallColorOf, TILE_H } from './quote'
 import { finishTexture } from './finish'
 import { drainRuns, hasColumn, isManifold, isFloorOut, isWallOut, manifoldPlan, ceilingOver, OUT_STEP, TUBE_STEP, wallSpot, type ManifoldPlan } from './plumbing'
 import { wallTwins, pieceKey, piecesOfWall } from './wallinfo'
+import { RoomVis } from './roomvis'
+import { ic } from './icons'
 
 /** Opacité en mode « murs transparents » : mur courant, sol, peinture ou faïence choisie, mur sélectionné. */
 const XRAY_WALL = 0.16, XRAY_FLOOR = 0.55, XRAY_FINISH = 0.45, XRAY_SELECTED = 0.6
 
+/** Pour un réseau donné, les pièces visibles qui le découpent (null : tracé entier). */
+type NetClip = (net: string) => RoomVis | null
+
 /** Réseaux en 3D : tracés ramenés dans l'épaisseur des murs, descentes vers les équipements. */
-function buildNetworks(p: Project): THREE.Group[] {
+function buildNetworks(p: Project, clip: NetClip = () => null): THREE.Group[] {
   const pieces = wallPieces(p)
   const ceilAt = (x: number, z: number) => ceilingOver(p, { x, z })
   /** Normale du mur orientée toujours du même côté, pour que chaque réseau garde sa « voie » d'un mur à l'autre. */
@@ -135,6 +140,16 @@ function buildNetworks(p: Project): THREE.Group[] {
   const tube = (g: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material) => {
     const len = a.distanceTo(b)
     if (len < 1e-3) return
+    const cut = clip(tag.net)?.clip(a, b)
+    if (cut && !(cut.length === 1 && cut[0][0] === 0 && cut[0][1] === 1)) {
+      // le tuyau s'arrête à la limite des pièces visibles
+      for (const [t0, t1] of cut) pipe(g, a.clone().lerp(b, t0), a.clone().lerp(b, t1), r, m)
+      return
+    }
+    pipe(g, a, b, r, m)
+  }
+  const pipe = (g: THREE.Group, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material) => {
+    const len = a.distanceTo(b)
     segs3.push({ a: a.clone(), b: b.clone(), r, ...tag })
     const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 10), m)
     c.position.copy(a).add(b).multiplyScalar(0.5)
@@ -143,6 +158,7 @@ function buildNetworks(p: Project): THREE.Group[] {
     g.add(c)
   }
   const joint = (g: THREE.Group, v: THREE.Vector3, r: number, m: THREE.Material) => {
+    if (clip(tag.net)?.inWall(v.x, v.z, v.y) === false) return
     const s = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), m)
     s.position.copy(v)
     if (tag.net !== 'stack') s.userData.netId = tag.net
@@ -442,6 +458,7 @@ function issueTags(p: Project) {
     const text = '⚠ ' + list.slice(0, 2).join(', ') + (list.length > 2 ? ` +${list.length - 2}` : '')
     const sp = sourceTag(text, '#B93A32')
     sp.position.set(f.a.x + f.u.x * f.L / 2 - f.n.x * 0.12, Math.min(1.6, f.h - 0.3), f.a.z + f.u.z * f.L / 2 - f.n.z * 0.12)
+    sp.userData.onWall = f.w.id
     g.add(sp)
   }
   return g
@@ -558,7 +575,7 @@ function inFurniture(o: THREE.Object3D | null, id: string) {
 }
 
 /** walls : ne construire que ces murs et leurs ouvertures (mise à jour rapide pendant un geste). */
-export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> | null } = { tech: true }) {
+export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> | null; clip?: NetClip; vis?: RoomVis | null } = { tech: true }) {
   const group = new THREE.Group()
   const after = !!opts.after
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f4, roughness: 0.92, side: THREE.DoubleSide })
@@ -658,7 +675,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
 
   for (const pc of wallPieces(p)) {
     if (opts.walls && !opts.walls.has(pc.wallId)) continue
-    const H = pc.h
+    const H = opts.vis?.top(pc) ?? pc.h
     for (const sg of pc.segs) {
       curOp = null
       if (sg.kind === 'wall') { boxOn(pc, sg.s0, sg.s1, 0, H, mats, pc.off0, pc.off1, true); continue }
@@ -744,7 +761,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
   for (const f of p.furniture ?? []) furn.add(furnitureObject(f))
   group.add(furn)
 
-  if (opts.tech) for (const g of buildNetworks(p)) group.add(g)
+  if (opts.tech) for (const g of buildNetworks(p, opts.clip)) group.add(g)
   // corniches : profil en deux gradins le long de chaque mur
   const corniceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 })
   for (const f of wallFrames(p)) {
@@ -856,7 +873,7 @@ export class Viewer3D {
     if (!g || !g.visible || !g.children.length) return null
     const r = this.renderer.domElement.getBoundingClientRect()
     this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
-    const h = this.ray.intersectObjects(g.children, false)[0]
+    const h = this.ray.intersectObjects(g.children.filter((o) => o.visible), false)[0]
     return (h?.object.userData.photoId as string) ?? null
   }
   /** Vue double : un clic sélectionne n'importe quel élément, et la sélection est tenue par le plan. */
@@ -874,6 +891,7 @@ export class Viewer3D {
     if (this.hiGroup) { this.scene.remove(this.hiGroup); disposeTree(this.hiGroup); this.hiGroup = null }
     this.hiId = Array.isArray(what) ? null : what
     const p = this.project
+    if (!this.hold) this.keepShown(ids)
     if (!ids.length || !this.content || !p) return
     const tech = Array.isArray(what) ? undefined : [...(p.networks ?? []), ...(p.equipments ?? [])].find((x) => x.id === what)
     const sel = new THREE.Color(tech ? selColorOf(tech.layer) : SEL_COLOR)
@@ -905,18 +923,18 @@ export class Viewer3D {
       const c = at(pc, (s0 + s1) / 2, (off0 + off1) / 2)
       box(s1 - s0, y1 - y0, off1 - off0, new THREE.Vector3(c.x, (y0 + y1) / 2, c.z), Math.atan2(-pc.u.z, pc.u.x), fill)
     }
-    const content = this.content
+    const content = this.content, seen = (pc: WallPiece) => !this.vis || this.vis.piece(pc)
     for (const id of ids) {
       // un groupe ne contient ni mur ni ouverture
-      const pieces = Array.isArray(what) ? [] : piecesOfWall(p, id)
-      for (const pc of pieces) onPiece(pc, pc.s0, pc.s1, 0, pc.h)
-      if (!pieces.length && !Array.isArray(what)) for (const pc of wallPieces(p)) {
+      const pieces = Array.isArray(what) ? [] : piecesOfWall(p, id).filter(seen)
+      for (const pc of pieces) onPiece(pc, pc.s0, pc.s1, 0, this.vis?.top(pc) ?? pc.h)
+      if (!pieces.length && !Array.isArray(what)) for (const pc of wallPieces(p)) if (seen(pc)) {
         for (const sg of pc.segs) if (sg.op?.id === id) onPiece(pc, sg.s0, sg.s1, Math.max(0, sg.op.y0), Math.min(pc.h, sg.op.y1), pc.off0, pc.off1, 0.22)
         for (const c of nichesOnPiece(p, pc)) if (c.id === id) onPiece(pc, c.s0, c.s1, c.y0, c.y1, c.side === 0 ? pc.off0 : pc.off1 - c.d, c.side === 0 ? pc.off0 + c.d : pc.off1, 0.22)
       }
       const f = this.showFurn ? p.furniture?.find((x) => x.id === id) : undefined
       if (f) box(f.w + 0.04, f.h + 0.04, f.d + 0.04, new THREE.Vector3(f.x, (f.y ?? 0) + f.h / 2, f.z), (-f.rot * Math.PI) / 180)
-      const room = p.rooms.find((x) => x.id === id), poly = room && roomPoly(room)
+      const room = p.rooms.find((x) => x.id === id), poly = room && !this.hidden.has(room.id) && roomPoly(room)
       if (poly) lines(new LineSegmentsGeometry().setPositions(poly.flatMap((a, k) => { const b = poly[(k + 1) % poly.length]; return [a[0], 0.02, a[2], b[0], 0.02, b[2]] })))
       const shown = (l: LayerKind) => (l === 'plumb' ? this.showPlumb : this.showElec)
       const net = p.networks?.find((x) => x.id === id)
@@ -1042,7 +1060,7 @@ export class Viewer3D {
       if (this.mode === 'walk') this.stepWalk(dt)
       else { this.stepFly(dt); this.controls.update() }
       if (this.dims && ++this.dimTick % 3 === 0) this.layoutDims()
-      if (++this.tagTick % 4 === 0) this.layoutTags()
+      if (++this.tagTick % 4 === 0) { this.layoutTags(); this.layoutRoomTags() }
       this.draw()
       this.labels.render(this.scene, this.camera)
       this.onFrame()
@@ -1063,13 +1081,15 @@ export class Viewer3D {
     this.labels.setSize(w, h)
     for (const m of this.dimMats.values()) m.resolution.set(w, h)
     this.selLine?.resolution.set(w, h)
+    this.tagLine.resolution.set(w, h)
     this.camera.aspect = w / h
+    if (this.inset) this.camera.setViewOffset(w, h, 0, this.inset / 2, w, h); else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
     // le changement de taille efface l'image : on redessine sans attendre, pour ne pas clignoter
     if (this.content) this.draw()
   }
 
-  private highlightOff() { const id = this.hiId; this.highlight(null); this.hiId = id }
+  private highlightOff() { const id = this.hiId; this.hold = true; this.highlight(null); this.hold = false; this.hiId = id }
 
   show(p: Project | null, refit = true) {
     this.project = p
@@ -1079,9 +1099,12 @@ export class Viewer3D {
     if (refit && this.dimSel) { this.dimSel = null; this.onDimSelect(null) }
     if (!p) return
     if (this.before) { this.scene.remove(this.before); disposeTree(this.before); this.before = null }
-    this.content = buildScene(p, { tech: true, after: this.after || this.split != null })
+    this.vis = this.makeVis()
+    this.keep = new Set(this.hiId ? [this.hiId] : [])
+    this.netKey = this.netsKept()
+    this.content = buildScene(p, { tech: true, after: this.after || this.split != null, clip: this.netClip, vis: this.vis })
     if (this.split != null) {
-      this.before = buildScene(p, { tech: true, after: false })
+      this.before = buildScene(p, { tech: true, after: false, clip: this.netClip, vis: this.vis })
       this.before.visible = false
       this.scene.add(this.before)
     }
@@ -1090,10 +1113,8 @@ export class Viewer3D {
     this.scene.add(this.content)
     if (refit) { if (!this.linked) this.hiId = null; this.onWallPick(null) }
     this.applyLayers()
-    this.colliders = [...wallColliders(p), ...(p.furniture ?? []).filter((f) => furnDef(f.type).solid !== false && (f.y ?? 0) < 1).map((f) => {
-      const th = (f.rot * Math.PI) / 180
-      return { c: { x: f.x, z: f.z }, u: { x: Math.cos(th), z: Math.sin(th) }, hw: f.w / 2, hd: f.d / 2 }
-    })]
+    this.setColliders(p)
+    this.buildRoomTags()
     const b = archBounds(p)
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2
     const size = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 3)
@@ -1103,6 +1124,7 @@ export class Viewer3D {
     this.sun.position.set(cx + 6, 14, cz + 9)
     this.sun.target.position.set(cx, 0, cz)
     if (this.showDims) this.buildDims()
+    if (refit) this.wideView = null
     if (refit && this.mode === 'orbit') {
       this.controls.target.set(cx, 0.8, cz)
       const k = this.lastFit = this.fitFactor(1.05)
@@ -1192,7 +1214,8 @@ export class Viewer3D {
     const p = this.project, c = this.content
     if (!p || !c) return
     this.highlight(null)
-    const part = buildScene(p, { tech: false, after: this.after || this.split != null, walls: ids })
+    this.vis = this.makeVis()
+    const part = buildScene(p, { tech: false, vis: this.vis, after: this.after || this.split != null, walls: ids })
     const ops = new Set<string>()
     for (const pc of wallPieces(p)) if (ids?.has(pc.wallId)) for (const g of pc.segs) if (g.op) ops.add(g.op.id)
     const old = c.children.filter((o) => !ids ? o.userData.piece || o.userData.opId || o.userData.floor : (o.userData.piece && ids.has(o.userData.wallId)) || ops.has(o.userData.opId))
@@ -1241,10 +1264,9 @@ export class Viewer3D {
       if (!c) continue
       const vis: Record<string, boolean> = { furn: this.showFurn, elec: this.showElec, plumb: this.showPlumb }
       for (const n in vis) { const g = c.getObjectByName(n); if (g) g.visible = vis[n] }
-      // les étiquettes des départs s'effacent devant les cotes
-      c.traverse((o) => { if (o.userData.srcTag) o.visible = !this.showDims && !(this.tagOff && o.userData.eqId === this.tagOff) })
       this.applyXray(c)
     }
+    this.applyRooms()
     if (this.hiId) this.highlight(this.hiId)
   }
 
@@ -1270,6 +1292,160 @@ export class Viewer3D {
     if (this.tagOff === id) return
     this.tagOff = id
     this.applyLayers()
+  }
+
+  // ---- pièces masquées ----
+
+  /** Pièces masquées : une affaire d'affichage, le projet n'est jamais modifié. */
+  private hidden: ReadonlySet<string> = new Set()
+  /** Ce qui reste visible, ou null quand rien n'est masqué. */
+  private vis: RoomVis | null = null
+  /** Éléments choisis : ils restent visibles même déplacés dans une pièce masquée. */
+  private keep = new Set<string>()
+  private hold = false
+  private netKey = ''
+  private netClip: NetClip = (net) => (this.keep.has(net) ? null : this.vis)
+  private makeVis() { const p = this.project; return p?.rooms.some((r) => this.hidden.has(r.id)) ? new RoomVis(p, this.hidden) : null }
+  private netsKept() { return this.vis ? (this.project?.networks ?? []).filter((n) => this.keep.has(n.id)).map((n) => n.id).join() : '' }
+
+  /** L'élément est-il dans une pièce masquée ? */
+  hides(id: string | null) { return !!id && !!this.vis && !this.vis.shows(id) }
+
+  /** Ce point du scan est-il dans une pièce affichée ? */
+  showsAt(x: number, z: number) { return !this.vis || this.vis.at(x, z) }
+
+  /** redraw : false quand la maquette va être reconstruite juste après. */
+  setHidden(ids: ReadonlySet<string>, redraw = true) {
+    this.hidden = new Set(ids)
+    const p = this.project
+    if (!p || !redraw) return
+    this.show(p, false)
+    if (this.dimSel && this.hides(this.dimSel.id)) this.selectDim(null)
+    if (this.mode === 'walk' && this.vis && !this.vis.at(this.pos.x, this.pos.z)) this.spawn()
+  }
+
+  private keepShown(ids: string[]) {
+    this.keep = new Set(ids)
+    if (!this.vis) return
+    this.vis = this.makeVis()
+    if (this.netsKept() !== this.netKey) this.drawNets()
+    this.applyRooms()
+  }
+
+  private drawNets() {
+    const p = this.project
+    if (!p) return
+    this.netKey = this.netsKept()
+    for (const c of [this.content, this.before]) {
+      if (!c) continue
+      for (const n of ['elec', 'plumb']) { const g = c.getObjectByName(n); if (g) { c.remove(g); disposeTree(g) } }
+      const gs = buildNetworks(p, this.netClip)
+      for (const g of gs) g.visible = g.name === 'elec' ? this.showElec : this.showPlumb
+      c.add(...gs)
+    }
+  }
+
+  /** Montre ou cache chaque objet de la maquette selon sa pièce, et les étiquettes selon les cotes. */
+  private applyRooms() {
+    const v = this.vis, p = this.project
+    if (!p) return
+    const spots = new Map([...(p.furniture ?? []), ...(p.equipments ?? []), ...(p.photos ?? [])].map((x) => [x.id, x]))
+    const near = (id: string) => { const q = spots.get(id); return !v || !q || this.keep.has(id) || v.at(q.x, q.z) }
+    for (const c of [this.content, this.before]) for (const o of c?.children ?? []) {
+      const u = o.userData
+      if (o.name) {
+        for (const x of o.children) {
+          const e = x.userData, id = e.furnId ?? e.eqId ?? e.photoId
+          // les étiquettes des départs s'effacent devant les cotes et les noms de pièces
+          x.visible = (id ? near(id) : !v || !e.onWall || v.wall(e.onWall)) && !(e.srcTag && (this.showDims || !!this.tagPick || (this.tagOff && e.eqId === this.tagOff)))
+        }
+      } else o.visible = !v || (u.roomId ? v.room(u.roomId) : u.piece ? v.key(u.piece) : u.opId ? v.op(u.opId) : u.wallId ? v.own(u.wallId) : true)
+    }
+  }
+
+  private setColliders(p: Project) {
+    const v = this.vis
+    this.colliders = [...wallColliders(p, (pc) => !v || v.piece(pc)), ...(p.furniture ?? []).filter((f) => furnDef(f.type).solid !== false && (f.y ?? 0) < 1 && (!v || v.at(f.x, f.z))).map((f) => {
+      const th = (f.rot * Math.PI) / 180
+      return { c: { x: f.x, z: f.z }, u: { x: Math.cos(th), z: Math.sin(th) }, hw: f.w / 2, hd: f.d / 2 }
+    })]
+  }
+
+  /** Vue d'ensemble quittée en isolant une pièce, retrouvée quand tout est réaffiché. */
+  private wideView: { target: THREE.Vector3; pos: THREE.Vector3 } | null = null
+  /** Cadre les pièces visibles sans changer l'angle ; si rien n'est masqué, revient à la vue d'avant. */
+  frameRooms() {
+    const p = this.project
+    if (!p || this.mode !== 'orbit') return
+    if (!this.vis) { if (this.wideView) this.flyTo(this.wideView.target, this.wideView.pos); this.wideView = null; return }
+    const b = new THREE.Box3()
+    for (const r of p.rooms) if (!this.hidden.has(r.id)) {
+      const h = Math.max(...r.walls.map((w) => w.height), 0)
+      for (const c of roomPoly(r) ?? []) { b.expandByPoint(new THREE.Vector3(c[0], 0, c[2])); b.expandByPoint(new THREE.Vector3(c[0], h, c[2])) }
+    }
+    if (b.isEmpty()) return
+    this.wideView ??= { target: this.controls.target.clone(), pos: this.camera.position.clone() }
+    const c = b.getCenter(new THREE.Vector3()), dir = this.camera.position.clone().sub(this.controls.target).normalize()
+    // au ras du sol ou à la verticale, la pièce se lit mal : on reprend un angle de maquette
+    dir.y = Math.max(0.55, Math.min(0.85, dir.y))
+    if (Math.hypot(dir.x, dir.z) < 0.05) dir.z = 0.6
+    dir.normalize()
+    const half = Math.tan((this.camera.fov * Math.PI) / 360) * Math.min(1 - this.inset / Math.max(1, this.host.clientHeight), this.camera.aspect)
+    this.flyTo(c, c.clone().addScaledVector(dir, (b.getSize(new THREE.Vector3()).length() / 2 / half) * 1.15))
+  }
+
+  /** Bas de l'écran couvert par un panneau (px) : la maquette se centre dans la place qui reste. */
+  private inset = 0
+  setInset(px: number) { if (px !== this.inset) { this.inset = px; this.resize() } }
+
+  private tags: THREE.Group | null = null
+  private tagPick: ((id: string) => void) | null = null
+  private tagLine = new LineMaterial({ color: 0x4f6764, linewidth: 1.5, dashed: true, dashSize: 0.14, gapSize: 0.1, transparent: true, opacity: 0.8 })
+  /** Nom de chaque pièce dans la maquette, à toucher pour la masquer ou l'afficher (null : les retirer). */
+  setRoomTags(pick: ((id: string) => void) | null) {
+    this.tagPick = pick
+    this.buildRoomTags()
+    this.applyRooms()
+    this.layoutDims()
+  }
+  private buildRoomTags() {
+    if (this.tags) {
+      this.tags.traverse((o) => { if (o instanceof CSS2DObject) o.element.remove(); else (o as THREE.Mesh).geometry?.dispose() })
+      this.scene.remove(this.tags)
+      this.tags = null
+    }
+    const p = this.project, pick = this.tagPick
+    if (!p || !pick) return
+    this.tags = new THREE.Group()
+    for (const r of p.rooms) {
+      const off = this.hidden.has(r.id), c = roomLabelPoint(r), b = document.createElement('button'), poly = roomPoly(r)
+      b.className = 'room-tag' + (off ? ' off' : '')
+      b.title = off ? 'Afficher cette pièce' : 'Masquer cette pièce'
+      b.innerHTML = ic(off ? 'eyeOff' : 'eye', 14) + '<span></span>'
+      b.lastElementChild!.textContent = r.name
+      b.addEventListener('click', () => pick(r.id))
+      const o = new CSS2DObject(b)
+      o.position.set(c.x, 0.1, c.z)
+      this.tags.add(o)
+      if (off && poly) {
+        const l = new LineSegments2(new LineSegmentsGeometry().setPositions(poly.flatMap((a, k) => { const q = poly[(k + 1) % poly.length]; return [a[0], 0.01, a[2], q[0], 0.01, q[2]] })), this.tagLine)
+        l.computeLineDistances()
+        this.tags.add(l)
+      }
+    }
+    this.scene.add(this.tags)
+    this.layoutRoomTags()
+  }
+  /** Écarte vers le haut ou le bas les noms qui se recouvriraient. */
+  private layoutRoomTags() {
+    const W = this.host.clientWidth, H = this.host.clientHeight, put: { x: number; y: number; w: number; h: number }[] = [], v = new THREE.Vector3()
+    for (const o of this.tags?.children ?? []) if (o instanceof CSS2DObject) {
+      v.copy(o.position).project(this.camera)
+      const x = ((v.x + 1) / 2) * W, y = ((1 - v.y) / 2) * H, w = o.element.offsetWidth + 4, h = o.element.offsetHeight + 4
+      const d = [0, 1, -1, 2, -2, 3, -3].find((k) => put.every((q) => Math.abs(q.x - x) > (q.w + w) / 2 || Math.abs(q.y - y - k * h) > (q.h + h) / 2)) ?? 0
+      o.center.set(0.5, 0.5 - (d * h) / Math.max(1, h - 4))
+      put.push({ x, y: y + d * h, w, h })
+    }
   }
 
   setLayer(name: 'elec' | 'plumb', on: boolean) {
@@ -1327,7 +1503,9 @@ export class Viewer3D {
   }
 
   screenshot() {
+    if (this.tags) this.tags.visible = false
     this.draw()
+    if (this.tags) this.tags.visible = true
     return this.renderer.domElement.toDataURL('image/png')
   }
 
@@ -1412,7 +1590,7 @@ export class Viewer3D {
     const r = this.renderer.domElement.getBoundingClientRect(), tol = touch ? 13 : 7
     this.ray.far = Infinity
     const solid: THREE.Object3D[] = []
-    if (!this.xray) c.traverse((o) => { if (o.userData.roomId || o.userData.wallId) solid.push(o) })
+    if (!this.xray) c.traverse((o) => { if ((o.userData.roomId || o.userData.wallId) && o.visible) solid.push(o) })
     for (const [k, ring] of [[0, [[0, 0]]], [tol / 2, [[1, 0], [-1, 0], [0, 1], [0, -1]]], [tol, [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]]] as [number, number[][]][]) {
       if (out.size) break
       for (const [dx, dy] of ring) {
@@ -1447,10 +1625,10 @@ export class Viewer3D {
     const r = this.renderer.domElement.getBoundingClientRect()
     this.ray.far = Infinity
     this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera)
-    const wall = this.xray ? undefined : this.ray.intersectObjects(this.content!.userData.wallMeshes as THREE.Mesh[], false).find((h) => this.clipKeeps(h.point))
+    const wall = this.xray ? undefined : this.ray.intersectObjects(this.content!.userData.wallMeshes as THREE.Mesh[], false).find((h) => h.object.visible && this.clipKeeps(h.point))
     const out = new Map<string, number>()
     for (const h of this.ray.intersectObject(g, true)) {
-      if (!this.clipKeeps(h.point) || (wall && wall.distance < h.distance - 0.02)) continue
+      if (!this.clipKeeps(h.point) || !this.isShown(h.object) || (wall && wall.distance < h.distance - 0.02)) continue
       let o: THREE.Object3D | null = h.object
       while (o && !o.userData.furnId) o = o.parent
       if (o && !out.has(o.userData.furnId)) out.set(o.userData.furnId, h.distance)
@@ -1494,9 +1672,12 @@ export class Viewer3D {
   rebuildNetworks(sel: string | null) {
     const p = this.project, c = this.content
     if (!p || !c) return
+    this.hold = true
     this.highlight(null)
-    for (const n of ['elec', 'plumb']) { const g = c.getObjectByName(n); if (g) { c.remove(g); disposeTree(g) } }
-    c.add(...buildNetworks(p))
+    this.hold = false
+    this.vis = this.makeVis()
+    this.keep = new Set(sel ? [sel] : [])
+    this.drawNets()
     this.hiId = sel
     this.applyLayers()
     if (sel && p.networks?.some((n) => n.id === sel)) this.highlight(sel)
@@ -1520,6 +1701,7 @@ export class Viewer3D {
     const found: { id: string; d: number }[] = []
     const inv = new THREE.Matrix4(), ray = new THREE.Ray(), hit = new THREE.Vector3(), b = new THREE.Box3()
     for (const pc of wallPieces(p)) {
+      if (this.vis && !this.vis.piece(pc)) continue
       const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(pc.u.x, 0, pc.u.z), new THREE.Vector3(0, 1, 0), new THREE.Vector3(pc.n.x, 0, pc.n.z)).setPosition(pc.a.x, 0, pc.a.z)
       ray.copy(this.ray.ray).applyMatrix4(inv.copy(m).invert())
       const test = (id: string, s0: number, s1: number, y0: number, y1: number, o0: number, o1: number) => {
@@ -1533,7 +1715,7 @@ export class Viewer3D {
     }
     // murs pleins : un mur devant cache l'ouverture
     let wall = Infinity
-    if (!this.xray) for (const h of this.ray.intersectObjects(this.content.userData.wallMeshes as THREE.Mesh[], false)) if (!h.object.userData.nicheId && this.clipKeeps(h.point)) { wall = h.distance; break }
+    if (!this.xray) for (const h of this.ray.intersectObjects(this.content.userData.wallMeshes as THREE.Mesh[], false)) if (h.object.visible && !h.object.userData.nicheId && this.clipKeeps(h.point)) { wall = h.distance; break }
     const seen = new Set<string>()
     return found.filter((f) => f.d < wall + 0.02).sort((a, b) => a.d - b.d).filter((f) => !seen.has(f.id) && !!seen.add(f.id))
   }
@@ -1562,9 +1744,10 @@ export class Viewer3D {
   private wallSide(id: string, pt: THREE.Vector3): string {
     const all = wallFrames(this.project!)
     const fr = all.find((f) => f.w.id === id)
-    if (!fr || (pt.x - fr.a.x) * fr.n.x + (pt.z - fr.a.z) * fr.n.z <= 0.02) return id
+    if (!fr || ((pt.x - fr.a.x) * fr.n.x + (pt.z - fr.a.z) * fr.n.z <= 0.02 && (!this.vis || this.vis.own(id)))) return id
     const other = all.find((g) => g.w.id !== fr.w.id && Math.abs(g.n.x + fr.n.x) < 0.05 && Math.abs(g.n.z + fr.n.z) < 0.05 && Math.abs((g.a.x - fr.a.x) * fr.n.x + (g.a.z - fr.a.z) * fr.n.z) < 0.7 && segOverlap(g, fr, pt))
-    return other?.w.id ?? id
+    // cloison avec une pièce masquée : c'est toujours le côté de la pièce visible
+    return other && (!this.vis || this.vis.own(other.w.id)) ? other.w.id : id
   }
 
   private isShown(o: THREE.Object3D | null) {
@@ -1742,6 +1925,7 @@ export class Viewer3D {
     const v = new THREE.Vector3()
     const proj = (p: THREE.Vector3) => { v.copy(p).project(this.camera); return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H, z: v.z } }
     const want = (it: DimItem) => {
+      if ((this.vis && !it.rooms.some((r) => this.vis!.room(r))) || (this.tags && it.kind === 'room')) return false
       if (sel) {
         if (sel.kind === 'room') return it.rooms.includes(sel.id) && it.kind !== 'detail' && (it.kind !== 'op' || true) && (it.kind !== 'hsp' || it === this.dimItems.find((x) => x.kind === 'hsp' && x.rooms[0] === sel.id))
         if (sel.kind === 'wall') return (it.walls.includes(sel.id) && it.kind !== 'detail') || (it.kind === 'room' && it.rooms[0] === this.roomOfWall(sel.id))
@@ -1812,7 +1996,7 @@ export class Viewer3D {
     const p = this.project
     if (!p) return
     let best = p.rooms[0], ba = -1
-    for (const r of p.rooms) { const a = roomMetrics(r).floorArea ?? 0; if (a > ba) { ba = a; best = r } }
+    for (const r of p.rooms) { const a = this.hidden.has(r.id) ? -1 : roomMetrics(r).floorArea ?? 0; if (a > ba) { ba = a; best = r } }
     const c = best ? roomLabelPoint(best) : { x: 0, z: 0 }
     this.pos.set(c.x, 0, c.z)
     for (let k = 0; k < 6; k++) this.collide()

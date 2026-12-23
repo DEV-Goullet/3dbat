@@ -415,6 +415,22 @@ for (const s of sizes) {
   await click('#v3dDims'); await shot('11-3d-cotes'); await click('#v3dDims')
   // murs transparents par défaut : le bouton et la vue doivent être d'accord
   if (!(await pg.evaluate(() => window.__v3d.xray && document.querySelector('#v3dXray').classList.contains('active')))) problems.push(`${s} : les murs ne sont pas transparents à l'ouverture de la 3D`)
+  // pièces : masquer, isoler, tout réafficher, sans toucher au projet
+  {
+    const etat = () => pg.evaluate(() => { const v = window.__v3d, m = v.content.children.filter((o) => o.userData.floor && o.visible); return { sols: m.length, pieces: v.project.rooms.length, murs: v.content.children.filter((o) => o.userData.piece && o.visible).length, projet: JSON.stringify(v.project) } })
+    const ligne = (nom, sel) => pg.evaluate((n, q) => [...document.querySelectorAll('.rl-row')].find((r) => r.querySelector('.n').textContent === n).querySelector(q).click(), nom, sel)
+    const a = await etat()
+    await click('#v3dRooms'); await shot('17-3d-pieces')
+    await ligne('Séjour', '.rl-eye'); await shot('17b-3d-piece-masquee')
+    const m = await etat()
+    if (m.sols !== a.sols - 1 || m.murs >= a.murs) problems.push(`${s} : masquer le séjour ne le retire pas de la 3D`)
+    await ligne('Salle de bain', '.rl-solo'); await wait(600); await shot('17c-3d-piece-isolee')
+    if ((await etat()).sols !== 1) problems.push(`${s} : isoler la salle de bain laisse d'autres pièces`)
+    await click('#v3dRooms'); await click('#roomChip button'); await wait(700)
+    const z = await etat()
+    if (z.sols !== a.sols || z.murs !== a.murs) problems.push(`${s} : « Tout afficher » ne rend pas tout le logement`)
+    if (z.projet !== a.projet || m.projet !== a.projet) problems.push(`${s} : masquer une pièce modifie le projet`)
+  }
   await click('#v3dFurn'); await shot('12-3d-sansmob'); await click('#v3dFurn')
   await click('#v3dXray'); await shot('13-3d-murs-pleins'); await click('#v3dXray')
   await click('.v3d-bar [data-mode="walk"]'); await wait(1000); await shot('13b-3d-visite'); await click('.v3d-bar [data-mode="orbit"]')
