@@ -98,6 +98,12 @@ Sans cette étape, le robot publie le site mais pas les règles (erreur 403 « T
 
 Rien à configurer dans Firebase pour l'iPhone : l'app n'a pas de compte, elle utilise le jeton de liaison donné par la WebApp (étape 9). L'installation se fait avec SideStore : [sidestore/INSTALLATION.md](sidestore/INSTALLATION.md).
 
+### Compiler sans attendre un Mac de GitHub
+
+- L'app compilée pendant l'essai d'une branche est publiée telle quelle après la fusion, depuis Linux. `ios-build.yml` la reconnaît à l'empreinte de `ios/App` et `ios/project.yml` (`.github/scripts/ios_empreinte.sh`) : ne plus toucher à ces fichiers après un essai réussi, sinon il faut un nouveau Mac.
+- Codemagic sert de second fournisseur (compte personnel gratuit, 250 minutes par mois). `codemagic.yaml` décrit la compilation, `.github/scripts/codemagic.py` la lance et rapporte l'app.
+- Le secret GitHub `CODEMAGIC_TOKEN` contient le jeton de Codemagic (Account settings, API token).
+
 ## 9. Relier l'iPhone à la WebApp (envoi automatique des scans)
 
 1. Sur le PC ou l'iPad : ouvrir la WebApp, « Se connecter » (Google ou lien par e-mail).
