@@ -76,7 +76,8 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
                 if d.z > 0.25 { directions.append(d) }
             }
         }
-        stage = OrbitStage(scene: scene, min: lo, max: hi, directions: directions, points: corners)
+        stage = OrbitStage(scene: scene, min: lo, max: hi, directions: directions, points: corners,
+                           pitchRange: 0.08...1.5)
         refresh(camera: stage.camera)
     }
 
