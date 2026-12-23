@@ -11,7 +11,7 @@ import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
-import { FURNITURE, furnDef, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
+import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
 import { attachPanZoom } from './panzoom'
 import { analyzeFlatness, flatnessObject, flatColor, flatFindings, demoFlatMesh } from './flatness'
@@ -32,7 +32,7 @@ import { Eq3D, type Eq3DHooks } from './eq3d'
 import { Net3D } from './net3d'
 import { addPoint, hasRunHeight, removePoint, setRunHeight } from './route'
 import { Furn3D } from './furn3d'
-import { applyBox, boxOf, canBeColumn, columnNote, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
+import { applyBox, boxOf, canBeColumn, columnNote, keepRound, norm, setFurnDim, setFurnType, type FurnDim } from './furnedit'
 import { ceilingOver, hasHeight, isManifold, isWallOut, manifoldIssues, manifoldPlan, MAX_OUTS, MIN_OUTS, outside, outsOf, placeEquipment, setHeight, setMount, SLOPE, usedOuts } from './plumbing'
 import { canStraighten, connect, nextReach, setWallDim, straighten, wallDims, wallMode, wallTarget, type WallEdit } from './walls'
 import { addAcross, closeRooms, detach, openPart, removePart, removeWall, suggestPart, type Done } from './build'
@@ -1244,8 +1244,8 @@ function renderInspector() {
       ${canBeColumn(fu) ? `<button id="fCol" class="btn secondary wide">${ic('oven', 16)}En faire une colonne de fours</button>` : ''}
       <p class="note">Il ne compte ni dans les surfaces ni dans les murs. Touchez l'œil en haut du plan pour masquer tout le mobilier.</p>
       <div class="grid2">
-        <label>Largeur (cm)<input id="fW" type="number" value="${cm(fu.w)}"></label>
-        <label>Profondeur (cm)<input id="fD" type="number" value="${cm(fu.d)}"></label>
+        <label>${isRound(fu.type) ? 'Diamètre' : 'Largeur'} (cm)<input id="fW" type="number" value="${cm(fu.w)}"></label>
+        ${isRound(fu.type) ? '' : `<label>Profondeur (cm)<input id="fD" type="number" value="${cm(fu.d)}"></label>`}
         <label>Hauteur (cm)<input id="fH" type="number" value="${cm(fu.h)}"></label>
         <label>Rotation (°)<input id="fR" type="number" step="15" value="${Math.round(norm(fu.rot) * 10) / 10}"></label>
         <label>Surélévation (cm)<input id="fY" type="number" value="${cm(fu.y ?? 0)}"></label>
@@ -1255,12 +1255,12 @@ function renderInspector() {
       <p class="note">Glissez pour déplacer. R pour tourner, Maj+R par 15°, Ctrl+D pour dupliquer.</p>`
     // mêmes limites que dans la 3D ; un champ vide ou illisible ne change rien
     const dim = (sel: string, k: FurnDim) => {
-      const i = host.querySelector<HTMLInputElement>(sel)!
-      i.onchange = () => {
+      const i = host.querySelector<HTMLInputElement>(sel)
+      if (i) i.onchange = () => {
         const v = i.value.trim() === '' ? NaN : +i.value
         if (Number.isFinite(v)) {
           const r = setFurnDim(p, boxOf(fu), k, k === 'a' ? v : v / 100)
-          applyBox(fu, r.box); persist(); editor.render()
+          applyBox(fu, keepRound(fu, boxOf(fu), r.box)); persist(); editor.render()
           if (r.limit) toast(r.limit, null, 'sofa', 4000)
         }
         renderInspector()

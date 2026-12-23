@@ -14,6 +14,9 @@ export const FURNITURE: FurnDef[] = [
   { type: 'coffee_table', label: 'Table basse', icon: '🟫', group: 'Séjour', w: 1.1, d: 0.6, h: 0.4 },
   { type: 'tv_unit', label: 'Meuble TV', icon: '📺', group: 'Séjour', w: 1.6, d: 0.45, h: 0.5 },
   { type: 'dining_table', label: 'Table à manger', icon: '🍽️', group: 'Séjour', w: 1.6, d: 0.9, h: 0.75 },
+  { type: 'round_table', label: 'Table ronde', icon: '', group: 'Séjour', w: 1.2, d: 1.2, h: 0.75 },
+  { type: 'oval_table', label: 'Table ovale', icon: '', group: 'Séjour', w: 1.8, d: 1.05, h: 0.75 },
+  { type: 'round_coffee', label: 'Table basse ronde', icon: '', group: 'Séjour', w: 0.8, d: 0.8, h: 0.4 },
   { type: 'chair', label: 'Chaise', icon: '🪑', group: 'Séjour', w: 0.45, d: 0.5, h: 0.9 },
   { type: 'bookshelf', label: 'Bibliothèque', icon: '📚', group: 'Séjour', w: 0.9, d: 0.35, h: 1.9 },
   { type: 'rug', label: 'Tapis', icon: '🧶', group: 'Séjour', w: 2.0, d: 1.4, h: 0.01, solid: false },
@@ -46,6 +49,20 @@ export const furnDef = (type: string): FurnDef => {
     return { type, label: o?.name ?? 'Objet scanné', icon: '', group: 'Objets scannés', w: o?.w ?? 0.8, d: o?.d ?? 0.8, h: o?.h ?? 0.8 }
   }
   return FURNITURE.find((f) => f.type === type) ?? FURNITURE[FURNITURE.length - 1]
+}
+
+/** Meuble rond : largeur et profondeur sont son diamètre. */
+export const isRound = (type: string) => type === 'round_table' || type === 'round_coffee'
+/** Plateau rond ou ovale. */
+const isOval = (type: string) => isRound(type) || type === 'oval_table'
+
+/** Places autour d'un plateau rond ou ovale, à écart régulier. a : angle vers l'extérieur, en radians. */
+export function seatsAround(W: number, D: number): { x: number; z: number; a: number }[] {
+  const N = 360, at = (i: number) => { const t = (2 * Math.PI * i) / N + Math.PI / 2; return { x: (Math.cos(t) * W) / 2, z: (Math.sin(t) * D) / 2, a: Math.atan2(Math.sin(t) / D, Math.cos(t) / W) } }
+  const pts = Array.from({ length: N + 1 }, (_, i) => at(i)), run = [0]
+  for (let i = 1; i <= N; i++) run.push(run[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+  const n = Math.max(2, Math.min(16, Math.floor(run[N] / 0.72)))
+  return Array.from({ length: n }, (_, k) => pts[run.findIndex((l) => l >= (run[N] * k) / n - 1e-9)])
 }
 
 /** Choix du type, groupés par pièce. */
@@ -174,6 +191,11 @@ export function furniturePlanSvg(f: Furniture, o: { sel?: boolean; ids?: boolean
       s += R(x0, z0, W, D, `fill="${tint('#fde68a')}"`, 0.03)
       break
     }
+    case 'round_table': case 'oval_table':
+      for (const c of seatsAround(W, D)) s += `<g transform="translate(${n2(c.x)} ${n2(c.z)}) rotate(${n2((c.a * 180) / Math.PI)})">${R(-0.08, -0.21, 0.4, 0.42, `fill="${tint('#fef3c7')}"`, 0.05)}</g>`
+      s += E(0, 0, W / 2, D / 2, `fill="${tint('#fde68a')}"`)
+      break
+    case 'round_coffee': s += E(0, 0, W / 2, D / 2, `fill="${tint('#fde68a')}"`); break
     case 'coffee_table': s += R(x0, z0, W, D, `fill="${tint('#fde68a')}"`, Math.min(W, D) * 0.2); break
     case 'chair': s += R(x0, z0, W, D, `fill="${tint('#fef3c7')}"`, 0.05) + R(x0, z0, W, 0.08, `fill="${tint('#fcd34d')}"`); break
     case 'tv_unit': s += R(x0, z0, W, D, `fill="${tint('#e7e5e4')}"`) + R(x0 + W * 0.15, z0 + 0.04, W * 0.7, 0.06, `fill="${o.print ? '#999' : '#334155'}"`); break
@@ -232,7 +254,7 @@ export function furniturePlanSvg(f: Furniture, o: { sel?: boolean; ids?: boolean
     }
     default: s += R(x0, z0, W, D, `fill="${tint('#f1f5f9')}"`) + L(x0, z0, -x0, -z0) + L(-x0, z0, x0, -z0)
   }
-  const selStyle = o.sel ? `<rect x="${n2(x0 - 0.04)}" y="${n2(z0 - 0.04)}" width="${n2(W + 0.08)}" height="${n2(D + 0.08)}" fill="none" stroke="${SEL_COLOR}" stroke-width="${n2(sw * 4)}" rx="0.04"/><rect x="${n2(x0)}" y="${n2(z0)}" width="${n2(W)}" height="${n2(D)}" fill="${SEL_COLOR}" fill-opacity="0.28" stroke="none"/>` : ''
+  const selStyle = o.sel && isOval(f.type) ? E(0, 0, W / 2 + 0.04, D / 2 + 0.04, `fill="none" stroke="${SEL_COLOR}" stroke-width="${n2(sw * 4)}"`) + E(0, 0, W / 2, D / 2, `fill="${SEL_COLOR}" fill-opacity="0.28" stroke="none"`) : o.sel ? `<rect x="${n2(x0 - 0.04)}" y="${n2(z0 - 0.04)}" width="${n2(W + 0.08)}" height="${n2(D + 0.08)}" fill="none" stroke="${SEL_COLOR}" stroke-width="${n2(sw * 4)}" rx="0.04"/><rect x="${n2(x0)}" y="${n2(z0)}" width="${n2(W)}" height="${n2(D)}" fill="${SEL_COLOR}" fill-opacity="0.28" stroke="none"/>` : ''
   return `<g ${o.ids ? `data-id="${f.id}" class="furn"` : ''} transform="translate(${n2(f.x)} ${n2(f.z)}) rotate(${n2(f.rot)})" stroke="${st}" stroke-width="${n2(sw)}" fill="${fill}">${s}${selStyle}</g>`
 }
 
@@ -310,6 +332,22 @@ export function furnitureObject(f: Furniture): THREE.Group {
         }
       }
       if (f.type === 'desk') { box(0.5, 0.3, 0.03, 0, H, z0 + 0.12, '#334155'); box(0.15, 0.1, 0.1, 0, H, z0 + 0.15, '#64748b') }
+      break
+    }
+    case 'round_table': case 'oval_table': case 'round_coffee': {
+      const low = f.type === 'round_coffee'
+      cyl(0.5, 0.04, 0, H - 0.04, 0, low ? '#fbbf24' : '#e0b083', 64).scale.set(W, 1, D)
+      // pied central ; deux pour un grand plateau ovale
+      const r = Math.min(W, D), feet = W > 1.6 * D || W > 1.7 && !isRound(f.type) ? [-W * 0.22, W * 0.22] : [0]
+      for (const x of feet) { cyl(Math.max(0.03, r * 0.05), H - 0.07, x, 0.03, 0, '#92400e'); cyl(r * 0.24, 0.03, x, 0, 0, '#92400e', 40) }
+      if (!low) for (const c of seatsAround(W, D)) {
+        const seat = new THREE.Group(), from = g.children.length
+        box(0.42, 0.04, 0.4, 0, 0.45, 0, '#fcd34d'); legs(0.42, 0.4, 0.45, '#92400e', 0.03); box(0.42, 0.42, 0.04, 0, 0.49, 0.18, '#fcd34d')
+        seat.add(...g.children.slice(from))
+        seat.position.set(c.x + Math.cos(c.a) * 0.12, 0, c.z + Math.sin(c.a) * 0.12)
+        seat.rotation.y = Math.PI / 2 - c.a
+        g.add(seat)
+      }
       break
     }
     case 'chair': {
