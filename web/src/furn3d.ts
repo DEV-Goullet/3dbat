@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import type { Furniture, Project } from './types'
 import type { Viewer3D } from './view3d'
+import { isCopy } from './eq3d'
 import { parseCm } from './edit3d'
 import { applyBox, boxOf, canBeColumn, columnNote, depthSide, dimsOfFurn, dragFace, furnAxes, handlesOfFurn, isHung, keepRound, liftFurn, moveFurn, norm, sameBox, setFurnDim, setFurnType, slideFurn, spinFurn, turnFurn, type FurnBox, type FurnDim, type FurnEdit, type FurnHandle } from './furnedit'
 import { furnDef, furnOptions, isRound } from './furniture'
@@ -387,6 +388,7 @@ export class Furn3D {
     const eat = () => { e.preventDefault(); e.stopImmediatePropagation() }
     if (e.key === 'Escape') { eat(); if (this.drag) this.cancel(); else if (this.field) this.closeField(); else this.on.close() }
     else if (!this.drag && (e.key === 'Delete' || e.key === 'Backspace')) { eat(); this.on.remove(this.f.id) }
+    else if (!this.drag && isCopy(e)) { eat(); this.on.duplicate(this.f.id) }
   }
 
   // ---- affichage ----
