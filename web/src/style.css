@@ -215,6 +215,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .card h3 { margin: 14px 0 6px; font-size: 15px; font-weight: 650; }
 .card p { font-size: 13px; color: var(--ink-2); flex: 1; line-height: 1.5; margin: 0 0 14px; }
 .card button { align-self: flex-start; }
+.save-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.save-note svg { flex: none; margin-top: 1px; color: var(--p-600); }
+.save-note.warn { color: var(--cu-600); font-weight: 550; }
+.save-note.warn svg { color: var(--cu-600); }
 .print-card { max-width: 680px; margin-bottom: 10px; }
 .chks { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 4px 0 12px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .chks label { display: inline-flex; align-items: center; gap: 6px; }
@@ -981,3 +985,5 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
   .room-panel { top: auto; bottom: 28px; left: 28px; right: 28px; width: auto; max-height: 42%; }
   .rl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 14px; }
 }
+/* le message se pose au-dessus de la barre d'outils, qui reste utilisable */
+@media (max-width: 760px) { body:has(#tab-view3d.active:not(.editing)) .toast { bottom: 84px; } }

@@ -237,7 +237,7 @@ function buildNetworks(p: Project, clip: NetClip = () => null): THREE.Group[] {
       for (const n of p.networks ?? []) n.points.forEach((pt, i) => { if (pt.eq === e.id && runs.has(n.id)) low = Math.min(low, runs.get(n.id)!.y[i]) })
       tube(groups.plumb, new THREE.Vector3(q.x, low, q.z), new THREE.Vector3(q.x, ceilAt(e.x, e.z), q.z), 0.05, mat(netDef('drain')?.color ?? '#8e24aa'))
     }
-    for (const o of grp.children.slice(first)) if (!o.userData.deco) o.userData.eqId = e.id
+    for (const o of grp.children.slice(first)) { o.userData.ofEq = e.id; if (!o.userData.deco) o.userData.eqId = e.id }
   }
   // hauteur de chaque tube d'alimentation : l'arrivée d'une nourrice file à sa hauteur, ses départs se superposent
   const tubeY = new Map<string, { y?: number; level: number }>()
@@ -1359,7 +1359,7 @@ export class Viewer3D {
       const u = o.userData
       if (o.name) {
         for (const x of o.children) {
-          const e = x.userData, id = e.furnId ?? e.eqId ?? e.photoId
+          const e = x.userData, id = e.furnId ?? e.ofEq ?? e.photoId
           // les étiquettes des départs s'effacent devant les cotes et les noms de pièces
           x.visible = (id ? near(id) : !v || !e.onWall || v.wall(e.onWall)) && !(e.srcTag && (this.showDims || !!this.tagPick || (this.tagOff && e.eqId === this.tagOff)))
         }

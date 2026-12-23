@@ -4,8 +4,10 @@ import type { Project } from './types'
 import { nichesOnPiece, pointInPoly, roomPoly, wallPieces, type WallPiece } from './arch'
 import { pieceKey, piecesOfWall } from './wallinfo'
 
-/** Un tuyau passe dans l'épaisseur du mur : il se voit depuis les deux pièces que ce mur sépare. */
-const IN_WALL = 0.16
+/** Un tuyau suit l'axe d'un mur à quelques centimètres près. */
+const IN_WALL = 0.07
+/** Dehors, un tuyau reste montré jusqu'à cette distance d'une pièce visible. */
+const OUTSIDE = 1
 /** Une prise ou un meuble n'appartient qu'à la pièce où il est posé (à mi-mur : aux deux). */
 const ON_FACE = 0.04
 
@@ -19,6 +21,7 @@ function distToOutline(q: { x: number; z: number }, poly: number[][]) {
 
 export class RoomVis {
   private outlines: { on: boolean; poly: number[][]; h: number }[]
+  private walls: { pc: WallPiece; top: number }[] | null = null
   private pieces: { keys: Set<string>; ops: Set<string>; niches: Set<string> } | null = null
 
   constructor(private p: Project, private hidden: ReadonlySet<string>) {
@@ -28,7 +31,10 @@ export class RoomVis {
   room(id: string) { return !this.hidden.has(id) }
 
   /** Ce point est-il dans une pièce visible, ou plus près d'elle que d'une pièce masquée ? */
-  at(x: number, z: number, tol = ON_FACE, y = 0) {
+  at(x: number, z: number) { const d = this.dist(x, z); return d.all === Infinity || d.on <= d.all + ON_FACE }
+
+  /** Distances à la pièce visible la plus proche et à la plus proche de toutes. */
+  private dist(x: number, z: number, y = 0) {
     let on = Infinity, all = Infinity
     // dans une cloison plus haute que la pièce visible, on s'arrête à son plafond
     for (const o of this.outlines) {
@@ -36,7 +42,7 @@ export class RoomVis {
       all = Math.min(all, d)
       if (o.on && y <= o.h + 0.05) on = Math.min(on, d)
     }
-    return all === Infinity || on <= all + tol
+    return { on, all }
   }
 
   /** Parties visibles d'un tuyau ou d'une gaine, en fractions de sa longueur. */
@@ -45,13 +51,23 @@ export class RoomVis {
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, yb - ya, b.z - a.z) / 0.05)), out: [number, number][] = []
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n
-      if (!this.at(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, IN_WALL, ya + (yb - ya) * t)) continue
+      if (!this.inWall(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, ya + (yb - ya) * t)) continue
       const last = out[out.length - 1]
       if (last && last[1] === i / n) last[1] = (i + 1) / n; else out.push([i / n, (i + 1) / n])
     }
     return out
   }
-  inWall(x: number, z: number, y = 0) { return this.at(x, z, IN_WALL, y) }
+  /** Ce point d'un tuyau est-il dans une pièce visible, dans l'épaisseur d'un de ses murs, ou juste dehors ? */
+  inWall(x: number, z: number, y = 0) {
+    const { on, all } = this.dist(x, z, y)
+    if (on === 0 || all === Infinity) return true
+    this.walls ??= wallPieces(this.p).filter((pc) => this.piece(pc)).map((pc) => ({ pc, top: this.top(pc) }))
+    if (this.walls.some(({ pc, top }) => {
+      const dx = x - pc.a.x, dz = z - pc.a.z, s = dx * pc.u.x + dz * pc.u.z, d = dx * pc.n.x + dz * pc.n.z
+      return y <= top + 0.05 && s > pc.s0 - 0.05 && s < pc.s1 + 0.05 && d > pc.off0 - IN_WALL && d < pc.off1 + IN_WALL
+    })) return true
+    return all > 0 && on < OUTSIDE && on <= all + ON_FACE
+  }
 
   piece(pc: WallPiece) { return [pc.roomIdx, pc.other].some((i) => i != null && this.room(this.p.rooms[i].id)) }
 

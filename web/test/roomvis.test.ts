@@ -63,3 +63,9 @@ test('un câble qui monte dans une cloison haute s’arrête au plafond de la pi
   const [r, ...rest] = new RoomVis(p, new Set(['A'])).clip({ x: 4.05, y: 0, z: 1 }, { x: 4.05, y: 5, z: 1 })
   assert.equal(rest.length, 0); assert.ok(Math.abs(r[1] * 5 - 2.5) < 0.1)
 })
+test('un câble qui longe la cloison dans la pièce masquée ne laisse pas de bout isolé', () => {
+  const v = new RoomVis(deux(), new Set(['B']))
+  assert.deepEqual(v.clip({ x: 4.24, y: 2.4, z: 0.5 }, { x: 4.24, y: 2.4, z: 2.5 }), [])
+  assert.ok(v.inWall(-0.1, 1), 'dans le mur extérieur de la pièce visible')
+  assert.ok(!v.inWall(8.3, 1), 'dehors, contre la pièce masquée')
+})
