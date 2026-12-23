@@ -1375,7 +1375,7 @@ function renderInspector() {
       </div>
       ${sectionSkew(p, sec) ? `<p class="note skew">${ic('alert', 15)}De travers : ${Math.round(sectionSkew(p, sec))}° avec les murs. Leurs épaisseurs paraissent plus grandes.</p><button id="sFix" class="btn secondary wide">${ic('ruler', 16)}Redresser</button>` : ''}
       <p class="note">Glissez la ligne pour la déplacer, tirez un bout pour l'allonger ou la faire pivoter.</p>
-      <div class="ins-acts more"><button id="sDup">${ic('copy', 16)}Dupliquer</button><button id="sTurn">${ic('rotate', 16)}Tourner 90°</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
+      <div class="ins-acts more"><button id="sDup">${ic('copy', 16)}Dupliquer</button><button id="sTurn" title="Tourner de 90°">${ic('rotate', 16)}Tourner</button><button id="sFlip" title="Regarder de l'autre côté">${ic('flip', 16)}Inverser</button><button id="sSee">${ic('eye', 16)}Voir</button><button id="insDel" class="danger">${ic('trash', 16)}Supprimer</button></div>`
     $<HTMLInputElement>('#sN').onchange = (e) => { sec.name = (e.target as HTMLInputElement).value || sec.name; persist(); editor.render() }
     num('#sP', (v) => secSet('pos', v / 100))
     num('#sL', (v) => secSet('len', v / 100))
