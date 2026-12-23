@@ -6,7 +6,8 @@ import { endpoints, makeSurface } from '../src/geometry'
 import { wallFrames, wallPieces } from '../src/arch'
 import { roomMetrics } from '../src/metres'
 import { addNiche, addOpening, editTarget } from '../src/edit'
-import { addAcross, addWall, closeRooms, detach, openPart, removePart, removeWall, snapPart, strayWalls, suggestPart } from '../src/build'
+import { addAcross, addWall, closeRooms, detach, duplicateWall, openPart, removePart, removeWall, snapPart, strayWalls, suggestPart } from '../src/build'
+import { demoProject } from '../src/demo'
 import { tidyWalls } from '../src/tidy'
 import { connect, dragWall, nextReach, wallTarget } from '../src/walls'
 
@@ -186,4 +187,30 @@ test('scan brut : la partie supprimée emporte les petits murs parasites de son 
   ok(removePart(p, 'S2', part.s0, part.s1))
   assert.equal(p.rooms[0].walls.length, 4); assert.equal(p.rooms[1].walls.length, 3)
   near(area(p, 'S'), 20.1); near(W(p, 'S4').L, 4.05)
+})
+
+test('dupliquer un mur : copie parallèle, même hauteur, mêmes ouvertures, sans toucher à l’original', () => {
+  const p = demoProject(), before = JSON.stringify(p.rooms), f = wallFrames(p).filter((k) => !k.w.free).map((k) => k.w.id)
+  let n = 0
+  for (const id of f) {
+    const q: Project = JSON.parse(JSON.stringify(p)), o = wallFrames(q).find((k) => k.w.id === id)!, c = duplicateWall(q, id)
+    if (!c) continue
+    n++
+    const k = wallFrames(q).find((x) => x.w.id === c)!
+    assert.ok(k.w.free); assert.equal(k.i, o.i); assert.ok(Math.abs(k.h - o.h) < 1e-9)
+    assert.ok(Math.abs(k.u.x * o.u.z - k.u.z * o.u.x) < 1e-6)
+    assert.ok(Math.abs(k.L - o.L) < 0.3 || k.L < o.L, `${k.L} pour ${o.L}`)
+    // le reste du plan est intact
+    for (const r of q.rooms) r.walls = r.walls.filter((w) => w.id !== c)
+    const old = new Set(p.rooms.flatMap((r) => [...r.doors, ...r.windows, ...r.openings].map((x) => x.id)))
+    for (const r of q.rooms) for (const kk of ['doors', 'windows', 'openings'] as const) r[kk] = r[kk].filter((x) => old.has(x.id))
+    assert.equal(JSON.stringify(q.rooms), before)
+  }
+  assert.ok(n > f.length * 0.7, `${n} sur ${f.length}`)
+})
+
+test('dupliquer deux fois : la seconde copie ne se pose pas sur la première', () => {
+  const p = demoProject(), id = wallFrames(p).filter((k) => !k.w.free).sort((a, b) => b.L - a.L)[0].w.id
+  const a = duplicateWall(p, id)!, b = duplicateWall(p, id)!, F = wallFrames(p), A = F.find((k) => k.w.id === a)!, B = F.find((k) => k.w.id === b)!
+  assert.ok(Math.abs((B.a.x - A.a.x) * A.n.x + (B.a.z - A.a.z) * A.n.z) > 0.3)
 })
