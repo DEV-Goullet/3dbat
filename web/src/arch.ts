@@ -219,9 +219,11 @@ export function wallPieces(p: Project): WallPiece[] {
             const l = Math.hypot(d.x, d.z) || 1
             if (Math.abs(dot(d, f.u)) / l > 0.99) continue
             if (dot(d, f.n) >= 0) continue // angle rentrant
-            const probe = { x: pt.x + f.u.x * sign * off1 / 2 + f.n.x * off1 / 2, z: pt.z + f.u.z * sign * off1 / 2 + f.n.z * off1 / 2 }
+            // le coin se ferme sur l'épaisseur du mur voisin, qui peut différer
+            const t = tOf(w.id) ?? s.wallExt ?? 0.2
+            const probe = { x: pt.x + f.u.x * sign * t / 2 + f.n.x * off1 / 2, z: pt.z + f.u.z * sign * t / 2 + f.n.z * off1 / 2 }
             if (polys.some((pl, k) => k !== f.i && pl && pointInPoly(probe, pl))) continue
-            return off1
+            return t
           }
           return 0
         }
@@ -367,6 +369,31 @@ export function nichesOnPiece(p: Project, pc: WallPiece): NicheCut[] {
     out.push({ id: n.id, s0, s1, y0: n.b, y1: n.b + n.h, side: side as 0 | 1, d: Math.min(n.d, pc.t - 0.02) })
   }
   return out
+}
+
+// ---- Cadres des portes et fenêtres ----
+
+/** Place du cadre dans l'épaisseur du mur : axe et demi-épaisseur. Au milieu du mur, ou en retrait de la face côté pièce. */
+export function frameIn(p: Project, op: OpeningInfo, pc: WallPiece): { mid: number; half: number; set: boolean } {
+  const r = p.openingProps?.[op.id]?.reveal, half = Math.min(0.035, pc.t / 2)
+  if (!r) return { mid: (pc.off0 + pc.off1) / 2, half, set: false }
+  const mid = op.inside ? pc.off0 + r + half : pc.off1 - r - half
+  return { mid: Math.min(pc.off1 - half, Math.max(pc.off0 + half, mid)), half, set: true }
+}
+
+/** Plan des gonds : au ras du mur du côté où la porte s'ouvre, ou au cadre quand il est en retrait. */
+export function hingeOff(p: Project, op: OpeningInfo, pc: WallPiece, intoInside: boolean): number {
+  const f = frameIn(p, op, pc)
+  if (f.set) return intoInside ? f.mid - f.half : f.mid + f.half
+  return intoInside ? pc.off0 : pc.off1
+}
+
+/** Règle le retrait du cadre (m) et épaissit le mur s'il ne le contient pas. 0 : cadre au milieu du mur. */
+export function setReveal(p: Project, opId: string, reveal: number) {
+  const all = (p.openingProps ??= {})
+  if (reveal <= 0) { if (all[opId]) delete all[opId].reveal; return }
+  all[opId] = { ...all[opId], reveal }
+  for (const pc of wallPieces(p)) if (pc.segs.some((sg) => sg.op?.id === opId) && pc.t < reveal + 0.07) p.wallThickness = { ...p.wallThickness, [pc.wallId]: Math.round((reveal + 0.07) * 100) / 100 }
 }
 
 // ---- Sens d'ouverture des portes ----
