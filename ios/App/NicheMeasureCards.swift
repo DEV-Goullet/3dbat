@@ -530,8 +530,22 @@ struct NicheElevationPreview: View {
             let red = Color(red: 0.88, green: 0.11, blue: 0.28)
             ctx.draw(Text("\(Int((w * 100).rounded())) cm").font(.caption.bold()).foregroundColor(red), at: CGPoint(x: n.midX, y: n.minY - 9))
             ctx.draw(Text("\(Int((h * 100).rounded()))").font(.caption.bold()).foregroundColor(red), at: CGPoint(x: n.maxX + 16, y: n.midY))
-            if b > 0.02 { ctx.draw(Text("\(Int((b * 100).rounded()))").font(.caption.bold()).foregroundColor(red), at: CGPoint(x: n.minX - 16, y: (n.maxY + wall.maxY) / 2)) }
-            if left > 0.02 { ctx.draw(Text("\(Int((left * 100).rounded()))").font(.caption.bold()).foregroundColor(red), at: CGPoint(x: (wall.minX + n.minX) / 2, y: n.maxY + 10)) }
+            func dim(_ p: CGPoint, _ q: CGPoint, _ v: Float, label at: CGPoint, _ anchor: UnitPoint) {
+                var line = Path(); line.move(to: p); line.addLine(to: q)
+                let t: CGFloat = 4, flat = abs(p.y - q.y) < 0.5
+                for e in [p, q] {
+                    line.move(to: CGPoint(x: e.x - (flat ? 0 : t), y: e.y - (flat ? t : 0)))
+                    line.addLine(to: CGPoint(x: e.x + (flat ? 0 : t), y: e.y + (flat ? t : 0)))
+                }
+                ctx.stroke(line, with: .color(red), lineWidth: 1)
+                ctx.draw(Text("\(Int((v * 100).rounded()))").font(.caption.bold()).foregroundColor(red), at: at, anchor: anchor)
+            }
+            if b > 0.02 {
+                dim(CGPoint(x: n.midX, y: n.maxY), CGPoint(x: n.midX, y: wall.maxY), b, label: CGPoint(x: n.midX + 6, y: (n.maxY + wall.maxY) / 2), .leading)
+            }
+            if left > 0.02 {
+                dim(CGPoint(x: wall.minX, y: n.midY), CGPoint(x: n.minX, y: n.midY), left, label: CGPoint(x: (wall.minX + n.minX) / 2, y: n.midY - 3), .bottom)
+            }
         }
     }
 }

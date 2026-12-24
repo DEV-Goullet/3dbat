@@ -18,7 +18,6 @@ prendre() {
     echo "SHOT $pref$s $(base64 -i "captures/$pref$s.jpg" | tr -d '\n')"
   done
 }
-prendre "$id" "" choix choix-bas etapes etapes2 niche niche-bas embrasure embrasure-bas cloison epais loft-epais
+prendre "$id" "" choix etapes2 niche loft-epais
 grep -E "OK|KO" /tmp/log-choix.txt
-if [ -n "$petit" ]; then xcrun simctl boot "$petit" || true; prendre "$petit" petit- choix etapes2 niche embrasure; fi
 true

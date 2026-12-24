@@ -657,6 +657,8 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
       const plusZOut = -pc.u.z * pc.n.x + pc.u.x * pc.n.z > 0
       m = [wallMat, wallMat, capMat, wallMat, plusZOut ? outer : inner, plusZOut ? inner : outer]
     }
+    // appui de fenêtre, bas de niche, muret : couleur du mur, pas celle d'un mur coupé
+    if (isWall && Array.isArray(m) && y1 < (opts.vis?.top(pc) ?? pc.h) - 0.01) m = m.map((x) => (x === capMat ? wallMat : x))
     const geo = new THREE.BoxGeometry(s1 - s0, y1 - y0, off1 - off0)
     if (after) worldUv(geo, s1 - s0, y1 - y0)
     const mesh = new THREE.Mesh(geo, m)
@@ -695,7 +697,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
         boxOn(pc, sg.s0, sg.s1, y1 - f, y1, frameMat, mid - 0.035, mid + 0.035)
         boxOn(pc, (sg.s0 + sg.s1) / 2 - 0.025, (sg.s0 + sg.s1) / 2 + 0.025, y0, y1, frameMat, mid - 0.035, mid + 0.035)
         const inSide = op.inside ? pc.off0 - 0.05 : pc.off1 + 0.05
-        boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
+        boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0 + 0.005, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
       } else if (sg.kind === 'door' && sg.dup) {
         // battant dessiné sur l'autre face : ici, seulement le passage
       } else if (sg.kind === 'door') {

@@ -170,6 +170,7 @@ struct NicheScanCoach: View {
     private var detail: String {
         !found
             ? "Filmez aussi l'intérieur des embrasures. Les creux pris en compte se colorent, puis un contour blanc entoure la niche. Passez aussi le long des corniches."
+            : niches.isEmpty ? "La profondeur sera reportée sur le plan. Filmez aussi l'intérieur des autres portes et fenêtres, cadres compris."
             : "Si le contour ne couvre pas toute la niche, continuez à la balayer. Pour des cotes précises, « Mesurer un renfoncement » se trouve dans la fiche du projet."
     }
 
