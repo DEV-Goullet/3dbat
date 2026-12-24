@@ -38,6 +38,8 @@ struct ScanResult {
     var rooms: [ScannedRoom]
     var mesh: MeshData?
     var niches: [FoundNiche] = []
+    /// Portes et fenêtres en retrait dans un mur épais
+    var reveals: [FoundNiche] = []
     var map: ARWorldMap?
     var snapshot: Data?
     /// L'iPhone s'est repéré : les nouvelles pièces sont dans le même repère que les précédentes

@@ -1,0 +1,13 @@
+name: Essai temporaire (niches et embrasures)
+on:
+  push:
+    branches: [claude/niches-murs-epais-1798095888]
+permissions: {contents: read}
+jobs:
+  linux:
+    if: contains(github.event.head_commit.message, '[linux]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ios/QA/linux/essai.sh
