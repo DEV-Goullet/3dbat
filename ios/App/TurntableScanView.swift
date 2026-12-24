@@ -161,6 +161,9 @@ struct TurntableScanView: View {
     @State private var work: URL?
     @State private var outcome: ObjectOutcomeView.Stage?
     @State private var job: Task<Void, Never>?
+    @State private var showHelp = false
+    /// Photos suspendues le temps de lire l'aide
+    @State private var pausedByHelp = false
 
     enum Phase { case intro, capture, between }
 
@@ -179,7 +182,16 @@ struct TurntableScanView: View {
                                   onClose: cancel)
             } else if phase == .intro { intro } else { capture }
         }
+        .visualHelp(.turntable, current: phase == .capture ? 3 : nil, isPresented: $showHelp)
         .tracksDeviceFlip()
+        .onChange(of: showHelp) { _, shown in
+            if shown {
+                pausedByHelp = cam.running
+                cam.pause()
+            } else if pausedByHelp {
+                resume()
+            }
+        }
         .onAppear { if work == nil { prepare() } }
         .onDisappear { cam.stop() }
         .onChange(of: cam.failed) { _, f in if let f { outcome = .failed(f, canRetry: false) } }
@@ -189,7 +201,7 @@ struct TurntableScanView: View {
         ZStack {
             CameraPreview(session: cam.session).ignoresSafeArea().opacity(0.55)
             VStack(alignment: .leading, spacing: 14) {
-                closeButton
+                HStack { closeButton; Spacer(); HelpButton(isPresented: $showHelp) }
                 Spacer()
                 Text("L'objet tourne, l'iPhone reste fixe").font(.title2.bold()).foregroundStyle(.white)
                 step("1", "Posez l'iPhone sur un support stable, à hauteur de l'objet, à 50 cm à 1 m.")
@@ -210,6 +222,7 @@ struct TurntableScanView: View {
             VStack {
                 HStack {
                     closeButton
+                    HelpButton(isPresented: $showHelp)
                     Spacer()
                     Text("Tour \(pass) · \(cam.count) photos").font(.footnote.bold())
                         .padding(8).background(.ultraThinMaterial, in: Capsule())

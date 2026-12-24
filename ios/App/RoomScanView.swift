@@ -377,6 +377,7 @@ struct RoomScanView: View {
                     .accessibilityLabel("Fermer")
                     .disabled(saving)
                     Spacer()
+                    HelpButton(isPresented: Binding(get: { showHelp }, set: { typing = false; showHelp = $0 }))
                     HStack(spacing: 6) {
                         Text("🏠")
                         Text(counterText).font(.subheadline.bold())
@@ -428,6 +429,7 @@ struct RoomScanView: View {
             }
             .upright()
         }
+        .visualHelp(helpTopic, isPresented: $showHelp)
         .tracksDeviceFlip(paused: typing)
         .keepsScreenAwake()
         .onAppear { controller.begin() }
@@ -439,7 +441,14 @@ struct RoomScanView: View {
             Button("Quitter sans enregistrer", role: .destructive) { close() }
             Button("Continuer le scan", role: .cancel) {}
         }
-        .sheet(isPresented: $showHelp) { ScanHelpSheet() }
+    }
+
+    private var helpTopic: HelpTopic {
+        switch controller.phase {
+        case .locating: return .locate
+        case .details: return .details
+        default: return .room
+        }
     }
 
     private func close() {
@@ -572,36 +581,5 @@ struct RoomScanView: View {
         .padding(16)
         .background(.white, in: RoundedRectangle(cornerRadius: 26))
         .foregroundStyle(Theme.bark)
-    }
-}
-
-/// Mode d'emploi du scan, montré au début.
-struct ScanHelpSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    private let steps: [(String, String, String)] = [
-        ("1", "Une pièce à la fois", "Placez-vous dans la pièce, faites-en lentement le tour, puis touchez « Pièce terminée »."),
-        ("2", "Vérifiez", "Continuez le scan s'il manque un mur, recommencez la pièce ou validez-la."),
-        ("3", "Pièce suivante", "Donnez un nom à la pièce, puis passez dans la voisine sans couper : l'app les assemble toute seule."),
-        ("4", "Terminez quand vous voulez", "Le projet reste ouvert : vous pourrez y ajouter des pièces un autre jour."),
-    ]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Comment scanner").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.skyInk)
-            ForEach(steps, id: \.0) { n, t, d in
-                HStack(alignment: .top, spacing: 14) {
-                    Text(n).font(.headline.weight(.bold)).frame(width: 36, height: 36).background(Theme.sun, in: Circle()).foregroundStyle(Theme.bark)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(t).font(.headline).foregroundStyle(Theme.bark)
-                        Text(d).font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
-                    }
-                }
-            }
-            Spacer()
-            Button { dismiss() } label: { Text("C'est parti !").frame(maxWidth: .infinity) }
-                .buttonStyle(.candyLeaf)
-        }
-        .padding(24)
-        .background(Theme.sand.ignoresSafeArea())
-        .presentationDetents([.large])
     }
 }

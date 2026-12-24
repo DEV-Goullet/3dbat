@@ -122,15 +122,22 @@ private struct CaptureScreen: View {
     let onFailed: (String) -> Void
     let onCancel: () -> Void
     @State private var passDone = false
+    @State private var showHelp = false
 
     var body: some View {
         ZStack {
             ObjectCaptureView(session: session).ignoresSafeArea()
             CaptureOverlay(hint: hint, photos: isCapturing ? session.numberOfShotsTaken : nil,
                            onFinishEarly: isCapturing && !passDone && session.numberOfShotsTaken >= 20 ? { session.finish() } : nil,
-                           onCancel: onCancel) { actions }
+                           onCancel: onCancel, showHelp: $showHelp) { actions }
         }
+        .visualHelp(.orbit, current: helpStep, isPresented: $showHelp)
         .tracksDeviceFlip()
+        // Pas de photos pendant la lecture de l'aide.
+        .onChange(of: showHelp) { _, shown in
+            guard isCapturing else { return }
+            if shown { session.pause() } else { session.resume() }
+        }
         .onChange(of: session.userCompletedScanPass) { _, done in if done { passDone = true } }
         .task {
             for await s in session.stateUpdates {
@@ -146,6 +153,14 @@ private struct CaptureScreen: View {
     private var isCapturing: Bool {
         if case .capturing = session.state { return true }
         return false
+    }
+
+    private var helpStep: Int {
+        switch session.state {
+        case .detecting: return 1
+        case .capturing, .finishing: return passDone ? 3 : 2
+        default: return 0
+        }
     }
 
     private var hint: String {

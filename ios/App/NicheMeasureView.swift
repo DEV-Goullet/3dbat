@@ -184,6 +184,7 @@ struct NicheMeasureView: View {
     @State private var opening: WallOpeningRef?
     @State private var measure: NicheMeasure?
     @State private var reveal: Float = 0
+    @State private var showHelp = false
 
     private var wallRef: WallRef? { project.rooms.wallRef(wallId) }
 
@@ -194,11 +195,23 @@ struct NicheMeasureView: View {
                 Group { if phase == 0 { wallScreen } else { previewScreen } }.upright()
             }
         }
+        .visualHelp(helpTopic, current: helpStep, isPresented: $showHelp)
         .tracksDeviceFlip()
         .keepsScreenAwake()
         .onDisappear { ar.stop() }
     }
 
+    private var helpTopic: HelpTopic {
+        if phase == 0 { return .recess }
+        return opening.map { .reveal($0.kind) } ?? .niche
+    }
+
+    private var helpStep: Int {
+        if phase == 0 { return wallId == nil ? 0 : 1 }
+        return min(ar.points.count, opening == nil ? 3 : 1)
+    }
+
+    /// Titre au centre ; l'aide passe dessous, à droite, pour laisser sa place au titre.
     private var header: some View {
         HStack {
             Button { ar.stop(); dismiss() } label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }
@@ -216,6 +229,7 @@ struct NicheMeasureView: View {
         ScrollView {
             VStack(spacing: 14) {
                 header
+                HStack { Spacer(); HelpButton(isPresented: $showHelp) }
                 WallChoiceCard(rooms: project.rooms, selected: $wallId)
                 if let id = wallId {
                     RecessChoiceCard(openings: project.wallOpenings.filter { $0.wallID == id }) { o in
@@ -241,6 +255,7 @@ struct NicheMeasureView: View {
                         .buttonStyle(.candySky)
                         .accessibilityLabel("Retour")
                     Spacer()
+                    HelpButton(isPresented: $showHelp)
                 }
                 .padding(.horizontal)
                 MeasureStepCard(opening: opening, count: ar.points.count, found: ar.foundDepth, aiming: ar.aiming)

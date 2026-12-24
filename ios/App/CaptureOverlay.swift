@@ -10,6 +10,7 @@ struct CaptureOverlay<Actions: View>: View {
     /// Fin anticipée, proposée pendant le tour.
     var onFinishEarly: (() -> Void)?
     let onCancel: () -> Void
+    @Binding var showHelp: Bool
     @ViewBuilder let actions: Actions
     @Environment(\.uprightAngle) private var angle
 
@@ -20,6 +21,7 @@ struct CaptureOverlay<Actions: View>: View {
                     Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
                 }
                 .accessibilityLabel("Fermer")
+                HelpButton(isPresented: $showHelp)
                 Spacer()
                 if let photos {
                     Text("\(photos) photos").font(.footnote.bold()).padding(.horizontal, 10).frame(height: 36).background(.ultraThinMaterial, in: Capsule())

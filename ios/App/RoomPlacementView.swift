@@ -20,6 +20,7 @@ struct RoomPlacementView: View {
     @State private var shift = SIMD3<Float>.zero
     @State private var drag = SIMD3<Float>.zero
     @State private var level = 0
+    @State private var showHelp = false
 
     init(rooms: [RoomData], moving ids: Set<UUID>, onSave: @escaping (Placement) -> Void) {
         fixed = rooms.filter { !ids.contains($0.id) }
@@ -44,6 +45,7 @@ struct RoomPlacementView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
+                HelpButton(isPresented: $showHelp)
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44).background(.white, in: Circle())
                 }
@@ -89,6 +91,7 @@ struct RoomPlacementView: View {
         }
         .padding(20)
         .background(Theme.background.ignoresSafeArea())
+        .visualHelp(.placement, isPresented: $showHelp)
     }
 
     /// Degrés dans le sens des aiguilles d'une montre, comme on le voit sur le plan.
