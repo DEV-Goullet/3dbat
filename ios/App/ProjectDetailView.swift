@@ -112,6 +112,11 @@ struct ProjectDetailView: View {
                         Text("🕳️ Niches et murs épais").font(.headline).foregroundStyle(Theme.bark)
                         Text("Mesurez une niche, ou la profondeur d'une fenêtre dans un mur épais. L'app vous guide.")
                             .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
+                        Button { measuringNiche = true } label: {
+                            Label("Mesurer un renfoncement", systemImage: "viewfinder").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.candySun)
+                        .disabled(project.rooms.isEmpty)
                         ForEach(project.niches ?? []) { n in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -144,11 +149,6 @@ struct ProjectDetailView: View {
                             .padding(10)
                             .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        Button { measuringNiche = true } label: {
-                            Label("Mesurer un renfoncement", systemImage: "viewfinder").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.candySun)
-                        .disabled(project.rooms.isEmpty)
                     }
                 }
 

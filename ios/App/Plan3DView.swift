@@ -86,7 +86,7 @@ struct PlanViewer: View {
             .background(.white)
             Divider()
             if mode == .flat {
-                Plan2DView(rooms: project.rooms).padding().background(.white)
+                ZoomablePlan(rooms: project.rooms)
                 PlanLegend().padding(.bottom, 12)
             } else {
                 Plan3DView(project: project)
@@ -102,6 +102,7 @@ struct Plan3DView: View {
     @State private var model: Plan3DModel?
     @State private var failed = false
     @State private var resetCount = 0
+    @State private var zoomStep = OrbitSceneView.ZoomStep()
     @State private var info: Plan3DModel.Info?
     @State private var fullWalls = false
     @State private var furniture = true
@@ -121,17 +122,15 @@ struct Plan3DView: View {
             if let model {
                 VStack(spacing: 0) {
                     ZStack(alignment: .topTrailing) {
-                        OrbitSceneView(stage: model.stage, resetCount: resetCount, label: "Maquette 3D du logement",
+                        OrbitSceneView(stage: model.stage, resetCount: resetCount, zoomStep: zoomStep, label: "Maquette 3D du logement",
                                        delegate: model, onResize: model.resize, onReady: { camera.view = $0 }) { view, point in
                             info = model.select(in: view, at: point)
                         }
-                        Button { resetCount += 1 } label: {
-                            Image(systemName: "arrow.counterclockwise").font(.headline)
-                                .foregroundStyle(Theme.skyInk).frame(width: 44, height: 44)
-                                .background(.white, in: Circle())
-                                .overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                        VStack(spacing: 10) {
+                            RoundIconButton(symbol: "plus", label: "Zoom avant") { zoomStep.advance(by: ZoomGlide.step) }
+                            RoundIconButton(symbol: "minus", label: "Zoom arrière") { zoomStep.advance(by: 1 / ZoomGlide.step) }
+                            RoundIconButton(symbol: "arrow.counterclockwise", label: "Recentrer") { resetCount += 1 }
                         }
-                        .accessibilityLabel("Recentrer")
                         .padding(12)
                     }
                     panel
