@@ -5,7 +5,7 @@ import type { Project } from './types'
 import { eqDef, netDef } from './types'
 import { polygonArea } from './geometry'
 import { buildScene } from './view3d'
-import { doorIntoInside, frameIn, hingeOff, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel, roomPoly } from './arch'
+import { doorLeaves, frameIn, frenchOf, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel, roomPoly } from './arch'
 import { furnCorners, furnDef } from './furniture'
 
 export function download(name: string, content: string | Blob, mime = 'text/plain') {
@@ -65,16 +65,12 @@ export function exportDXF(p: Project) {
     } else if (sg.kind === 'door') {
       jamb(sg.s0, 'PORTES'); jamb(sg.s1, 'PORTES')
       if (sg.dup) continue
-      const props = p.openingProps?.[op.id] ?? {}
-      const intoInside = doorIntoInside(p, op, pc)
-      const offSide = hingeOff(p, op, pc, intoInside), dir = intoInside ? -1 : 1
-      const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1
-      const H = at(pc, hs, offSide), J = at(pc, os, offSide), wd = sg.s1 - sg.s0
-      const E = { x: H.x + pc.n.x * dir * wd, z: H.z + pc.n.z * dir * wd }
-      line('PORTES', H, E)
-      const aE = deg(Math.atan2(Y(E.z) - Y(H.z), E.x - H.x)), aJ = deg(Math.atan2(Y(J.z) - Y(H.z), J.x - H.x))
-      const ccw = (aJ - aE + 360) % 360 <= 180
-      w('0', 'ARC', '8', 'PORTES', '10', H.x.toFixed(4), '20', Y(H.z).toFixed(4), '30', 0, '40', wd.toFixed(4), '50', (ccw ? aE : aJ).toFixed(3), '51', (ccw ? aJ : aE).toFixed(3))
+      for (const { H, E, J, w: wd } of doorLeaves(p, op, pc, sg.s0, sg.s1)) {
+        line('PORTES', H, E)
+        const aE = deg(Math.atan2(Y(E.z) - Y(H.z), E.x - H.x)), aJ = deg(Math.atan2(Y(J.z) - Y(H.z), J.x - H.x))
+        const ccw = (aJ - aE + 360) % 360 <= 180
+        w('0', 'ARC', '8', 'PORTES', '10', H.x.toFixed(4), '20', Y(H.z).toFixed(4), '30', 0, '40', wd.toFixed(4), '50', (ccw ? aE : aJ).toFixed(3), '51', (ccw ? aJ : aE).toFixed(3))
+      }
     } else {
       jamb(sg.s0, 'OUVERTURES'); jamb(sg.s1, 'OUVERTURES')
     }
@@ -154,7 +150,7 @@ export function exportIFC(p: Project) {
 
   const elements: string[] = []
   // IFC : z vers le haut. Plan (x, z vers le bas) -> IFC (x, -z), hauteur depuis le sol fini
-  const boxAt = (entity: string, name: string, cx: number, cz: number, ux: number, uz: number, len: number, thick: number, z0: number, h: number) => {
+  const boxAt = (entity: string, name: string, cx: number, cz: number, ux: number, uz: number, len: number, thick: number, z0: number, h: number, swing = '$') => {
     if (len < 0.005 || thick < 0.005 || h < 0.005) return
     const placementPt = pt(cx, -cz, z0)
     const ax = add(`IFCAXIS2PLACEMENT3D(${placementPt},${zDir},${dir(ux, -uz, 0)})`)
@@ -163,7 +159,7 @@ export function exportIFC(p: Project) {
     const solid = add(`IFCEXTRUDEDAREASOLID(${prof},${add(`IFCAXIS2PLACEMENT3D(${origin},$,$)`)},${zDir},${h.toFixed(4)})`)
     const rep = add(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`)
     const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`)
-    const extra = entity === 'IFCWALL' ? '.STANDARD.' : entity === 'IFCDOOR' ? `${h.toFixed(4)},${len.toFixed(4)},.DOOR.,$,$` : entity === 'IFCWINDOW' ? `${h.toFixed(4)},${len.toFixed(4)},.WINDOW.,$,$` : '$'
+    const extra = entity === 'IFCWALL' ? '.STANDARD.' : entity === 'IFCDOOR' ? `${h.toFixed(4)},${len.toFixed(4)},.DOOR.,${swing},$` : entity === 'IFCWINDOW' ? `${h.toFixed(4)},${len.toFixed(4)},.WINDOW.,$,$` : '$'
     elements.push(add(`${entity}(${guid()},${owner},${str(name)},$,$,${pl},${shape},$,${extra})`))
   }
   let k = 0
@@ -182,7 +178,7 @@ export function exportIFC(p: Project) {
       if (sg.kind === 'window') {
         boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, y0)
         boxAt('IFCWINDOW', `${room} - Fenetre`, m.x, m.z, pc.u.x, pc.u.z, L, Math.min(0.08, T), y0, y1 - y0)
-      } else if (sg.kind === 'door' && !sg.dup) boxAt('IFCDOOR', `${room} - Porte`, m.x, m.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
+      } else if (sg.kind === 'door' && !sg.dup) boxAt('IFCDOOR', `${room} - ${frenchOf(p, op.id) ? 'Porte-fenetre' : 'Porte'}`, m.x, m.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1, frenchOf(p, op.id) ? '.DOUBLE_DOOR_SINGLE_SWING.' : '$')
     }
   }
   for (const f of p.furniture ?? []) {

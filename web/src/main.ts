@@ -46,8 +46,8 @@ import { fitFloors } from './floors'
 import { Room3D } from './room3d'
 import { duplicateRoom, moveRoom, roomContent, roomSpan } from './rooms'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
-import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
-import { setReveal, doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
+import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setFrench, setKind, toggleTransom, type DimKey, type OpKind } from './edit'
+import { setReveal, doorBlockers, frenchOf, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -555,6 +555,7 @@ $('#addFab').addEventListener('click', () => {
       <div class="add-grid">
         <button data-add="opening" data-cat="window">${ic('window', 22)}Fenêtre</button>
         <button data-add="opening" data-cat="door">${ic('door', 22)}Porte</button>
+        <button data-add="opening" data-cat="french">${ic('french', 22)}Porte-fenêtre 2 vantaux</button>
         <button data-add="opening" data-cat="opening">${ic('bay', 22)}Baie libre</button>
         <button data-add="opening" data-cat="opening" data-posts="4">${ic('claustra', 22)}Claustra (poteaux)</button>
         <button data-add="niche">${ic('niche', 22)}Niche</button>
@@ -571,7 +572,7 @@ $('#addFab').addEventListener('click', () => {
   back.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((b) => b.addEventListener('click', () => {
     document.querySelector<HTMLButtonElement>('.layer-switch button[data-layer="archi"]')?.click()
     const k = b.dataset.add!
-    if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as 'door' | 'window' | 'opening', posts: b.dataset.posts ? +b.dataset.posts : undefined })
+    if (k === 'opening') editor.setTool({ kind: 'opening', cat: b.dataset.cat as OpKind, posts: b.dataset.posts ? +b.dataset.posts : undefined })
     else if (k === 'furniture') editor.setTool({ kind: 'furniture', type: b.dataset.type! })
     else if (k === 'photo') { close(); pickPhoto(); return }
     else if (k === 'clean') { close(); cleanUI(); return }
@@ -1054,7 +1055,7 @@ function syncEdit(focus = false) {
 }
 
 /** Boutons « ajouter ici » de la fiche du mur, dans la 3D. */
-function addOnWall3d(kind: 'window' | 'door' | 'opening' | 'niche' | 'wall', wallId: string) {
+function addOnWall3d(kind: OpKind | 'niche' | 'wall', wallId: string) {
   const p = current(), f = p && wallFrames(p).find((x) => x.w.id === wallId)
   if (!p || !f) return
   const at = wallTouch?.id === wallId ? wallTouch.at : null
@@ -1223,6 +1224,7 @@ function renderTools() {
       ${strayCount() ? `<button class="tool" id="cleanWalls" title="Retire les petits murs que le scan a ajoutés dans les coins, et referme ces coins"><span class="sym accent">${ic('sparkles')}</span>Nettoyer les petits murs (${strayCount()})</button>` : ''}
       <div class="tool-row">
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'door' ? 'active' : ''}" data-kind="opening" data-cat="door">${ic('door', 16)}Porte</button>
+        <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'french' ? 'active' : ''}" data-kind="opening" data-cat="french" title="Porte-fenêtre à deux vantaux">${ic('french', 16)}Porte-fenêtre</button>
         <button class="tool ${active('opening') && (t as { cat?: string }).cat === 'window' ? 'active' : ''}" data-kind="opening" data-cat="window">${ic('window', 16)}Fenêtre</button>
         <button class="tool ${active('opening') && (t as { cat?: string; posts?: number }).cat === 'opening' && !(t as { posts?: number }).posts ? 'active' : ''}" data-kind="opening" data-cat="opening">${ic('bay', 16)}Baie</button>
         <button class="tool ${active('opening') && (t as { posts?: number }).posts ? 'active' : ''}" data-kind="opening" data-cat="opening" data-posts="4">${ic('claustra', 16)}Claustra</button>
@@ -1260,7 +1262,7 @@ function renderTools() {
       else if (kind === 'photo') { pickPhoto(); return }
       else if (kind === 'glb') { pickGLB(); return }
       else if (kind === 'room' || kind === 'wall' || kind === 'section' || kind === 'niche') editor.setTool({ kind })
-      else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as 'door' | 'window' | 'opening', posts: b.dataset.posts ? +b.dataset.posts : undefined })
+      else if (kind === 'opening') editor.setTool({ kind, cat: b.dataset.cat as OpKind, posts: b.dataset.posts ? +b.dataset.posts : undefined })
       else if (kind === 'furniture') editor.setTool({ kind, type: b.dataset.type! })
       else editor.setTool({ kind: kind as 'equipment' | 'network', type: b.dataset.type!, layer: layer as LayerKind })
       renderTools()
@@ -1664,18 +1666,20 @@ function renderInspector() {
     const fy = Math.min(...p.rooms.flatMap((r) => r.walls.map((w) => w.transform[13] - w.height / 2)))
     const bottom = o.transform[13] - o.height / 2 - fy
     const props = (p.openingProps ??= {})[id] ?? {}
-    const isCl = o.category === 'opening' && !!props.posts, lead = o.category === 'door' ? doorLead(p, id) : null
-    const title = o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : isCl ? ic('claustra') + 'Claustra (poteaux bois)' : ic('bay') + 'Baie libre'
+    const isCl = o.category === 'opening' && !!props.posts, lead = o.category === 'door' ? doorLead(p, id) : null, pf = o.category === 'door' ? frenchOf(p, id) : null
+    const title = pf ? ic('french') + 'Porte-fenêtre 2 vantaux' : o.category === 'door' ? ic('door') + 'Porte' : o.category === 'window' ? ic('window') + 'Fenêtre' : isCl ? ic('claustra') + 'Claustra (poteaux bois)' : ic('bay') + 'Baie libre'
     host.innerHTML = `<h4>${title}</h4>
       <div class="grid2">
         <label>Largeur (cm)<input id="oW" type="number" value="${cm(o.width)}"></label>
         <label>Hauteur (cm)<input id="oH" type="number" value="${cm(o.height)}"></label>
         ${o.category === 'door' ? '' : `<label>${o.category === 'window' ? 'Allège' : 'Depuis le sol'} (cm)<input id="oB" type="number" min="0" value="${Math.max(0, cm(bottom))}"></label>`}
         ${o.category === 'opening' ? '' : `<label title="Mur épais : distance entre la face du mur, côté pièce, et le cadre">Retrait (cm)<input id="oR0" type="number" min="0" max="150" placeholder="au milieu" value="${props.reveal ? cm(props.reveal) : ''}"></label>`}
+        ${pf ? `<label title="Hauteur du bas du vitrage ; 0 pour un vitrage sur toute la hauteur">Soubassement (cm)<input id="oFp" type="number" min="0" value="${cm(pf.panel)}"></label><label title="Barres horizontales dans chaque vitrage">Petits bois<input id="oFb" type="number" min="0" max="6" value="${pf.bars}"></label>${pf.transom ? `<label title="Vitrage fixe au-dessus des vantaux, compris dans la hauteur">Imposte (cm)<input id="oFt" type="number" min="20" value="${cm(pf.transom)}"></label>` : ''}` : ''}
         ${isCl ? `<label>Poteaux<input id="oN" type="number" min="1" max="30" value="${props.posts}"></label><label>Muret (cm)<input id="oM" type="number" min="0" value="${cm(props.base ?? 0)}"></label>` : ''}
       </div>
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
-      ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}Charnière</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>
+      ${o.category === 'door' ? `<div class="row"><button id="oHinge">${ic('flip', 16)}${pf ? 'Côté poignée' : 'Charnière'}</button><button id="oSide">${ic('refresh', 16)}Sens d'ouverture</button></div>
+      <div class="row">${pf ? `<button id="oTr">${ic('window', 16)}${pf.transom ? "Retirer l'imposte" : 'Ajouter une imposte'}</button>` : ''}<button id="oFr">${ic(pf ? 'door' : 'french', 16)}${pf ? 'Porte simple' : 'Changer en porte-fenêtre'}</button></div>
       <label class="check-row"><input id="oExt" type="checkbox"${lead!.outside ? ' checked' : ''}> Donne sur l'extérieur ou le palier</label>${lead!.why && props.outside === undefined ? `<p class="note">${esc(lead!.why)}</p>` : ''}` : ''}
       ${placeRow()}
       <div class="row"><button id="oDup">${ic('copy', 16)}Dupliquer</button><button id="insDel" class="danger">Supprimer</button></div>
@@ -1687,6 +1691,12 @@ function renderInspector() {
     typed('#oR0', (v) => { setReveal(p, id, Math.max(0, Math.min(1.5, (v ?? 0) / 100))); return null })
     num('#oN', (v) => { p.openingProps![id] = { ...props, posts: Math.max(1, Math.min(30, Math.round(v))) } })
     num('#oM', (v) => { p.openingProps![id] = { ...props, base: Math.max(0, Math.min(o.height - 0.2, v / 100)) } })
+    num('#oFp', (v) => setFrench(p, id, { panel: Math.max(0, Math.min(o.height - (pf?.transom ?? 0) - 0.4, v / 100)) }))
+    num('#oFb', (v) => setFrench(p, id, { bars: Math.max(0, Math.min(6, Math.round(v))) }))
+    num('#oFt', (v) => setFrench(p, id, { transom: Math.max(0.2, Math.min(o.height - 1.2, v / 100)) }))
+    const frb = host.querySelector<HTMLButtonElement>('#oFr'), trb = host.querySelector<HTMLButtonElement>('#oTr')
+    if (frb) frb.onclick = () => { setKind(p, id, pf ? 'door' : 'french'); persist(); editor.render(); renderInspector() }
+    if (trb) trb.onclick = () => { toggleTransom(p, id); persist(); editor.render(); renderInspector() }
     const clb = host.querySelector<HTMLButtonElement>('#oCl')
     if (clb) clb.onclick = () => { p.openingProps![id] = { ...props, posts: isCl ? undefined : 4 }; persist(); editor.render(); renderInspector() }
     const ob = host.querySelector<HTMLInputElement>('#oExt')
@@ -2217,7 +2227,7 @@ function renderWallSheet(host: HTMLElement, wallId: string | null, onClose?: () 
   const opt = (v: string, l: string, sel: boolean) => `<option value="${v}"${sel ? ' selected' : ''}>${esc(l)}</option>`
   host.innerHTML = `<div class="ws-head"><div><h4>${ic('wall', 18)}${esc(title)}</h4><p>${esc(sub)} · ${fm(w.width)} × ${fm(w.height)} m · ${fm(w.width * w.height)} m²</p></div><button class="ne-x ws-x" title="Fermer">${ic('x', 16)}</button></div>
     <div class="ws-body">
-      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><button class="btn wide ws-room">${ic('square', 17)}Choisir toute la pièce</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
+      ${host.id === 'wallSheet' && tab === 'view3d' ? `<button class="btn primary wide ws-move">${ic('move', 17)}Déplacer, allonger, couper</button><button class="btn danger wide ws-kill">${ic('trash', 17)}Supprimer ce mur</button><button class="btn wide ws-room">${ic('square', 17)}Choisir toute la pièce</button><div class="ws-sec"><h5>Ajouter ici</h5><div class="ws-add3d">${([['window', 'window', 'Fenêtre'], ['door', 'door', 'Porte'], ['french', 'french', 'Porte-fenêtre'], ['opening', 'bay', 'Baie'], ['niche', 'niche', 'Niche'], ['wall', 'wall', 'Cloison']] as const).filter(([k]) => k !== 'wall' || !w.free).map(([k, i, l]) => `<button data-add3d="${k}">${ic(i, 18)}${l}</button>`).join('')}</div></div>` : ''}
       <div class="ws-sec"><h5>Composition</h5>
         ${info.layers.length ? wallSectionSvg(info.layers) : '<p class="ws-empty">Composition non renseignée. Choisissez un modèle courant ou ajoutez les couches une à une, de la pièce vers l\u2019autre face.</p>'}
         <label class="ws-row"><span>Modèle</span><select class="ws-preset"><option value="">${info.layers.length ? 'Remplacer par un modèle…' : 'Choisir un modèle…'}</option>${presets.map((x) => opt(x.id, x.label, false)).join('')}</select></label>

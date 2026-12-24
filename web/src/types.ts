@@ -134,6 +134,17 @@ export interface OpeningProps {
   posts?: number
   /** claustra : hauteur du muret sous les poteaux (m) */
   base?: number
+  /** porte-fenêtre à deux vantaux (l'ouverture reste une porte) ; hinge désigne alors le vantail qui porte la poignée */
+  french?: French
+}
+
+export interface French {
+  /** soubassement plein : hauteur du bas du vitrage (m), 0 pour un vitrage sur toute la hauteur */
+  panel: number
+  /** imposte vitrée au-dessus des vantaux, comprise dans la hauteur de l'ouverture (m), 0 sans imposte */
+  transom: number
+  /** petits bois horizontaux dans chaque vitrage */
+  bars: number
 }
 
 export interface Project {

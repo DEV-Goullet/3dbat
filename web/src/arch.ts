@@ -1,7 +1,7 @@
 // Modèle architectural : murs épais découpés en tronçons (mur plein, porte, fenêtre, passage).
 // Le scan donne les faces intérieures des pièces ; l'épaisseur est ajoutée vers l'extérieur,
 // et les cloisons communes à deux pièces ne sont comptées qu'une fois.
-import type { LayerKind, Project, Room, Surface } from './types'
+import type { LayerKind, Project, Room, Surface, French } from './types'
 import { defaultSettings } from './types'
 import { endpoints, center, axisX, type P2 } from './geometry'
 
@@ -384,7 +384,7 @@ export function frameIn(p: Project, op: OpeningInfo, pc: WallPiece): { mid: numb
 /** Plan des gonds : au ras du mur du côté où la porte s'ouvre, ou au cadre quand il est en retrait. */
 export function hingeOff(p: Project, op: OpeningInfo, pc: WallPiece, intoInside: boolean): number {
   const f = frameIn(p, op, pc)
-  if (f.set) return intoInside ? f.mid - f.half : f.mid + f.half
+  if (f.set || frenchOf(p, op.id)) return intoInside ? f.mid - f.half : f.mid + f.half
   return intoInside ? pc.off0 : pc.off1
 }
 
@@ -418,6 +418,55 @@ export function doorIntoInside(p: Project, op: OpeningInfo, pc: WallPiece): bool
   return op.inside
 }
 
+/** Battants d'une porte ouverts à l'équerre : gond H, bout du battant ouvert E, bout fermé J. Deux pour une porte-fenêtre. */
+export function doorLeaves(p: Project, op: OpeningInfo, pc: WallPiece, s0: number, s1: number): { H: P2; E: P2; J: P2; w: number }[] {
+  const intoInside = doorIntoInside(p, op, pc), off = hingeOff(p, op, pc, intoInside), dir = intoInside ? -1 : 1
+  const leaf = (from: number, to: number) => {
+    const H = at(pc, from, off), w = Math.abs(to - from)
+    return { H, E: { x: H.x + pc.n.x * dir * w, z: H.z + pc.n.z * dir * w }, J: at(pc, to, off), w }
+  }
+  if (frenchOf(p, op.id)) { const m = (s0 + s1) / 2; return [leaf(s0, m), leaf(s1, m)] }
+  return [p.openingProps?.[op.id]?.hinge === 'end' ? leaf(s1, s0) : leaf(s0, s1)]
+}
+
+// ---- Porte-fenêtre à deux vantaux ----
+
+export const FRENCH: French = { panel: 0.85, transom: 0, bars: 1 }
+export const frenchOf = (p: Project, id: string): French | null => p.openingProps?.[id]?.french ?? null
+
+export interface Pane { s0: number; s1: number; y0: number; y1: number }
+export interface FrenchLeaf { s0: number; s1: number; rails: Pane[]; bars: Pane[]; panels: Pane[]; glass: Pane }
+export interface FrenchParts { frame: Pane[]; leaves: [FrenchLeaf, FrenchLeaf]; transom: Pane[] }
+
+/** Dessin d'une porte-fenêtre de largeur w et de hauteur h, vue de face, depuis son angle bas : partagé par la 3D, les coupes et les élévations. */
+export function frenchParts(w: number, h: number, f: French): FrenchParts {
+  const D = Math.min(0.05, w * 0.05), M = Math.min(0.08, w * 0.07), low = Math.min(0.1, h * 0.06), mid = w / 2
+  const tr = f.transom > 0 ? Math.max(0, Math.min(f.transom, h - 1.2)) : 0, open = tr > 0.15, top = open ? h - tr : h - D
+  const box = (s0: number, s1: number, y0: number, y1: number): Pane => ({ s0, s1, y0, y1 })
+  const frame = [box(0, D, 0, h), box(w - D, w, 0, h), box(D, w - D, h - D, h)]
+  const transom: Pane[] = []
+  if (open) {
+    frame.push(box(D, w - D, top, top + D), box(mid - D / 2, mid + D / 2, top + D, h - D))
+    transom.push(box(D, mid - D / 2, top + D, h - D), box(mid + D / 2, w - D, top + D, h - D))
+  }
+  const leaf = (s0: number, s1: number): FrenchLeaf => {
+    const a = s0 + M, b = s1 - M, gt = top - M, gb = Math.min(Math.max(low, f.panel), Math.max(low, gt - 0.3))
+    const glass = box(a, b, gb, gt), rails = [box(s0, a, 0.01, top), box(b, s1, 0.01, top), box(a, b, gt, top)], panels: Pane[] = []
+    if (gb - low < 0.25) rails.push(box(a, b, 0.01, gb))
+    else {
+      // deux panneaux moulurés sous le vitrage, un seul quand le soubassement est bas
+      const pt = gb - M, cut = pt - low > 0.45 ? low + (pt - low) * 0.68 : pt
+      rails.push(box(a, b, 0.01, low), box(a, b, pt, gb))
+      panels.push(box(a, b, low, cut))
+      if (cut < pt) { rails.push(box(a, b, cut, cut + M)); panels.push(box(a, b, cut + M, pt)) }
+    }
+    const n = Math.max(0, Math.min(6, Math.round(f.bars)))
+    const bars = Array.from({ length: n }, (_, i) => { const y = gb + ((gt - gb) * (i + 1)) / (n + 1); return box(a, b, y - 0.0125, y + 0.0125) })
+    return { s0, s1, rails, bars, panels, glass }
+  }
+  return { frame, leaves: [leaf(D, mid), leaf(mid, w - D)], transom }
+}
+
 /** Claustra (baie libre garnie de poteaux bois) : nombre de poteaux et hauteur du muret, ou null. */
 export function claustraOf(p: Project, id: string): { posts: number; base: number } | null {
   const pr = p.openingProps?.[id]
@@ -438,7 +487,7 @@ export function doorBlockers(p: Project): { furn: string; op: string }[] {
   for (const pc of wallPieces(p)) for (const sg of pc.segs) {
     if (sg.kind !== 'door' && sg.kind !== 'opening') continue
     if (sg.op && claustraOf(p, sg.op.id)) continue
-    const w = sg.kind === 'opening' ? 0.5 : Math.min(0.9, sg.s1 - sg.s0)
+    const w = sg.kind === 'opening' ? 0.5 : Math.min(0.9, (sg.s1 - sg.s0) / (sg.op && frenchOf(p, sg.op.id) ? 2 : 1))
     for (const f of furn) {
       const th = (f.rot * Math.PI) / 180, c = Math.cos(th), s = Math.sin(th)
       const inF = (q: P2) => {

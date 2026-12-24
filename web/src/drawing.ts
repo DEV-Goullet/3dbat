@@ -3,7 +3,7 @@ import { sectionDims, sectionName, setSection } from './planedit'
 import type { Project, Section, LayerKind } from './types'
 import { isFloorOut, plumbGlyph } from './plumbing'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { SEL_COLOR, claustraOf, claustraPosts, doorIntoInside, frameIn, hingeOff, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
+import { SEL_COLOR, claustraOf, claustraPosts, doorLeaves, frameIn, frenchOf, frenchParts, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
@@ -11,6 +11,23 @@ import { piecesOfWall } from './wallinfo'
 import { DimLayout, textBox, textWidth } from './dimlayout'
 
 const n3 = (v: number) => +v.toFixed(4)
+
+/** Porte-fenêtre vue de face entre s0 et s1 ; same : le dessin suit le sens du mur (sinon la poignée passe de l'autre côté). */
+function frenchSvg(p: Project, id: string, s0: number, s1: number, h: number, same: boolean, R: (s0: number, s1: number, y0: number, y1: number, extra: string) => string, line: string, sw: number, pr: boolean): string {
+  const f = frenchParts(s1 - s0, h, frenchOf(p, id)!), main = ((p.openingProps?.[id]?.hinge === 'end') === same) ? 1 : 0
+  const thin = `stroke="${line}" stroke-width="${n3(sw * 0.7)}"`, body = `fill="${pr ? '#fff' : '#FBFAF7'}"`, pane = `fill="${pr ? '#f2f2f2' : '#D9ECEF'}" ${thin}`
+  const box = (q: { s0: number; s1: number; y0: number; y1: number }, extra: string) => R(s0 + q.s0, s0 + q.s1, q.y0, q.y1, extra)
+  let out = R(s0, s1, 0, h, `${body} stroke="${line}" stroke-width="${n3(sw * 1.4)}"`)
+  for (const q of f.transom) out += box(q, pane)
+  f.leaves.forEach((l, i) => {
+    out += box({ s0: l.s0, s1: l.s1, y0: 0.01, y1: Math.max(...l.rails.map((q) => q.y1)) }, `${body} ${thin}`)
+    out += box(l.glass, pane)
+    for (const q of l.bars) out += box(q, `${body} ${thin}`)
+    for (const q of l.panels) out += box(q, `fill="none" ${thin}`)
+    if (i === main) { const x = i ? l.s0 + 0.045 : l.s1 - 0.045, to = x + (i ? 0.12 : -0.12); out += box({ s0: Math.min(x, to), s1: Math.max(x, to), y0: 1.05, y1: 1.07 }, `fill="${line}"`) }
+  })
+  return out
+}
 export const fm = (v: number) => v.toFixed(2).replace('.', ',')
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
 const pts = (q: P2[]) => q.map((v) => `${n3(v.x)},${n3(v.z)}`).join(' ')
@@ -136,17 +153,16 @@ export function planSvg(p: Project, o: PlanOpts): string {
     } else if (sg.kind === 'door' && sg.dup) {
       // battant dessiné sur l'autre face
     } else if (sg.kind === 'door') {
-      const props = p.openingProps?.[op.id] ?? {}
-      const intoInside = doorIntoInside(p, op, pc)
-      const offSide = hingeOff(p, op, pc, intoInside)
-      const dir = intoInside ? -1 : 1
-      const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1
-      const H = at(pc, hs, offSide), J = at(pc, os, offSide)
-      const w = sg.s1 - sg.s0
-      const E = { x: H.x + pc.n.x * dir * w, z: H.z + pc.n.z * dir * w }
-      const cross = (E.x - H.x) * (J.z - H.z) - (E.z - H.z) * (J.x - H.x)
-      g.push(`<line x1="${n3(H.x)}" y1="${n3(H.z)}" x2="${n3(E.x)}" y2="${n3(E.z)}" stroke-width="${n3(fs * 0.14)}"/>`)
-      g.push(`<path d="M ${n3(E.x)} ${n3(E.z)} A ${n3(w)} ${n3(w)} 0 0 ${cross > 0 ? 1 : 0} ${n3(J.x)} ${n3(J.z)}" fill="none" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.15)}"/>`)
+      for (const { H, E, J, w } of doorLeaves(p, op, pc, sg.s0, sg.s1)) {
+        const cross = (E.x - H.x) * (J.z - H.z) - (E.z - H.z) * (J.x - H.x)
+        g.push(`<line x1="${n3(H.x)}" y1="${n3(H.z)}" x2="${n3(E.x)}" y2="${n3(E.z)}" stroke-width="${n3(fs * 0.14)}"/>`)
+        g.push(`<path d="M ${n3(E.x)} ${n3(E.z)} A ${n3(w)} ${n3(w)} 0 0 ${cross > 0 ? 1 : 0} ${n3(J.x)} ${n3(J.z)}" fill="none" stroke-dasharray="${n3(fs * 0.25)} ${n3(fs * 0.15)}"/>`)
+      }
+      if (frenchOf(p, op.id)) {
+        // seuil : trait du dormant, comme pour une fenêtre
+        const fr = frameIn(p, op, pc)
+        for (const off of [fr.mid - fr.half, fr.mid + fr.half]) { const a = at(pc, sg.s0, off), b = at(pc, sg.s1, off); g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}"/>`) }
+      }
     } else if (claustraOf(p, op.id)) {
       const cl = claustraOf(p, op.id)!
       const mid = (pc.off0 + pc.off1) / 2
@@ -451,7 +467,7 @@ function planDims(p: Project, pieces: WallPiece[], frames: WallFrame[], labels: 
     done.push(e)
     const dims = `${fm(w)}×${fm(op.y1 - op.y0)}`
     const variants = sg.kind === 'window' ? [`F ${dims} all. ${fm(Math.max(0, op.y0))}`, `F ${dims}`, `F ${fm(w)}`]
-      : sg.kind === 'door' ? [`P ${dims}`, `P ${fm(w)}`]
+      : sg.kind === 'door' ? (frenchOf(p, op.id) ? [`PF ${dims}`, `PF ${fm(w)}`] : [`P ${dims}`, `P ${fm(w)}`])
         : claustraOf(p, op.id) ? [`Claustra ${fm(w)}`] : [`B ${fm(w)}`]
     const inner = pc.off0 - fs * 0.75, outer = pc.off1 + fs * 0.75
     const sides = op.inside ? [inner, outer] : [outer, inner]
@@ -645,6 +661,12 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
           const xm = c[0] + (c[1] - c[0]) * (pc.n.x * u.x + pc.n.z * u.z >= 0 ? k : 1 - k)
           cut.push(`<line x1="${n3(xm)}" y1="${n3(Y(op.y0))}" x2="${n3(xm)}" y2="${n3(Y(op.y1))}" stroke="${lineC}" stroke-width="${n3(sw)}"/>`)
           cutWin.push({ x0, x1, y0: op.y0, y1: op.y1 })
+        } else if (sg.kind === 'door' && !sg.dup && frenchOf(p, op.id)) {
+          const fr = frameIn(p, op, pc), k = (fr.mid - pc.off0) / (pc.off1 - pc.off0)
+          const xm = c[0] + (c[1] - c[0]) * (pc.n.x * u.x + pc.n.z * u.z >= 0 ? k : 1 - k)
+          cut.push(R(x0, x1, 0, op.y1, `fill="${pr ? '#fff' : '#EEF6F7'}" stroke="${lineC}" stroke-width="${n3(sw)}"`))
+          cut.push(`<line x1="${n3(xm)}" y1="${n3(Y(0))}" x2="${n3(xm)}" y2="${n3(Y(op.y1))}" stroke="${lineC}" stroke-width="${n3(sw)}"/>`)
+          cutWin.push({ x0, x1, y0: 0, y1: op.y1 })
         }
       }
       continue
@@ -670,6 +692,8 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
         svg += R(s0 + 0.05, s1 - 0.05, op.y0 + 0.05, op.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`)
         const xm = (s0 + s1) / 2
         svg += `<line x1="${n3(xm)}" y1="${n3(Y(op.y0 + 0.05))}" x2="${n3(xm)}" y2="${n3(Y(op.y1 - 0.05))}" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"/>`
+      } else if (sg.kind === 'door' && frenchOf(p, op.id)) {
+        svg += frenchSvg(p, op.id, s0, s1, op.y1, pc.u.x * u.x + pc.u.z * u.z > 0, R, lineC, sw, pr)
       } else if (sg.kind === 'door') {
         svg += R(s0, s1, 0, op.y1, `fill="${pr ? '#fff' : '#F6EADF'}" stroke="${lineC}" stroke-width="${n3(sw)}"`)
         svg += R(s0 + 0.05, s1 - 0.05, 0, op.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`)
@@ -902,6 +926,9 @@ export function wallElevationSvg(p: Project, wallId: string, fs: number, pr = fa
       out.push(R(o.s0 + 0.05, o.s1 - 0.05, o.y0 + 0.05, o.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`))
       const xm = (X(o.s0) + X(o.s1)) / 2
       out.push(`<line x1="${n3(xm)}" y1="${n3(Y(o.y0 + 0.05))}" x2="${n3(xm)}" y2="${n3(Y(o.y1 - 0.05))}" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"/>`)
+    } else if (o.kind === 'door' && o.id && frenchOf(p, o.id)) {
+      const pc = wallPieces(p).find((q) => q.segs.some((g) => g.op?.id === o.id && !g.dup))
+      out.push(frenchSvg(p, o.id, o.s0, o.s1, o.y1, !pc || pc.u.x * f.u.x + pc.u.z * f.u.z > 0, R, lineC, sw, pr))
     } else if (o.kind === 'door') {
       out.push(R(o.s0, o.s1, o.y0, o.y1, `fill="${pr ? '#fff' : '#F6EADF'}" stroke="${lineC}" stroke-width="${n3(sw * 1.4)}"`))
       out.push(R(o.s0 + 0.05, o.s1 - 0.05, 0, o.y1 - 0.05, `fill="none" stroke="${lineC}" stroke-width="${n3(sw * 0.7)}"`))

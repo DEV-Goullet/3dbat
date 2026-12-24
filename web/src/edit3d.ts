@@ -6,8 +6,8 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Project } from './types'
 import type { Viewer3D } from './view3d'
-import { at } from './arch'
-import { applyRect, dimsOf, dragRect, editTarget, handlesOf, setDim, type DimKey, type EditTarget, type Guide, type Handle, type OpCat, type Rect } from './edit'
+import { at, frenchOf } from './arch'
+import { applyRect, dimsOf, dragRect, editTarget, handlesOf, setDim, type DimKey, type EditTarget, type Guide, type Handle, type OpKind, type Rect, OP_NAME } from './edit'
 import { ic } from './icons'
 import { numPad } from './numpad'
 
@@ -19,7 +19,7 @@ export interface Edit3DHooks {
   close(): void
   remove(id: string): void
   duplicate(id: string): void
-  setKind(id: string, k: OpCat): void
+  setKind(id: string, k: OpKind): void
   hinge(id: string): void
   side(id: string): void
   undo(): void
@@ -125,16 +125,18 @@ export class Edit3D {
     if (!t) return
     const msg = Date.now() < this.note.until ? this.note.text : undefined
     const h = this.on.history()
-    const kinds = t.kind === 'niche' ? '' : `<select class="e3d-kind" aria-label="Type d'ouverture">${(['door', 'window', 'opening'] as const).map((k) => `<option value="${k}"${k === t.kind ? ' selected' : ''}>${k === t.kind ? t.name : { door: 'Porte', window: 'Fenêtre', opening: 'Baie libre' }[k]}</option>`).join('')}</select>`
-    this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic({ door: 'door', window: 'window', opening: 'bay', niche: 'niche' }[t.kind], 18)}${kinds || '<b></b>'}</span>
+    const kind = t.kind === 'door' && this.p && frenchOf(this.p, t.id) ? 'french' : t.kind
+    const kinds = t.kind === 'niche' ? '' : `<select class="e3d-kind" aria-label="Type d'ouverture">${(['door', 'french', 'window', 'opening'] as const).map((k) => `<option value="${k}"${k === kind ? ' selected' : ''}>${k === kind ? t.name : OP_NAME[k]}</option>`).join('')}</select>`
+    this.bar.classList.toggle('long', kind === 'french')
+    this.bar.innerHTML = `<div class="e3d-row"><span class="e3d-name">${ic({ door: 'door', french: 'french', window: 'window', opening: 'bay', niche: 'niche' }[kind], 18)}${kinds || '<b></b>'}</span>
       <button data-a="zoom" class="primary" title="Rapprocher la vue pour voir les poignées">${ic('zoomIn', 18)}<span>Zoom</span></button>
       <button data-a="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler"${h.undo ? '' : ' disabled'}>${ic('undo', 18)}</button><button data-a="redo" title="Refaire (Ctrl+Y)" aria-label="Refaire"${h.redo ? '' : ' disabled'}>${ic('redo', 18)}</button>
       <button data-a="dup" title="Dupliquer sur le même mur" aria-label="Dupliquer">${ic('copy', 18)}</button><button data-a="del" class="danger" title="Supprimer" aria-label="Supprimer">${ic('trash', 18)}</button>
-      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${t.kind === 'door' ? `<div class="e3d-row e3d-door"><button data-a="hinge" title="Mettre les gonds de l'autre côté">${ic('flip', 17)}Côté des gonds</button><button data-a="side" title="Faire ouvrir la porte de l'autre côté du mur">${ic('refresh', 17)}Sens d'ouverture</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
+      <button data-a="ok" class="primary" title="Terminer (Échap)">${ic('check', 18)}OK</button></div>${t.kind === 'door' ? `<div class="e3d-row e3d-door"><button data-a="hinge" title="${kind === 'french' ? "Mettre la poignée sur l'autre vantail" : "Mettre les gonds de l'autre côté"}">${ic('flip', 17)}${kind === 'french' ? 'Côté de la poignée' : 'Côté des gonds'}</button><button data-a="side" title="Faire ouvrir la porte de l'autre côté du mur">${ic('refresh', 17)}Sens d'ouverture</button></div>` : ''}<p class="e3d-msg${msg ? ' warn' : ''}"></p>`
     const b = this.bar.querySelector('b')
     if (b) b.textContent = t.name
     this.bar.querySelector('.e3d-msg')!.textContent = msg ?? 'Tirez un rond, ou touchez une mesure pour la taper.'
-    this.bar.querySelector<HTMLSelectElement>('.e3d-kind')?.addEventListener('change', (e) => this.on.setKind(t.id, (e.target as HTMLSelectElement).value as OpCat))
+    this.bar.querySelector<HTMLSelectElement>('.e3d-kind')?.addEventListener('change', (e) => this.on.setKind(t.id, (e.target as HTMLSelectElement).value as OpKind))
     const act: Record<string, () => void> = { zoom: () => this.focus(), undo: () => this.on.undo(), redo: () => this.on.redo(), dup: () => this.on.duplicate(t.id), hinge: () => this.on.hinge(t.id), side: () => this.on.side(t.id), del: () => this.on.remove(t.id), ok: () => { if (this.field) this.applyField(); this.on.close() } }
     this.bar.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => (x.onclick = act[x.dataset.a!]))
   }

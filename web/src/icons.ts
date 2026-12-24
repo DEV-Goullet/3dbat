@@ -15,6 +15,7 @@ const ICONS: Record<string, Node> = {
   niche: SquareDashed, sparkles: Sparkles, ruler: Ruler, undo: Undo2, redo: Redo2, zoomIn: ZoomIn, zoomOut: ZoomOut, fit: Maximize,
   zap: Zap, drop: Droplet, building: Building2, orbit: Rotate3d, walk: Footprints, camera: Camera, network: Waypoints, eye: Eye,
   pencil: Pencil, split: Split, flip: ArrowLeftRight, refresh: RefreshCw, print: Printer, filebox: FileBox, save: Save, x: X,
+  french: [['rect', { x: 4, y: 2, width: 16, height: 20, rx: 1 }], ['path', { d: 'M12 2v20' }], ['path', { d: 'M4 14h16' }], ['path', { d: 'M9.5 11v1' }]],
   chevron: ChevronDown, check: Check, wall: BrickWall, phone: Smartphone, grid: Grid2x2, scan: ScanLine, compass: DraftingCompass,
   cube: Cuboid, columns: Columns2, spline: Spline, filedown: FileDown, layers: Layers, frame: Frame, swap: FlipHorizontal2, cloud: Cloud, plan: PencilRuler, eyeOff: EyeOff, sofa: Sofa,
   receipt: ReceiptEuro, briefcase: Briefcase, roller: PaintRoller, hammer: Hammer, clipboard: ClipboardList, mail: Mail, link: Link, copy: Copy, move: Move, rotate: RotateCw, oven: Microwave, floor: ArrowDownToLine, updown: MoveVertical, multi: SquareDashedMousePointer, rooms: LayoutPanelLeft, focus: Focus, alert: TriangleAlert,
