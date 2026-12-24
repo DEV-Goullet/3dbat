@@ -4,6 +4,9 @@ import SwiftUI
 struct Plan2DView: View {
     let rooms: [RoomData]
     var showDimensions = true
+    /// Grossissement et décalage à l'écran du plan ajusté au cadre (voir PlanZoom).
+    var zoom: CGFloat = 1
+    var offset: CGPoint = .zero
 
     var body: some View {
         Canvas { ctx, size in
@@ -22,10 +25,14 @@ struct Plan2DView: View {
                 }
             }
             let margin: CGFloat = 36
-            let scale = min((size.width - 2 * margin) / max(maxX - minX, 0.1),
-                            (size.height - 2 * margin) / max(maxY - minY, 0.1))
-            let offX = (size.width - (maxX - minX) * scale) / 2
-            let offY = (size.height - (maxY - minY) * scale) / 2
+            let fitted = min((size.width - 2 * margin) / max(maxX - minX, 0.1),
+                             (size.height - 2 * margin) / max(maxY - minY, 0.1))
+            let scale = fitted * zoom
+            let offX = (size.width - (maxX - minX) * fitted) / 2 * zoom + offset.x
+            let offY = (size.height - (maxY - minY) * fitted) / 2 * zoom + offset.y
+            // Les traits et les cotes grossissent moins vite que le plan : de près, ils laissent voir les détails.
+            let stroke = min(max(zoom, 1).squareRoot(), 2.4)
+            let textScale = min(1 + max(zoom - 1, 0) * 0.1, 1.4)
             func tr(_ p: CGPoint) -> CGPoint {
                 CGPoint(x: offX + (p.x - minX) * scale, y: offY + (p.y - minY) * scale)
             }
@@ -56,7 +63,7 @@ struct Plan2DView: View {
                 let (a, b) = w.endpoints2D
                 var path = Path()
                 path.move(to: tr(a)); path.addLine(to: tr(b))
-                ctx.stroke(path, with: .color(Color(red: 0.36, green: 0.23, blue: 0.1)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                ctx.stroke(path, with: .color(Color(red: 0.36, green: 0.23, blue: 0.1)), style: StrokeStyle(lineWidth: 5 * stroke, lineCap: .round))
             }
 
             // Ouvertures
@@ -66,7 +73,7 @@ struct Plan2DView: View {
                         let (a, b) = s.endpoints2D
                         var path = Path()
                         path.move(to: tr(a)); path.addLine(to: tr(b))
-                        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 6, lineCap: .butt))
+                        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 6 * stroke, lineCap: .butt))
                     }
                 }
             }
@@ -74,7 +81,8 @@ struct Plan2DView: View {
             // Noms des pièces (prioritaires), puis cotes sans chevauchement
             var placed: [CGRect] = []
             func fits(_ r: CGRect) -> Bool {
-                guard r.minX >= 0, r.minY >= 0, r.maxX <= size.width, r.maxY <= size.height else { return false }
+                // Plan grossi : les textes hors du cadre gardent leur place, pour que rien ne change en le déplaçant.
+                guard zoom > 1 || CGRect(origin: .zero, size: size).contains(r) else { return false }
                 if placed.contains(where: { $0.insetBy(dx: -2, dy: -2).intersects(r) }) { return false }
                 placed.append(r)
                 return true
@@ -100,12 +108,14 @@ struct Plan2DView: View {
                     let len = max(sqrt(dx * dx + dy * dy), 0.001)
                     if len < 34 { continue }
                     let text = fmt(w.width, "m")
-                    let tw = CGFloat(text.count) * 5.6 + 6
+                    let tw = (CGFloat(text.count) * 5.6 + 6) * textScale, th = 14 * textScale
+                    // Écart au mur selon son inclinaison : le texte ne mord jamais sur le trait.
+                    let gap = 2.5 * stroke + 1.5 + (abs(dy) * tw + abs(dx) * th) / len / 2
                     var done = false
                     for side in [CGFloat(1), -1] where !done {
-                        let p = CGPoint(x: mid.x - dy / len * 11 * side, y: mid.y + dx / len * 11 * side)
-                        if fits(CGRect(x: p.x - tw / 2, y: p.y - 7, width: tw, height: 14)) {
-                            ctx.draw(Text(text).font(.system(size: 10, weight: .bold)).foregroundColor(Color(red: 0.88, green: 0.11, blue: 0.28)), at: p)
+                        let p = CGPoint(x: mid.x - dy / len * gap * side, y: mid.y + dx / len * gap * side)
+                        if fits(CGRect(x: p.x - tw / 2, y: p.y - th / 2, width: tw, height: th)) {
+                            ctx.draw(Text(text).font(.system(size: 10 * textScale, weight: .bold)).foregroundColor(Color(red: 0.88, green: 0.11, blue: 0.28)), at: p)
                             done = true
                         }
                     }

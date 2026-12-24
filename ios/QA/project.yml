@@ -1,0 +1,20 @@
+name: QA
+options: {bundleIdPrefix: qa, deploymentTarget: {iOS: "17.0"}}
+settings: {base: {SWIFT_VERSION: "5.0", CODE_SIGNING_ALLOWED: NO}}
+targets:
+  Ecrans:
+    type: application
+    platform: iOS
+    sources: [ecrans/main.swift, gen/Modeles.swift, gen/Pont.swift, gen/Carte.swift, scan.json, ../App/WallReveal.swift, ../App/NicheDetector.swift, ../App/Plan2DView.swift, ../App/PlanZoom.swift, ../App/Plan3DView.swift, ../App/Plan3DScene.swift, ../App/OrbitSceneView.swift, ../App/Theme.swift]
+    info: {path: Ecrans.plist, properties: {UILaunchScreen: {}, UIUserInterfaceStyle: Light, UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]}}
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: qa.ecrans, TARGETED_DEVICE_FAMILY: "1,2"}}
+  Gestes:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [gestes]
+    dependencies: [{target: Ecrans}]
+    settings: {base: {GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "1,2"}}
+schemes:
+  Ecrans:
+    build: {targets: {Ecrans: all, Gestes: [test]}}
+    test: {targets: [Gestes]}
