@@ -17,12 +17,22 @@ struct WallFace {
     var height: Float
     /// Portes et fenêtres à ignorer : début, fin, bas, haut
     var holes: [SIMD4<Float>] = []
+    /// Portes et fenêtres du mur, dont on relève l'embrasure
+    var openings: [WallOpening] = []
 
     func point(_ s: Float, _ y: Float, _ d: Float = 0) -> SIMD3<Float> {
         origin + along * s + SIMD3(0, y, 0) + outward * d
     }
 
     var corners: [SIMD3<Float>] { [point(0, 0), point(length, 0), point(length, height), point(0, height)] }
+}
+
+/// Porte, fenêtre ou passage : s début le long du mur, b hauteur du bas, w largeur, h hauteur.
+struct WallOpening {
+    var s: Float
+    var b: Float
+    var w: Float
+    var h: Float
 }
 
 /// Niche repérée sur un mur : s début le long du mur, b hauteur du bas, w largeur, h hauteur, d profondeur.
@@ -51,6 +61,8 @@ struct NicheScan {
     var niches: [FoundNiche] = []
     /// Carrés en retrait déjà vus, posés sur le fond : 4 coins par carré
     var tiles: [[SIMD3<Float>]] = []
+    /// Portes et fenêtres en retrait dans l'épaisseur du mur
+    var reveals: [FoundNiche] = []
 }
 
 enum NicheDetector {
@@ -67,9 +79,50 @@ enum NicheDetector {
 
     static func scan(faces: [WallFace], relief: [ReliefTriangle]) -> NicheScan {
         var result = NicheScan()
-        for face in faces { scan(face, relief, into: &result) }
+        for face in faces {
+            scan(face, relief, into: &result)
+            for o in face.openings {
+                // En dessous de 15 cm, c'est une cloison ou un mur ordinaire.
+                guard let d = depth(of: o, in: face, relief: relief), d >= 0.15 else { continue }
+                result.reveals.append(FoundNiche(wall: face, s: o.s, b: o.b, w: o.w, h: o.h, d: d))
+            }
+        }
         return result
     }
+
+    /// Profondeur d'un renfoncement dont on connaît l'ouverture : d'après son fond, ou d'après ses joues
+    /// quand le fond est vitré ou ouvert. `nil` tant que l'intérieur n'a pas été assez filmé.
+    static func depth(of o: WallOpening, in face: WallFace, relief: [ReliefTriangle]) -> Float? {
+        let reach: Float = 1.2, around: Float = 0.2
+        var wall: [Float] = [], back: [Float] = [], cheeks: [Float] = []
+        var seen = Set<Int>()
+        for t in relief {
+            let v = (t.a + t.b + t.c) / 3 - face.origin
+            let z = simd_dot(v, face.outward)
+            guard z > -0.1, z < reach else { continue }
+            let x = simd_dot(v, face.along) - o.s, y = v.y - o.b
+            guard x > -around, x < o.w + around, y > -around, y < o.h + around else { continue }
+            let facing = simd_dot(t.normal, face.outward)
+            let inside = x > 0 && x < o.w && y > 0 && y < o.h
+            if facing < -0.8, !inside, abs(z) < 0.08 {
+                wall.append(z)
+            } else if facing < -0.8, inside, z > 0.03 {
+                back.append(z)
+                seen.insert(Int(x / cell) + Int(y / cell) * 1000)
+            } else if abs(facing) < 0.4, z > 0.03, near(x, 0, o.w) || near(y, 0, o.h) {
+                cheeks.append(z)
+            }
+        }
+        // La face relevée par le scan peut être décalée de 1 ou 2 cm par rapport au relief.
+        let zero = wall.count >= 8 ? median(wall) : 0
+        // Le cadre d'une fenêtre couvre environ un dixième de l'ouverture.
+        if Float(seen.count) * cell * cell >= 0.1 * o.w * o.h { return at(back, 0.6) - zero }
+        guard cheeks.count >= 12 else { return nil }
+        return at(cheeks, 0.97) - zero
+    }
+
+    private static func near(_ v: Float, _ a: Float, _ b: Float) -> Bool { min(abs(v - a), abs(v - b)) < 0.2 }
+    private static func at(_ v: [Float], _ q: Float) -> Float { v.sorted()[min(v.count - 1, Int(q * Float(v.count)))] }
 
     private static func scan(_ face: WallFace, _ relief: [ReliefTriangle], into result: inout NicheScan) {
         let nx = Int((face.length / cell).rounded(.up)), ny = Int((face.height / cell).rounded(.up))

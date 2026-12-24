@@ -188,6 +188,12 @@ final class ProjectStore: ObservableObject {
         let detected = result.niches.compactMap { $0.placed(placement).data(in: rooms.filter { ids.contains($0.id) }) }
         project.niches = (project.niches ?? []) + detected
         if project.niches?.isEmpty ?? true { project.niches = nil }
+        for r in result.reveals {
+            let r = r.placed(placement)
+            let here = project.rooms.filter { ids.contains($0.id) }
+            if let id = r.opening(in: here) { project.setReveal(r.d, wall: nil, of: [id]) }
+        }
+        project.forgetMissingOpenings()
 
         let zones = result.rooms.flatMap { $0.room.sections.map(SectionData.init) }.map { $0.placed(placement) }
         let kept = (project.zones ?? []).filter { z in
@@ -267,6 +273,7 @@ final class ProjectStore: ObservableObject {
         let before = project.rooms
         project.rooms.removeAll { $0.id == id }
         project.niches = project.niches.map { RoomAlignment.reattach($0, from: before, to: project.rooms) }
+        project.forgetMissingOpenings()
         project.hasModel = false
         try? FileManager.default.removeItem(at: modelURL(project))
         save(project)

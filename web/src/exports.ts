@@ -5,7 +5,7 @@ import type { Project } from './types'
 import { eqDef, netDef } from './types'
 import { polygonArea } from './geometry'
 import { buildScene } from './view3d'
-import { doorIntoInside, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel, roomPoly } from './arch'
+import { doorIntoInside, frameIn, hingeOff, wallPieces, segQuad, at, wallFrames, roomLabelPoint, floorLevel, roomPoly } from './arch'
 import { furnCorners, furnDef } from './furniture'
 
 export function download(name: string, content: string | Blob, mime = 'text/plain') {
@@ -60,13 +60,14 @@ export function exportDXF(p: Project) {
     const jamb = (s0: number, layer: string) => line(layer, at(pc, s0, pc.off0), at(pc, s0, pc.off1))
     if (sg.kind === 'window') {
       jamb(sg.s0, 'FENETRES'); jamb(sg.s1, 'FENETRES')
-      for (const k of [0, 0.38, 0.62, 1]) { const off = pc.off0 + (pc.off1 - pc.off0) * k; line('FENETRES', at(pc, sg.s0, off), at(pc, sg.s1, off)) }
+      const fr = frameIn(p, op, pc), half = fr.set ? fr.half : (pc.off1 - pc.off0) * 0.12
+      for (const off of [pc.off0, fr.mid - half, fr.mid + half, pc.off1]) line('FENETRES', at(pc, sg.s0, off), at(pc, sg.s1, off))
     } else if (sg.kind === 'door') {
       jamb(sg.s0, 'PORTES'); jamb(sg.s1, 'PORTES')
       if (sg.dup) continue
       const props = p.openingProps?.[op.id] ?? {}
       const intoInside = doorIntoInside(p, op, pc)
-      const offSide = intoInside ? pc.off0 : pc.off1, dir = intoInside ? -1 : 1
+      const offSide = hingeOff(p, op, pc, intoInside), dir = intoInside ? -1 : 1
       const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1
       const H = at(pc, hs, offSide), J = at(pc, os, offSide), wd = sg.s1 - sg.s0
       const E = { x: H.x + pc.n.x * dir * wd, z: H.z + pc.n.z * dir * wd }
@@ -176,11 +177,12 @@ export function exportIFC(p: Project) {
       if (sg.kind === 'wall') { boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, pc.h); continue }
       const op = sg.op!
       const y0 = Math.max(0, op.y0), y1 = Math.min(pc.h, op.y1)
+      const m = at(pc, (sg.s0 + sg.s1) / 2, frameIn(p, op, pc).mid)
       boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, y1, pc.h - y1)
       if (sg.kind === 'window') {
         boxAt('IFCWALL', wname, c.x, c.z, pc.u.x, pc.u.z, L, T, 0, y0)
-        boxAt('IFCWINDOW', `${room} - Fenetre`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.08, T), y0, y1 - y0)
-      } else if (sg.kind === 'door' && !sg.dup) boxAt('IFCDOOR', `${room} - Porte`, c.x, c.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
+        boxAt('IFCWINDOW', `${room} - Fenetre`, m.x, m.z, pc.u.x, pc.u.z, L, Math.min(0.08, T), y0, y1 - y0)
+      } else if (sg.kind === 'door' && !sg.dup) boxAt('IFCDOOR', `${room} - Porte`, m.x, m.z, pc.u.x, pc.u.z, L, Math.min(0.06, T), 0, y1)
     }
   }
   for (const f of p.furniture ?? []) {

@@ -11,7 +11,7 @@ import { Viewer3D, networkClashes } from './view3d'
 import { roomMetrics, finishesBom, technicalBom, networkLength, networkChecks, structureBom, joinery, type BomLine, doorLead } from './metres'
 import { exportOBJ, exportDXF, exportIFC, download, safeName } from './exports'
 import * as cloud from './cloud'
-import { markReceived, mergeRooms, recoverRooms } from './rescan'
+import { markReceived, mergeDetails, mergeRooms, recoverRooms } from './rescan'
 import { newerVersion } from './version'
 import { FURNITURE, furnDef, isRound, furnOptions, ensureFurniture, newFurniture, furniturePlanSvg } from './furniture'
 import { autoSections, duplicateSection, straightenSection, sectionSvg, printSheets, standardSheets, fm, planBox, planSvg, wallElevationSvg, elevationTitle } from './drawing'
@@ -47,7 +47,7 @@ import { Room3D } from './room3d'
 import { duplicateRoom, moveRoom, roomContent, roomSpan } from './rooms'
 import { canTidy, giveZone, overlaps, tidyCorner, tidyWalls, type Overlap } from './tidy'
 import { flipHinge, flipSide, addNiche, addOpening, applyRect, dimsOf, duplicateNear, noRoomFor, editTarget, removeElement, setDim, setKind, type DimKey } from './edit'
-import { doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
+import { setReveal, doorBlockers, settingsOf, wallFrames, roomPoly, archBounds, pointInPoly } from './arch'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T
 const nf = (v: number, d = 2) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -260,16 +260,14 @@ async function receiveScan(raw: unknown, name: string) {
       // Projet déjà retouché dans la WebApp : on garde ces retouches et on ajoute les nouvelles pièces et niches.
       const { added, redone } = mergeRooms(old, p)
       if (p.meshInfo) old.meshInfo = p.meshInfo
-      const ids = new Set((old.niches ?? []).map((n) => n.id))
-      const add = (p.niches ?? []).filter((n) => !ids.has(n.id) && old.rooms.some((r) => r.walls.some((w) => w.id === n.wallId)))
-      old.niches = [...(old.niches ?? []), ...add]
+      const { niches: add, reveals } = mergeDetails(old, p)
       const oids = new Set((old.objects ?? []).map((o) => o.id))
       const addO = (p.objects ?? []).filter((o) => !oids.has(o.id))
       old.objects = [...(old.objects ?? []), ...addO]
       old.updatedAt = now
       const several = (l: string[]) => l.map((n) => `« ${n} »`).join(', ')
       msg = added.length ? `${added.length > 1 ? 'Pièces ajoutées' : 'Pièce ajoutée'} à « ${old.name} » depuis l’iPhone : ${several(added)}`
-        : redone.length ? `${redone.length > 1 ? 'Pièces mises à jour' : 'Pièce mise à jour'} dans « ${old.name} » depuis l’iPhone : ${several(redone)}` : addO.length ? `${addO.length} objet${addO.length > 1 ? 's' : ''} scanné${addO.length > 1 ? 's' : ''} reçu${addO.length > 1 ? 's' : ''} pour « ${old.name} » : à poser depuis Mobilier, Objets scannés` : add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
+        : redone.length ? `${redone.length > 1 ? 'Pièces mises à jour' : 'Pièce mise à jour'} dans « ${old.name} » depuis l’iPhone : ${several(redone)}` : addO.length ? `${addO.length} objet${addO.length > 1 ? 's' : ''} scanné${addO.length > 1 ? 's' : ''} reçu${addO.length > 1 ? 's' : ''} pour « ${old.name} » : à poser depuis Mobilier, Objets scannés` : add.length ? `${add.length} niche${add.length > 1 ? 's' : ''} reçue${add.length > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : reveals ? `${reveals} embrasure${reveals > 1 ? 's' : ''} reçue${reveals > 1 ? 's' : ''} de l’iPhone pour « ${old.name} »` : `« ${old.name} » renvoyé par l’iPhone (vos retouches sont gardées)`
     }
   } else { markReceived(p); projects.unshift(p) }
   const target = projects.find((x) => x.id === p.id)!
@@ -283,7 +281,7 @@ async function receiveScan(raw: unknown, name: string) {
 
 // Empreinte du projet reçu, pour savoir s'il a été retouché depuis dans la WebApp
 function receivedSig(p: Project): string {
-  const str = JSON.stringify({ ...p, updatedAt: undefined, receivedSig: undefined, receivedRooms: undefined })
+  const str = JSON.stringify({ ...p, updatedAt: undefined, receivedSig: undefined, receivedRooms: undefined, receivedDetails: undefined })
   let h = 5381
   for (let k = 0; k < str.length; k++) h = (h * 33 + str.charCodeAt(k)) | 0
   return `${str.length}:${(h >>> 0).toString(36)}`
@@ -1638,6 +1636,7 @@ function renderInspector() {
         <label>Largeur (cm)<input id="oW" type="number" value="${cm(o.width)}"></label>
         <label>Hauteur (cm)<input id="oH" type="number" value="${cm(o.height)}"></label>
         ${o.category === 'door' ? '' : `<label>${o.category === 'window' ? 'Allège' : 'Depuis le sol'} (cm)<input id="oB" type="number" min="0" value="${Math.max(0, cm(bottom))}"></label>`}
+        ${o.category === 'opening' ? '' : `<label title="Mur épais : distance entre la face du mur, côté pièce, et le cadre">Retrait (cm)<input id="oR0" type="number" min="0" max="150" placeholder="au milieu" value="${props.reveal ? cm(props.reveal) : ''}"></label>`}
         ${isCl ? `<label>Poteaux<input id="oN" type="number" min="1" max="30" value="${props.posts}"></label><label>Muret (cm)<input id="oM" type="number" min="0" value="${cm(props.base ?? 0)}"></label>` : ''}
       </div>
       ${o.category === 'opening' ? `<div class="row"><button id="oCl">${ic(isCl ? 'bay' : 'claustra', 16)}${isCl ? 'Changer en baie libre' : 'Garnir de poteaux (claustra)'}</button></div>${isCl ? '<p>On voit au travers : cette partie n’est comptée ni dans les surfaces de mur ni dans la peinture.</p>' : ''}` : ''}
@@ -1650,6 +1649,7 @@ function renderInspector() {
     num('#oW', (v) => dim('w', v))
     num('#oH', (v) => dim('h', v))
     num('#oB', (v) => dim('b', v))
+    typed('#oR0', (v) => { setReveal(p, id, Math.max(0, Math.min(1.5, (v ?? 0) / 100))); return null })
     num('#oN', (v) => { p.openingProps![id] = { ...props, posts: Math.max(1, Math.min(30, Math.round(v))) } })
     num('#oM', (v) => { p.openingProps![id] = { ...props, base: Math.max(0, Math.min(o.height - 0.2, v / 100)) } })
     const clb = host.querySelector<HTMLButtonElement>('#oCl')

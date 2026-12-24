@@ -145,8 +145,8 @@ struct Plan3DView: View {
         }
         .task {
             guard model == nil else { return }
-            let (rooms, niches) = (project.rooms, project.niches ?? [])
-            let built = await Task.detached(priority: .userInitiated) { Plan3DModel(rooms: rooms, niches: niches) }.value
+            let (rooms, niches, reveals, thickness) = (project.rooms, project.niches ?? [], project.openingProps ?? [:], project.wallThickness ?? [:])
+            let built = await Task.detached(priority: .userInitiated) { Plan3DModel(rooms: rooms, niches: niches, reveals: reveals, thickness: thickness) }.value
             model = built
             failed = built == nil
         }

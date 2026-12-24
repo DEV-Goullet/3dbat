@@ -16,12 +16,15 @@ extension WallFace {
         let middle = a + run / 2
         if Self.isInside(middle + n * 0.15, room) { n = -n }
         self.init(id: wall.id, origin: a, along: u, outward: n, length: wall.width, height: wall.height)
-        holes = (room.doors + room.windows + room.openings).compactMap { o in
+        let onWall: [(SurfaceData, Float, Float)] = (room.doors + room.windows + room.openings).compactMap { o in
             let v = o.center - a
             guard abs(simd_dot(v, n)) < 0.6, abs(simd_dot(o.axisX, u)) > 0.8 else { return nil }
             let s = simd_dot(v, u)
-            return SIMD4(s - o.width / 2 - 0.08, s + o.width / 2 + 0.08, v.y - o.height / 2 - 0.08, v.y + o.height / 2 + 0.08)
+            guard s > 0, s < wall.width else { return nil }
+            return (o, s, v.y)
         }
+        holes = onWall.map { o, s, y in SIMD4(s - o.width / 2 - 0.08, s + o.width / 2 + 0.08, y - o.height / 2 - 0.08, y + o.height / 2 + 0.08) }
+        openings = onWall.map { o, s, y in WallOpening(s: s - o.width / 2, b: y - o.height / 2, w: o.width, h: o.height) }
     }
 
     /// Le point est-il du côté pièce ? D'après le contour du sol, sinon d'après le centre des murs.

@@ -109,8 +109,8 @@ struct ProjectDetailView: View {
                 // Niches mesurées sur place
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("🕳️ Niches et renfoncements").font(.headline).foregroundStyle(Theme.bark)
-                        Text("Le scan ne voit pas toujours les niches. Mesurez-les ici en visant 4 points, l'app vous guide.")
+                        Text("🕳️ Niches et murs épais").font(.headline).foregroundStyle(Theme.bark)
+                        Text("Mesurez une niche, ou la profondeur d'une fenêtre dans un mur épais. L'app vous guide.")
                             .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
                         ForEach(project.niches ?? []) { n in
                             HStack {
@@ -128,8 +128,24 @@ struct ProjectDetailView: View {
                             .padding(10)
                             .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
                         }
+                        ForEach(project.wallOpenings.filter { project.openingProps?[$0.id.uuidString]?.reveal != nil }) { o in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(o.title).font(.subheadline.bold()).foregroundStyle(Theme.bark)
+                                    Text(revealDetail(o)).font(.caption).foregroundStyle(Theme.bark.opacity(0.65))
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    project.removeReveal(of: o.id)
+                                    store.save(project)
+                                } label: { Image(systemName: "trash") }
+                                    .accessibilityLabel("Retirer le retrait")
+                            }
+                            .padding(10)
+                            .background(Theme.sand, in: RoundedRectangle(cornerRadius: 12))
+                        }
                         Button { measuringNiche = true } label: {
-                            Label("Mesurer une niche", systemImage: "viewfinder").frame(maxWidth: .infinity)
+                            Label("Mesurer un renfoncement", systemImage: "viewfinder").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.candySun)
                         .disabled(project.rooms.isEmpty)
@@ -172,10 +188,13 @@ struct ProjectDetailView: View {
         }
         .onDisappear { store.save(project) }
         .fullScreenCover(isPresented: $measuringNiche) {
-            NicheMeasureView(project: project) { n in
-                project.niches = (project.niches ?? []) + [n]
+            NicheMeasureView(project: project, onSave: { n in
+                project.addNiche(n)
                 store.save(project)
-            }
+            }, onSaveReveal: { depth, wall, ids in
+                project.setReveal(depth, wall: wall, of: ids)
+                store.save(project)
+            })
         }
         .fullScreenCover(item: $scan, onDismiss: {
             if !toPlace.isEmpty { placing = PlacementTask(rooms: toPlace) }
@@ -210,6 +229,13 @@ struct ProjectDetailView: View {
                 dismiss()
             }
         }
+    }
+
+    private func revealDetail(_ o: WallOpeningRef) -> String {
+        func cm(_ v: Float) -> Int { Int((v * 100).rounded()) }
+        var text = "\(o.roomName) · cadre à \(cm(project.openingProps?[o.id.uuidString]?.reveal ?? 0)) cm du bord"
+        if let t = project.wallThickness?[o.wallID.uuidString] { text += " · mur \(cm(t)) cm" }
+        return text
     }
 
     private func roomCard(_ room: Binding<RoomData>) -> some View {

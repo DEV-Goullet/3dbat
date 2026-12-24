@@ -152,7 +152,7 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
         let map = try? await arSession.currentWorldMap()
         // Le relief est enregistré à part : l'enlever allège beaucoup la carte.
         map?.anchors = []
-        return ScanResult(rooms: rooms, mesh: exportMesh(), niches: nicheScan.niches,
+        return ScanResult(rooms: rooms, mesh: exportMesh(), niches: nicheScan.niches, reveals: nicheScan.reveals,
                           map: map, snapshot: snapshot(), located: located)
     }
 
@@ -213,7 +213,7 @@ final class RoomScanController: NSObject, ObservableObject, RoomCaptureViewDeleg
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.detecting = false
-                if scan.niches.count > self.nicheScan.niches.count { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                if scan.niches.count + scan.reveals.count > self.nicheScan.niches.count + self.nicheScan.reveals.count { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 self.nicheScan = scan
             }
         }
@@ -321,7 +321,7 @@ struct DetailsCameraView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARView, context: Context) {
-        context.coordinator.niches.show(scan.niches.flatMap { NicheShape.segments($0) })
+        context.coordinator.niches.show((scan.niches + scan.reveals).flatMap { NicheShape.segments($0) })
         context.coordinator.niches.show(tiles: scan.tiles)
     }
 
@@ -476,7 +476,7 @@ struct RoomScanView: View {
                 .animation(.easeInOut, value: controller.tipIndex)
         }
         if controller.phase == .details {
-            NicheScanCoach(niches: controller.nicheScan.niches, hasTiles: !controller.nicheScan.tiles.isEmpty)
+            NicheScanCoach(niches: controller.nicheScan.niches, hasTiles: !controller.nicheScan.tiles.isEmpty, reveals: controller.nicheScan.reveals)
         }
     }
 
@@ -543,8 +543,13 @@ struct RoomScanView: View {
                 Label(n > 1 ? "\(n) niches repérées, ajoutées au plan" : "1 niche repérée, ajoutée au plan", systemImage: "checkmark.circle.fill")
                     .font(.subheadline.bold()).foregroundStyle(Theme.leaf)
             }
+            if !controller.nicheScan.reveals.isEmpty {
+                let n = controller.nicheScan.reveals.count
+                Label(n > 1 ? "\(n) embrasures relevées" : "1 embrasure relevée", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold()).foregroundStyle(Theme.leaf)
+            }
             Button { controller.startDetails() } label: {
-                Label("Ajouter les détails (niches, corniches)", systemImage: "sparkles")
+                Label("Ajouter les détails (niches, embrasures)", systemImage: "sparkles")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.candySky)

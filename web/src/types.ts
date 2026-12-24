@@ -127,6 +127,8 @@ export interface OpeningProps {
   /** porte : donne sur l'extérieur ou le palier (sinon déduit du mur) */
   outside?: boolean
   hinge?: 'start' | 'end'
+  /** mur épais : distance de la face du mur, côté pièce, au cadre (m) ; sinon le cadre est au milieu du mur */
+  reveal?: number
   out?: boolean
   /** claustra : nombre de poteaux bois dans une baie libre (on voit au travers) */
   posts?: number
@@ -147,6 +149,8 @@ export interface Project {
   receivedSig?: string
   /** pièces déjà reçues de l'iPhone et date de leur scan (id de la pièce -> date) */
   receivedRooms?: Record<string, string>
+  /** niches, retraits et épaisseurs déjà reçus de l'iPhone : ce qui est supprimé ici ne revient pas */
+  receivedDetails?: string[]
   rooms: Room[]
   hasModel?: boolean
   equipments?: Equipment[]

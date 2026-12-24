@@ -3,7 +3,7 @@ import { sectionDims, sectionName, setSection } from './planedit'
 import type { Project, Section, LayerKind } from './types'
 import { isFloorOut, plumbGlyph } from './plumbing'
 import { eqDef, netDef, ELEC_EQUIPMENT, PLUMB_EQUIPMENT, ELEC_NETWORKS, PLUMB_NETWORKS } from './types'
-import { SEL_COLOR, claustraOf, claustraPosts, doorIntoInside, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
+import { SEL_COLOR, claustraOf, claustraPosts, doorIntoInside, frameIn, hingeOff, pointInPoly, wallPieces, wallFrames, segQuad, at, roomPoly, roomLabelPoint, floorLevel, nichesOnPiece, type WallPiece, type WallFrame } from './arch'
 import { furniturePlanSvg, furnCorners, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import type { P2 } from './geometry'
@@ -128,8 +128,8 @@ export function planSvg(p: Project, o: PlanOpts): string {
     jamb(sg.s0); jamb(sg.s1)
     if (sg.kind === 'window') {
       g.push(`<polygon points="${pts(quad)}" fill="${pr ? '#fff' : '#EEF6F7'}"/>`)
-      for (const k of [0.38, 0.62]) {
-        const off = pc.off0 + (pc.off1 - pc.off0) * k
+      const fr = frameIn(p, op, pc), half = fr.set ? fr.half : (pc.off1 - pc.off0) * 0.12
+      for (const off of [fr.mid - half, fr.mid + half]) {
         const a = at(pc, sg.s0, off), b = at(pc, sg.s1, off)
         g.push(`<line x1="${n3(a.x)}" y1="${n3(a.z)}" x2="${n3(b.x)}" y2="${n3(b.z)}"/>`)
       }
@@ -138,7 +138,7 @@ export function planSvg(p: Project, o: PlanOpts): string {
     } else if (sg.kind === 'door') {
       const props = p.openingProps?.[op.id] ?? {}
       const intoInside = doorIntoInside(p, op, pc)
-      const offSide = intoInside ? pc.off0 : pc.off1
+      const offSide = hingeOff(p, op, pc, intoInside)
       const dir = intoInside ? -1 : 1
       const hs = props.hinge === 'end' ? sg.s1 : sg.s0, os = props.hinge === 'end' ? sg.s0 : sg.s1
       const H = at(pc, hs, offSide), J = at(pc, os, offSide)
@@ -641,7 +641,8 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
         if (sg.kind === 'window') {
           if (op.y0 > 0.005) cut.push(R(x0, x1, 0, op.y0, st))
           cut.push(R(x0, x1, op.y0, op.y1, `fill="${pr ? '#fff' : '#EEF6F7'}" stroke="${lineC}" stroke-width="${n3(sw)}"`))
-          const xm = (x0 + x1) / 2
+          const fr = frameIn(p, op, pc), k = (fr.mid - pc.off0) / (pc.off1 - pc.off0)
+          const xm = c[0] + (c[1] - c[0]) * (pc.n.x * u.x + pc.n.z * u.z >= 0 ? k : 1 - k)
           cut.push(`<line x1="${n3(xm)}" y1="${n3(Y(op.y0))}" x2="${n3(xm)}" y2="${n3(Y(op.y1))}" stroke="${lineC}" stroke-width="${n3(sw)}"/>`)
           cutWin.push({ x0, x1, y0: op.y0, y1: op.y1 })
         }
@@ -742,7 +743,11 @@ export function sectionSvg(p: Project, sec: Section, fs: number, pr = false): { 
   if (hasCut) {
     const st = `fill="${poche}" stroke="${lineC}" stroke-width="${n3(sw * 2)}"`
     out.push(R(c0, c1, -0.2, 0, st))
-    if (roomIv.length) for (const r of roomIv) out.push(R(r.s0 - 0.25, r.s1 + 0.25, r.h, r.h + 0.2, st))
+    if (roomIv.length) for (const r of roomIv) {
+      // la dalle couvre les murs coupés de chaque côté, même épais
+      const mur = cutIv.filter(([x0, x1]) => x1 - x0 < 1.5), g = mur.filter(([x0, x1]) => x0 < r.s0 + 0.02 && x1 > r.s0 - 0.05).map(([x0]) => x0), d = mur.filter(([x0, x1]) => x1 > r.s1 - 0.02 && x0 < r.s1 + 0.05).map(([, x1]) => x1)
+      out.push(R(Math.min(r.s0 - 0.25, ...g), Math.max(r.s1 + 0.25, ...d), r.h, r.h + 0.2, st))
+    }
     else out.push(R(c0, c1, H, H + 0.2, st))
   }
   out.push(...cut)

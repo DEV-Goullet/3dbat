@@ -31,15 +31,22 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
     private struct RoomLabel { let node: SCNNode; let size: CGSize; let area: Float }
 
     /// nil si le projet n'a aucun mur ni sol.
-    init?(rooms: [RoomData], niches: [NicheData]) {
+    init?(rooms: [RoomData], niches: [NicheData], reveals: [String: OpeningProps] = [:], thickness: [String: Float] = [:]) {
         super.init()
-        let frames = rooms.enumerated().flatMap { i, r in r.walls.compactMap { WallFrame($0, room: r, index: i) } }
+        let frames = rooms.enumerated().flatMap { i, r in
+            r.walls.compactMap { w -> WallFrame? in
+                var f = WallFrame(w, room: r, index: i)
+                if let t = thickness[w.id.uuidString] { f?.thickness = max(t, WallFrame.thin) }
+                return f
+            }
+        }
         var openings: [PlanOpening] = []
         for (i, r) in rooms.enumerated() {
             openings += r.doors.map { PlanOpening($0, .door, i) }
             openings += r.windows.map { PlanOpening($0, .window, i) }
             openings += r.openings.map { PlanOpening($0, .passage, i) }
         }
+        for i in openings.indices { openings[i].reveal = reveals[openings[i].surface.id.uuidString]?.reveal ?? 0 }
         guard !frames.isEmpty else { return nil }
 
         for (i, room) in rooms.enumerated() { addFloor(room, index: i) }
@@ -62,7 +69,9 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
         var corners: [SIMD3<Float>] = []
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
         for f in frames {
-            corners += [f.at(0, f.bottom, 0), f.at(f.length, f.bottom, 0), f.at(0, f.top(at: 0.001), 0), f.at(f.length, f.top(at: f.length - 0.001), 0)]
+            for o in [0, f.thickness] {
+                corners += [f.at(0, f.bottom, o), f.at(f.length, f.bottom, o), f.at(0, f.top(at: 0.001), o), f.at(f.length, f.top(at: f.length - 0.001), o)]
+            }
         }
         for p in corners { lo = simd_min(lo, p); hi = simd_max(hi, p) }
         // Vues de trois quarts par rapport aux murs. Le bas du plan 2D reste devant, pour s'y retrouver.
@@ -272,23 +281,28 @@ final class Plan3DModel: NSObject, SCNSceneRendererDelegate {
     }
 
     private func openingNode(_ o: PlanOpening, on f: WallFrame, from s0: Float, to s1: Float) -> SCNNode {
-        let t = WallFrame.thickness, bar: Float = 0.045
+        let t = WallFrame.thin, bar: Float = 0.045
         var mesh = PlanMesh()
+        // Mur épais : l'encadrement recule au fond de l'embrasure.
+        let back = o.reveal > 0 ? o.reveal : max(0, (f.thickness - t) / 2)
+        // Cloison commune à deux pièces, dessinée mince : les joues relient le mur au cadre.
+        if back + t > f.thickness + 0.01 { mesh.cheeks(f, s0, s1, o.y0, o.y1, depth: back + t, 2) }
         // Encadrement
-        mesh.box(f, s0, s0 + bar, o.y0, o.y1, -0.012, t + 0.012, 0)
-        mesh.box(f, s1 - bar, s1, o.y0, o.y1, -0.012, t + 0.012, 0)
-        mesh.box(f, s0 + bar, s1 - bar, o.y1 - bar, o.y1, -0.012, t + 0.012, 0)
-        if o.kind == .window { mesh.box(f, s0 + bar, s1 - bar, o.y0, o.y0 + bar, -0.012, t + 0.012, 0) }
+        mesh.box(f, s0, s0 + bar, o.y0, o.y1, back - 0.012, back + t + 0.012, 0)
+        mesh.box(f, s1 - bar, s1, o.y0, o.y1, back - 0.012, back + t + 0.012, 0)
+        mesh.box(f, s0 + bar, s1 - bar, o.y1 - bar, o.y1, back - 0.012, back + t + 0.012, 0)
+        if o.kind == .window { mesh.box(f, s0 + bar, s1 - bar, o.y0, o.y0 + bar, back - 0.012, back + t + 0.012, 0) }
         // Panneau de porte ou vitrage
         switch o.kind {
-        case .door: mesh.box(f, s0 + bar, s1 - bar, o.y0, o.y1 - bar, t / 2 - 0.018, t / 2 + 0.018, 1)
-        case .window: mesh.box(f, s0 + bar, s1 - bar, o.y0 + bar, o.y1 - bar, t / 2 - 0.006, t / 2 + 0.006, 1)
+        case .door: mesh.box(f, s0 + bar, s1 - bar, o.y0, o.y1 - bar, back + t / 2 - 0.018, back + t / 2 + 0.018, 1)
+        case .window: mesh.box(f, s0 + bar, s1 - bar, o.y0 + bar, o.y1 - bar, back + t / 2 - 0.006, back + t / 2 + 0.006, 1)
         case .passage: break
         }
-        let node = mesh.node([o.kind.frame, o.kind.panel])
+        let node = mesh.node([o.kind.frame, o.kind.panel, Paint.niche])
         node.name = o.surface.id.uuidString
         var detail = "\(cm(o.surface.width)) × \(cm(o.surface.height)) cm"
         if o.kind == .window { detail += " · allège \(cm(max(0, o.y0 - f.bottom))) cm" }
+        if o.reveal > 0 { detail += " · en retrait de \(cm(o.reveal)) cm" }
         infos[node.name!] = Info(title: o.kind.label, detail: detail)
         return node
     }
@@ -347,6 +361,8 @@ private struct PlanOpening {
     let surface: SurfaceData
     let kind: Kind
     let room: Int
+    /// Retrait du cadre dans un mur épais (m)
+    var reveal: Float = 0
     var y0: Float { surface.center.y - surface.height / 2 }
     var y1: Float { surface.center.y + surface.height / 2 }
     init(_ s: SurfaceData, _ k: Kind, _ r: Int) { surface = s; kind = k; room = r }
@@ -355,7 +371,9 @@ private struct PlanOpening {
 /// Repère d'un mur : s le long du mur, y la hauteur, o la distance à la face intérieure, vers l'extérieur.
 private struct WallFrame {
     /// Le scan ne donne que la face intérieure : épaisseur conventionnelle, ajoutée vers l'extérieur.
-    static let thickness: Float = 0.06
+    /// Mur ordinaire, volontairement mince à l'écran
+    static let thin: Float = 0.06
+    var thickness: Float = WallFrame.thin
 
     let id: UUID
     let room: Int
@@ -456,7 +474,7 @@ private struct WallFrame {
         func extend(_ corner: SIMD3<Float>) -> Float {
             for w in all where w.room == room && w.id != id {
                 for (end, dir) in [(w.at(0, 0, 0), w.along), (w.at(w.length, 0, 0), -w.along)]
-                where simd_distance(end, corner) < 0.12 && simd_dot(dir, outward) < -0.3 { return Self.thickness }
+                where simd_distance(end, corner) < 0.12 && simd_dot(dir, outward) < -0.3 { return w.thickness }
             }
             return 0
         }
@@ -495,15 +513,20 @@ private struct PlanMesh {
 
     /// Niche : fond et quatre côtés, visibles depuis la pièce, et l'arrière du volume.
     mutating func recess(_ f: WallFrame, _ s0: Float, _ s1: Float, _ y0: Float, _ y1: Float, depth d: Float) {
-        let up = SIMD3<Float>(0, 1, 0)
         quad(f.at(s0, y0, d), f.at(s1, y0, d), f.at(s1, y1, d), f.at(s0, y1, d), facing: -f.outward, 0)
-        for side in [Float(1), -1] {
-            quad(f.at(s0, y0, 0), f.at(s0, y0, d), f.at(s0, y1, d), f.at(s0, y1, 0), facing: f.along * side, 0)
-            quad(f.at(s1, y0, 0), f.at(s1, y0, d), f.at(s1, y1, d), f.at(s1, y1, 0), facing: f.along * side, 0)
-            quad(f.at(s0, y0, 0), f.at(s1, y0, 0), f.at(s1, y0, d), f.at(s0, y0, d), facing: up * side, 0)
-            quad(f.at(s0, y1, 0), f.at(s1, y1, 0), f.at(s1, y1, d), f.at(s0, y1, d), facing: up * side, 0)
-        }
+        cheeks(f, s0, s1, y0, y1, depth: d, 0)
         quad(f.at(s0, y0, d + 0.005), f.at(s1, y0, d + 0.005), f.at(s1, y1, d + 0.005), f.at(s0, y1, d + 0.005), facing: f.outward, 0)
+    }
+
+    /// Les quatre côtés d'un renfoncement, vus des deux faces.
+    mutating func cheeks(_ f: WallFrame, _ s0: Float, _ s1: Float, _ y0: Float, _ y1: Float, depth d: Float, _ m: Int) {
+        let up = SIMD3<Float>(0, 1, 0)
+        for side in [Float(1), -1] {
+            quad(f.at(s0, y0, 0), f.at(s0, y0, d), f.at(s0, y1, d), f.at(s0, y1, 0), facing: f.along * side, m)
+            quad(f.at(s1, y0, 0), f.at(s1, y0, d), f.at(s1, y1, d), f.at(s1, y1, 0), facing: f.along * side, m)
+            quad(f.at(s0, y0, 0), f.at(s1, y0, 0), f.at(s1, y0, d), f.at(s0, y0, d), facing: up * side, m)
+            quad(f.at(s0, y1, 0), f.at(s1, y1, 0), f.at(s1, y1, d), f.at(s0, y1, d), facing: up * side, m)
+        }
     }
 
     func node(_ materials: [SCNMaterial]) -> SCNNode {
@@ -522,7 +545,7 @@ private enum PlanGeometry {
 
     /// Découpe le mur en tranches verticales entre les ouvertures et les cassures du rampant.
     static func wall(_ f: WallFrame, from start: Float, to end: Float, holes: [Hole], body: inout PlanMesh, trace: inout PlanMesh) {
-        let t = WallFrame.thickness, up = SIMD3<Float>(0, 1, 0)
+        let t = f.thickness, up = SIMD3<Float>(0, 1, 0)
         var stops: [Float] = [start, end]
         stops += holes.flatMap { [$0.s0, $0.s1] }
         stops += f.outline.map(\.x)
@@ -566,7 +589,7 @@ private enum PlanGeometry {
     private static func sides(_ f: WallFrame, at s: Float, left: [(Float, Float)], right: [(Float, Float)], body: inout PlanMesh) {
         for (a, b, normal) in [(left, right, f.along), (right, left, -f.along)] {
             for (y0, y1) in a.flatMap({ subtract($0, b) }) where y1 - y0 > 0.001 {
-                body.quad(f.at(s, y0, 0), f.at(s, y0, WallFrame.thickness), f.at(s, y1, WallFrame.thickness), f.at(s, y1, 0), facing: normal, 0)
+                body.quad(f.at(s, y0, 0), f.at(s, y0, f.thickness), f.at(s, y1, f.thickness), f.at(s, y1, 0), facing: normal, 0)
             }
         }
     }

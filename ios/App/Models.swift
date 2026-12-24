@@ -20,6 +20,15 @@ struct Bat3DProject: Codable, Identifiable, Hashable {
     var niches: [NicheData]? = nil
     /// Objets scannés avec Object Capture (meubles, équipements)
     var objects: [ScannedObject]? = nil
+    /// Portes et fenêtres en retrait dans un mur épais (identifiant de l'ouverture -> réglages, comme dans la WebApp)
+    var openingProps: [String: OpeningProps]? = nil
+    /// Épaisseur des murs épais (identifiant du mur -> m)
+    var wallThickness: [String: Float]? = nil
+}
+
+struct OpeningProps: Codable, Hashable {
+    /// Retrait du cadre depuis la face intérieure du mur (m)
+    var reveal: Float? = nil
 }
 
 /// Objet scanné : dimensions réelles en mètres (largeur, hauteur, profondeur).

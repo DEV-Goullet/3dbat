@@ -5,7 +5,7 @@ import type { Project } from '../src/types'
 import { demoProject } from '../src/demo'
 import { center } from '../src/geometry'
 import { moveRoom } from '../src/rooms'
-import { markReceived, mergeRooms, recoverRooms } from '../src/rescan'
+import { markReceived, mergeDetails, mergeRooms, recoverRooms } from '../src/rescan'
 
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 const near = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} au lieu de ${b}`)
@@ -109,4 +109,28 @@ test('deux appareils : la pièce reçue par un seul est reprise, une pièce supp
   other.rooms = other.rooms.filter((r) => r.id !== last.id)
   assert.equal(recoverRooms(other, web), false)
   assert.equal(other.rooms.length, web.rooms.length - 1)
+})
+
+test('embrasure, épaisseur et niche mesurées sur l’iPhone : reçues une fois, sans revenir', () => {
+  const web = demoProject(); markReceived(web)
+  const phone = copy(web), win = phone.rooms[0].windows[0].id, wall = phone.rooms[0].walls[0].id
+  phone.openingProps = { ...phone.openingProps, [win]: { reveal: 0.42 }, inconnue: { reveal: 0.3 } }
+  phone.wallThickness = { [wall]: 0.62 }
+  phone.niches = [...(phone.niches ?? []), { id: 'neuve', wallId: wall, s: 1, w: 0.5, h: 0.5, b: 1, d: 0.3 }]
+  web.openingProps = { ...web.openingProps, [win]: { outside: true } }
+  const got = mergeDetails(web, copy(phone))
+  assert.deepEqual([got.niches.map((n) => n.id), got.reveals], [['neuve'], 1])
+  assert.deepEqual(web.openingProps![win], { outside: true, reveal: 0.42 })
+  assert.equal(web.openingProps!.inconnue, undefined)
+  assert.equal(web.wallThickness![wall], 0.62)
+  // retirées ici, elles ne reviennent pas
+  web.niches = web.niches!.filter((n) => n.id !== 'neuve')
+  delete web.openingProps![win].reveal
+  delete web.wallThickness![wall]
+  const again = mergeDetails(web, copy(phone))
+  assert.deepEqual([again.niches, again.reveals, web.wallThickness![wall]], [[], 0, undefined])
+  // une mesure refaite est reçue
+  phone.openingProps[win] = { reveal: 0.5 }
+  assert.equal(mergeDetails(web, copy(phone)).reveals, 1)
+  assert.equal(web.openingProps![win].reveal, 0.5)
 })

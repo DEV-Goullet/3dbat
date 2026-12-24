@@ -1,6 +1,6 @@
 // Pièces ajoutées ou refaites sur l'iPhone, reçues dans un projet déjà retouché dans la WebApp :
 // elles rejoignent le plan sans toucher au reste.
-import type { Project, Room, Surface } from './types'
+import type { Niche, Project, Room, Surface } from './types'
 import { center, endpoints, type P2 } from './geometry'
 import { pointInPoly, roomPoly } from './arch'
 import { moveRoom } from './rooms'
@@ -35,6 +35,39 @@ const stamps = (p: Project) => Object.fromEntries(p.rooms.map((r) => [r.id, r.sc
 /** Note les pièces reçues : une pièce supprimée ensuite dans la WebApp ne reviendra pas au prochain envoi. */
 export function markReceived(p: Project, from: Project = p) {
   p.receivedRooms = { ...p.receivedRooms, ...stamps(from) }
+  const seen = [...new Set([...(p.receivedDetails ?? []), ...detailKeys(from)])]
+  if (seen.length) p.receivedDetails = seen
+}
+
+// Une mesure refaite sur l'iPhone change de valeur : elle est alors reçue de nouveau.
+const revealKey = (id: string, v: number) => `r:${id}:${v.toFixed(3)}`
+const thickKey = (id: string, v: number) => `t:${id}:${v.toFixed(3)}`
+const detailKeys = (p: Project) => [
+  ...(p.niches ?? []).map((n) => `n:${n.id}`),
+  ...Object.entries(p.openingProps ?? {}).flatMap(([id, v]) => (v.reveal ? [revealKey(id, v.reveal)] : [])),
+  ...Object.entries(p.wallThickness ?? {}).map(([id, t]) => thickKey(id, t)),
+]
+
+/** Reporte dans `old` les niches et les embrasures mesurées sur l'iPhone, sans ramener ce qui a été supprimé ici. */
+export function mergeDetails(old: Project, inc: Project): { niches: Niche[]; reveals: number } {
+  const seen = new Set(old.receivedDetails ?? []), walls = new Set(old.rooms.flatMap((r) => r.walls.map((w) => w.id)))
+  const ops = new Set(old.rooms.flatMap((r) => [...r.doors, ...r.windows, ...r.openings].map((o) => o.id))), have = new Set((old.niches ?? []).map((n) => n.id))
+  const niches = (inc.niches ?? []).filter((n) => !have.has(n.id) && !seen.has(`n:${n.id}`) && walls.has(n.wallId))
+  if (niches.length) old.niches = [...(old.niches ?? []), ...niches]
+  let reveals = 0
+  for (const [id, v] of Object.entries(inc.openingProps ?? {})) {
+    if (!v.reveal || !ops.has(id) || seen.has(revealKey(id, v.reveal)) || old.openingProps?.[id]?.reveal === v.reveal) continue
+    old.openingProps = { ...old.openingProps, [id]: { ...old.openingProps?.[id], reveal: v.reveal } }
+    reveals++
+  }
+  for (const [id, t] of Object.entries(inc.wallThickness ?? {})) {
+    if (!walls.has(id) || seen.has(thickKey(id, t))) continue
+    const mine = old.wallThickness?.[id]
+    // une épaisseur saisie ici reste, sauf si elle ne contient plus l'embrasure mesurée
+    if (mine === undefined || mine < t || seen.has(thickKey(id, mine))) old.wallThickness = { ...old.wallThickness, [id]: t }
+  }
+  old.receivedDetails = [...new Set([...seen, ...detailKeys(inc)])]
+  return { niches, reveals }
 }
 
 /** Pièces plus récentes que ce qui a déjà été reçu. Un envoi en retard ne ramène pas une ancienne position. */
@@ -80,7 +113,7 @@ export function mergeRooms(old: Project, inc: Project): { added: string[]; redon
       old.niches = (old.niches ?? []).filter((n) => !gone.has(n.wallId))
     }
   }
-  markReceived(old, inc)
+  old.receivedRooms = { ...old.receivedRooms, ...stamps(inc) }
   return { added, redone }
 }
 

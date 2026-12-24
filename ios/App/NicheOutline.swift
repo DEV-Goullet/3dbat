@@ -11,9 +11,9 @@ struct OutlineSegment: Equatable {
 }
 
 enum NicheShape {
-    /// Tracé pendant la mesure en 4 points, selon les points déjà posés et le point visé.
-    static func segments(points: [SIMD3<Float>], target: SIMD3<Float>?) -> [OutlineSegment] {
-        let p = points + (points.count < 4 ? [target].compactMap { $0 } : [])
+    /// Tracé pendant la mesure : coin du mur, deux coins de la niche, puis profondeur.
+    static func segments(points: [SIMD3<Float>], target: SIMD3<Float>?, outward: SIMD3<Float>? = nil, depth: Float? = nil) -> [OutlineSegment] {
+        let p = points + (points.count < 3 ? [target].compactMap { $0 } : [])
         guard p.count >= 2 else { return [] }
         // Du coin du mur au bas de la niche : le long du sol, puis à la verticale.
         let foot = SIMD3(p[1].x, p[0].y, p[1].z)
@@ -22,15 +22,18 @@ enum NicheShape {
         let B = p[1], C = p[2]
         let front = [B, SIMD3(C.x, B.y, C.z), C, SIMD3(B.x, C.y, B.z)]
         out += loop(front)
-        guard p.count >= 4 else { return out }
-        let run = SIMD3(C.x - B.x, 0, C.z - B.z)
-        guard simd_length(run) > 0.03 else { return out }
-        let u = simd_normalize(run)
-        let n = SIMD3(-u.z, 0, u.x)
-        // Même calcul de profondeur que NicheMeasure.
-        let depth = simd_dot(p[3] - p[0], n)
-        if abs(depth) > 0.02 { out += box(front, front.map { $0 + n * depth }) }
+        guard points.count == 3, let depth, depth > 0.02, let n = outward else { return out }
+        out += box(front, front.map { $0 + n * depth })
         return out
+    }
+
+    /// Embrasure d'une porte ou d'une fenêtre : du mur au cadre, à l'équerre.
+    static func reveal(wall: SIMD3<Float>, outward: SIMD3<Float>, target: SIMD3<Float>) -> [OutlineSegment] {
+        let depth = simd_dot(target - wall, outward)
+        guard abs(depth) > 0.01 else { return [] }
+        // Le trait de profondeur part de la face du mur, juste devant le cadre visé.
+        let face = target - outward * depth
+        return [OutlineSegment(a: wall, b: face, width: 0.004), OutlineSegment(a: face, b: target)]
     }
 
     static func segments(_ niche: FoundNiche) -> [OutlineSegment] {
@@ -131,11 +134,12 @@ final class NicheOutline {
 struct NicheScanCoach: View {
     let niches: [FoundNiche]
     let hasTiles: Bool
+    var reveals: [FoundNiche] = []
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: niches.isEmpty ? "viewfinder" : "checkmark.circle.fill")
-                .foregroundStyle(niches.isEmpty ? Theme.sunDeep : Theme.leaf)
+            Image(systemName: found ? "checkmark.circle.fill" : "viewfinder")
+                .foregroundStyle(found ? Theme.leaf : Theme.sunDeep)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.bold))
                 Text(detail).font(.subheadline)
@@ -149,16 +153,25 @@ struct NicheScanCoach: View {
         .padding(.horizontal)
     }
 
+    private var found: Bool { !niches.isEmpty || !reveals.isEmpty }
+
     private var title: String {
+        if !reveals.isEmpty {
+            let depths = reveals.map { cm($0.d) }
+            let span = depths.min()! == depths.max()! ? "\(depths[0]) cm" : "\(depths.min()!) à \(depths.max()!) cm"
+            let text = reveals.count > 1 ? "\(reveals.count) portes et fenêtres en retrait de \(span)" : "Ouverture en retrait de \(span) dans le mur"
+            return niches.isEmpty ? text : text + ", \(niches.count) niche\(niches.count > 1 ? "s" : "")"
+        }
         if niches.count > 1 { return "\(niches.count) niches repérées" }
         if let n = niches.first { return "Niche repérée : environ \(cm(n.w)) × \(cm(n.h)) cm, profondeur \(cm(n.d)) cm" }
         return hasTiles ? "Un creux apparaît, continuez à le balayer" : "Balayez lentement la niche, à 1 m environ"
     }
 
     private var detail: String {
-        niches.isEmpty
-            ? "Les creux pris en compte se colorent, puis un contour blanc entoure la niche. Passez aussi le long des corniches."
-            : "Si le contour ne couvre pas toute la niche, continuez à la balayer. Pour des cotes précises, « Mesurer une niche » se trouve dans la fiche du projet."
+        !found
+            ? "Filmez aussi l'intérieur des embrasures. Les creux pris en compte se colorent, puis un contour blanc entoure la niche. Passez aussi le long des corniches."
+            : niches.isEmpty ? "La profondeur sera reportée sur le plan. Filmez aussi l'intérieur des autres portes et fenêtres, cadres compris."
+            : "Si le contour ne couvre pas toute la niche, continuez à la balayer. Pour des cotes précises, « Mesurer un renfoncement » se trouve dans la fiche du projet."
     }
 
     private func cm(_ v: Float) -> Int { Int((v * 100).rounded()) }

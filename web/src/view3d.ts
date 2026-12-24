@@ -7,7 +7,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Equipment, Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
-import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
+import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, frameIn, hingeOff, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
@@ -657,6 +657,8 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
       const plusZOut = -pc.u.z * pc.n.x + pc.u.x * pc.n.z > 0
       m = [wallMat, wallMat, capMat, wallMat, plusZOut ? outer : inner, plusZOut ? inner : outer]
     }
+    // appui de fenêtre, bas de niche, muret : couleur du mur, pas celle d'un mur coupé
+    if (isWall && Array.isArray(m) && y1 < (opts.vis?.top(pc) ?? pc.h) - 0.01) m = m.map((x) => (x === capMat ? wallMat : x))
     const geo = new THREE.BoxGeometry(s1 - s0, y1 - y0, off1 - off0)
     if (after) worldUv(geo, s1 - s0, y1 - y0)
     const mesh = new THREE.Mesh(geo, m)
@@ -684,7 +686,7 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
       curOp = op.id
       const y0 = Math.max(0, op.y0), y1 = Math.min(H, op.y1)
       boxOn(pc, sg.s0, sg.s1, y1, H, mats, pc.off0, pc.off1, true)
-      const mid = (pc.off0 + pc.off1) / 2
+      const fr = frameIn(p, op, pc), mid = fr.mid
       if (sg.kind === 'window') {
         boxOn(pc, sg.s0, sg.s1, 0, y0, mats, pc.off0, pc.off1, true)
         boxOn(pc, sg.s0, sg.s1, y0 + 0.02, y1 - 0.02, glassMat, mid - 0.01, mid + 0.01)
@@ -695,13 +697,13 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
         boxOn(pc, sg.s0, sg.s1, y1 - f, y1, frameMat, mid - 0.035, mid + 0.035)
         boxOn(pc, (sg.s0 + sg.s1) / 2 - 0.025, (sg.s0 + sg.s1) / 2 + 0.025, y0, y1, frameMat, mid - 0.035, mid + 0.035)
         const inSide = op.inside ? pc.off0 - 0.05 : pc.off1 + 0.05
-        boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
+        boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0 + 0.005, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
       } else if (sg.kind === 'door' && sg.dup) {
         // battant dessiné sur l'autre face : ici, seulement le passage
       } else if (sg.kind === 'door') {
         const props = p.openingProps?.[op.id] ?? {}
         const intoInside = doorIntoInside(p, op, pc)
-        const offSide = intoInside ? pc.off0 : pc.off1
+        const offSide = hingeOff(p, op, pc, intoInside)
         const dir = intoInside ? -1 : 1
         const hinge = props.hinge === 'end' ? sg.s1 : sg.s0
         const toward = props.hinge === 'end' ? -1 : 1
@@ -719,9 +721,10 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
         knob.position.set(H0.x + dv.x * (w - 0.14), 1.0, H0.z + dv.z * (w - 0.14))
         knob.userData.opId = op.id
         group.add(knob)
-        boxOn(pc, sg.s0, sg.s0 + 0.04, 0, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
-        boxOn(pc, sg.s1 - 0.04, sg.s1, 0, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
-        boxOn(pc, sg.s0, sg.s1, y1 - 0.04, y1, frameMat, pc.off0 - 0.01, pc.off1 + 0.01)
+        const [f0, f1] = fr.set ? [mid - fr.half, mid + fr.half] : [pc.off0 - 0.01, pc.off1 + 0.01]
+        boxOn(pc, sg.s0, sg.s0 + 0.04, 0, y1, frameMat, f0, f1)
+        boxOn(pc, sg.s1 - 0.04, sg.s1, 0, y1, frameMat, f0, f1)
+        boxOn(pc, sg.s0, sg.s1, y1 - 0.04, y1, frameMat, f0, f1)
       } else {
         const cl = claustraOf(p, op.id)
         if (cl) {
