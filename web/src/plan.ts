@@ -6,7 +6,7 @@ import { duplicateSection, planSvg, planBox, sectionMarkSvg, dimSvg, fm } from '
 import { furnCorners, isOval, isRound, newFurniture, snapFurniture } from './furniture'
 import { applyBox, boxOf, dragFace, furnAxes, moveFurn, spinFurn, type FurnBox } from './furnedit'
 import { adoptObject } from './objects'
-import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicateNear, noRoomFor, editTarget, removeElement, surfaceOf } from './edit'
+import { addNiche, addOpening, applyRect, dimsOf, dragRect, duplicateNear, noRoomFor, editTarget, removeElement, surfaceOf, type OpKind } from './edit'
 import { OpenDrag, rankHits, setSection, sideNames, SectionDrag, sectionDims, sectionName, type Hit, type HitKind, type OpenHandle, type SecHandle } from './planedit'
 import { carried, carriedText, dragWall, resetWall, wallDims, wallMode, wallTarget, type WallHandle, type WallTarget } from './walls'
 import { addWall, partDepth, snapPart, snapWallPoint } from './build'
@@ -24,7 +24,7 @@ export type Tool =
   | { kind: 'section' }
   | { kind: 'room' }
   | { kind: 'wall' }
-  | { kind: 'opening'; cat: 'door' | 'window' | 'opening'; posts?: number }
+  | { kind: 'opening'; cat: OpKind; posts?: number }
   | { kind: 'measure' }
   | { kind: 'niche' }
   | { kind: 'photo'; id: string }
@@ -703,8 +703,8 @@ export class PlanEditor {
   }
 
   /** Une ouverture posée plus étroite que d'habitude, faute de place : on le dit. */
-  private shrunk(p: Project, id: string, cat: 'door' | 'window' | 'opening') {
-    const w = surfaceOf(p, id)?.width ?? 9, std = { door: 0.83, window: 1.2, opening: 0.9 }[cat]
+  private shrunk(p: Project, id: string, cat: OpKind) {
+    const w = surfaceOf(p, id)?.width ?? 9, std = { french: 1.4, door: 0.83, window: 1.2, opening: 0.9 }[cat]
     if (w < std - 0.005) this.onNotice(`Largeur réduite à ${Math.round(w * 100)} cm : c'est la place libre sur ce mur.`)
   }
 

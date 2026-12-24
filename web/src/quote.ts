@@ -91,6 +91,7 @@ export const CATALOG: Record<string, Ouvrage> = {
   'floor.vinyl': { lot: 'floor', label: 'Sol vinyle (lames LVT) posé', unit: 'm²', price: 45, perDay: 25 },
   'floor.skirting': { lot: 'floor', label: 'Plinthes posées', unit: 'm', price: 14, perDay: 40 },
   'join.door': { lot: 'join', label: 'Bloc-porte intérieur posé', unit: 'u', price: 420, perDay: 3 },
+  'join.french': { lot: 'join', label: 'Porte-fenêtre deux vantaux posée', unit: 'u', price: 1600, perDay: 2 },
   'join.window': { lot: 'join', label: 'Fenêtre PVC double vitrage posée', unit: 'u', price: 950, perDay: 2 },
 }
 
@@ -217,7 +218,7 @@ export function quoteLines(p: Project): QLine[] {
     if (w.floor && w.floor !== 'none') add(`floor.${w.floor}`, floor * 1.08, r.name)
     if (w.skirting) add('floor.skirting', m.skirting * 1.08, r.name)
     if (tileArea) add('tile.wall', tileArea * 1.1, r.name)
-    if (w.doors) for (const d of r.doors) if (!doorSeen.has(d.id)) { doorSeen.add(d.id); add('join.door', 1, r.name); add('demo.joinery', 1, r.name) }
+    if (w.doors) for (const d of r.doors) if (!doorSeen.has(d.id)) { doorSeen.add(d.id); add(p.openingProps?.[d.id]?.french ? 'join.french' : 'join.door', 1, r.name); add('demo.joinery', 1, r.name) }
     if (w.windows && r.windows.length) { add('join.window', r.windows.length, r.name); add('demo.joinery', r.windows.length, r.name) }
   }
   // problèmes relevés sur les fiches de murs (cloisons communes comptées une fois)

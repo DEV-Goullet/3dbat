@@ -47,7 +47,7 @@ export function groupNames(p: Project, ids: string[]): string {
     const k = archKind(p, id)
     if (k === 'wall') add('Mur')
     else if (k === 'niche') add('Niche')
-    else if (k === 'op') { const o = surfaceOf(p, id)!; add(o.category === 'door' ? 'Porte' : o.category === 'window' ? 'Fenêtre' : p.openingProps?.[id]?.posts ? 'Claustra' : 'Baie') }
+    else if (k === 'op') { const o = surfaceOf(p, id)!; add(o.category === 'door' ? (p.openingProps?.[id]?.french ? 'Porte-fenêtre' : 'Porte') : o.category === 'window' ? 'Fenêtre' : p.openingProps?.[id]?.posts ? 'Claustra' : 'Baie') }
   }
   for (const f of pick(p.furniture, ids)) add(f.label || furnDef(f.type).label)
   for (const e of pick(p.equipments, ids)) add((eqDef(e.type)?.label ?? 'Équipement').replace(/ \(.*\)/, ''))

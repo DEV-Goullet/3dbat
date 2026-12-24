@@ -4,7 +4,7 @@ import type { Project, Room, Network, Equipment } from './types'
 import { defaultSettings, netDef } from './types'
 import { openingTwins } from './edit'
 import { polygonArea, polylineLength, ceilingHeight } from './geometry'
-import { at, CIRCULATION, claustraOf, doorIntoInside, pointInPoly, roomPoly, wallPieces } from './arch'
+import { at, CIRCULATION, claustraOf, doorIntoInside, frenchOf, pointInPoly, roomPoly, wallPieces } from './arch'
 
 export interface RoomMetrics {
   floorArea: number | null
@@ -195,6 +195,7 @@ export function doorLeads(p: Project): Map<string, DoorLead> {
     if (own !== undefined) out.set(id, { outside: own, why: 'Choisi par vous.' })
     else if (!pc.ext) out.set(id, { outside: false, why: 'Entre deux pièces.' })
     else if ([0.3, 0.6, 0.9].some((d) => { const q = at(pc, mid, pc.off1 + d); return polys.some((pl, k) => k !== pc.roomIdx && pl && pointInPoly(q, pl)) })) out.set(id, { outside: false, why: 'Une pièce se trouve juste derrière.' })
+    else if (frenchOf(p, id)) out.set(id, { outside: true, why: '' })
     else if (w < 0.78) out.set(id, { outside: false, why: `Porte intérieure supposée : ${Math.round(w * 100)} cm, c'est étroit pour une entrée.` })
     else if (hall && !doorIntoInside(p, sg.op!, pc)) out.set(id, { outside: false, why: "Porte intérieure supposée : elle s'ouvre vers une pièce non scannée." })
     else {
@@ -216,16 +217,16 @@ export function joinery(p: Project): JoineryRow[] {
   const leads = doorLeads(p)
   const seen = new Set<string>()
   const rows: JoineryRow[] = []
-  const count: Record<string, number> = { door: 0, window: 0, opening: 0 }
+  const count: Record<string, number> = { door: 0, french: 0, window: 0, opening: 0 }
   for (const pc of wallPieces(p)) for (const sg of pc.segs) {
     if (!sg.op || sg.dup || seen.has(sg.op.id)) continue
     seen.add(sg.op.id)
     const room = p.rooms.find((r) => [...r.doors, ...r.windows, ...r.openings].some((s) => s.id === sg.op!.id))
-    const k = sg.kind as 'door' | 'window' | 'opening'
+    const k = sg.kind === 'door' && frenchOf(p, sg.op.id) ? 'french' : sg.kind as 'door' | 'window' | 'opening'
     count[k]++
     rows.push({
-      ref: `${k === 'door' ? 'P' : k === 'window' ? 'F' : 'B'}${count[k]}`,
-      kind: k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : claustraOf(p, sg.op.id) ? `Claustra (${claustraOf(p, sg.op.id)!.posts} poteaux bois)` : 'Baie libre',
+      ref: `${k === 'french' ? 'PF' : k === 'door' ? 'P' : k === 'window' ? 'F' : 'B'}${count[k]}`,
+      kind: k === 'french' ? 'Porte-fenêtre 2 vantaux' : k === 'door' ? 'Porte' : k === 'window' ? 'Fenêtre' : claustraOf(p, sg.op.id) ? `Claustra (${claustraOf(p, sg.op.id)!.posts} poteaux bois)` : 'Baie libre',
       room: room?.name ?? '',
       w: sg.s1 - sg.s0, h: sg.op.y1 - sg.op.y0, sill: Math.max(0, sg.op.y0),
       where: (leads.get(sg.op.id)?.outside ?? pc.ext) ? 'extérieur' : 'cloison',
@@ -255,6 +256,7 @@ export function structureBom(p: Project): BomLine[] {
   const n = (k: string, where?: string) => j.filter((r) => r.kind === k && (!where || r.where === where)).length
   if (n('Porte', 'cloison')) lines.push({ item: 'Portes intérieures', qty: n('Porte', 'cloison'), unit: 'u' })
   if (n('Porte', 'extérieur')) lines.push({ item: 'Portes donnant sur l\'extérieur ou le palier', qty: n('Porte', 'extérieur'), unit: 'u' })
+  if (n('Porte-fenêtre 2 vantaux')) lines.push({ item: 'Portes-fenêtres deux vantaux', qty: n('Porte-fenêtre 2 vantaux'), unit: 'u', note: 'détail dans le tableau des menuiseries' })
   if (n('Fenêtre')) lines.push({ item: 'Fenêtres', qty: n('Fenêtre'), unit: 'u', note: 'détail dans le tableau des menuiseries' })
   for (const nc of p.niches ?? []) lines.push({ item: `Niche${nc.label && !nc.label.startsWith('Détectée') ? ' ' + nc.label : ''}`, qty: 1, unit: 'u', note: `${Math.round(nc.w * 100)} × ${Math.round(nc.h * 100)} cm, profondeur ${Math.round(nc.d * 100)} cm, à ${Math.round(nc.b * 100)} cm du sol` })
   if ((p.furniture ?? []).length) lines.push({ item: 'Mobilier et équipements posés', qty: (p.furniture ?? []).length, unit: 'u' })

@@ -7,7 +7,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import type { Equipment, Project, LayerKind } from './types'
 import { eqDef, netDef } from './types'
-import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, frameIn, hingeOff, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
+import { SEL_COLOR, selColorOf, claustraOf, claustraPosts, doorIntoInside, frameIn, frenchOf, frenchParts, hingeOff, wallPieces, wallFrames, wallColliders, at, roomPoly, roomLabelPoint, archBounds, pointInPoly, nichesOnPiece, type NicheCut, type WallPiece, type Collider } from './arch'
 import { furnitureObject, furnDef } from './furniture'
 import { roomMetrics } from './metres'
 import { worksOf, wallColorOf, TILE_H } from './quote'
@@ -576,7 +576,7 @@ function inFurniture(o: THREE.Object3D | null, id: string) {
 }
 
 /** walls : ne construire que ces murs et leurs ouvertures (mise à jour rapide pendant un geste). */
-export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> | null; clip?: NetClip; vis?: RoomVis | null } = { tech: true }) {
+export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; walls?: Set<string> | null; clip?: NetClip; vis?: RoomVis | null; /** vantaux des portes-fenêtres ouverts (visite) */ open?: boolean } = { tech: true }) {
   const group = new THREE.Group()
   const after = !!opts.after
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf7f7f4, roughness: 0.92, side: THREE.DoubleSide })
@@ -587,6 +587,8 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
   const postMat = new THREE.MeshStandardMaterial({ color: 0x8f6340, roughness: 0.85 })
   const newDoorMat = new THREE.MeshStandardMaterial({ color: 0xf4f3ef, roughness: 0.35 })
   const glassMat = new THREE.MeshStandardMaterial({ color: 0x9cc9d0, transparent: true, opacity: 0.35, roughness: 0.05 })
+  const handleMat = new THREE.MeshStandardMaterial({ color: 0x8b9290, roughness: 0.35, metalness: 0.4 })
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0xe9eae7, roughness: 0.6 })
   const sillMat = new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.6 })
   const wallMeshes: THREE.Mesh[] = []
 
@@ -700,6 +702,45 @@ export function buildScene(p: Project, opts: { tech: boolean; after?: boolean; w
         boxOn(pc, sg.s0 - 0.03, sg.s1 + 0.03, y0 - 0.03, y0 + 0.005, sillMat, Math.min(inSide, mid), Math.max(inSide, mid))
       } else if (sg.kind === 'door' && sg.dup) {
         // battant dessiné sur l'autre face : ici, seulement le passage
+      } else if (sg.kind === 'door' && frenchOf(p, op.id)) {
+        const parts = frenchParts(sg.s1 - sg.s0, y1, frenchOf(p, op.id)!), hf = fr.half
+        for (const q of parts.frame) boxOn(pc, sg.s0 + q.s0, sg.s0 + q.s1, q.y0, q.y1, frameMat, mid - hf, mid + hf)
+        for (const q of parts.transom) boxOn(pc, sg.s0 + q.s0, sg.s0 + q.s1, q.y0, q.y1, glassMat, mid - 0.01, mid + 0.01)
+        const intoInside = doorIntoInside(p, op, pc), off = hingeOff(p, op, pc, intoInside)
+        // axe z local tourné vers l'extérieur de la pièce (+1) ou vers elle (-1)
+        const nz = -pc.u.z * pc.n.x + pc.u.x * pc.n.z > 0 ? 1 : -1, dir = (intoInside ? -1 : 1) * nz
+        const main = p.openingProps?.[op.id]?.hinge === 'end' ? 1 : 0
+        parts.leaves.forEach((lf, i) => {
+          const hinge = i ? lf.s1 : lf.s0, g = new THREE.Group(), H0 = at(pc, sg.s0 + hinge, off)
+          const shut = Math.atan2(-pc.u.z, pc.u.x), wide = shut + (i ? 1 : -1) * dir * (Math.PI / 2)
+          g.position.set(H0.x, 0, H0.z)
+          g.rotation.y = opts.open ? wide : shut
+          g.userData = { opId: op.id, swing: { shut, wide } }
+          const add = (q: { s0: number; s1: number; y0: number; y1: number }, m: THREE.Material, t: number, z = 0) => {
+            const b = new THREE.Mesh(new THREE.BoxGeometry(q.s1 - q.s0, q.y1 - q.y0, t), m)
+            b.position.set((q.s0 + q.s1) / 2 - hinge, (q.y0 + q.y1) / 2, (mid - off) * nz + z)
+            b.castShadow = m !== glassMat
+            b.receiveShadow = true
+            b.userData.opId = op.id
+            g.add(b)
+          }
+          const T = hf * 1.6
+          for (const q of lf.rails) add(q, frameMat, T)
+          for (const q of lf.panels) add(q, panelMat, T * 0.45)
+          for (const q of lf.bars) add(q, frameMat, T * 0.6)
+          add(lf.glass, glassMat, 0.014)
+          if (i === main) {
+            // battement entre les deux vantaux, et béquille de chaque côté
+            const m = i ? lf.s0 : lf.s1, away = i ? 1 : -1, top = Math.max(...lf.rails.map((q) => q.y1)), hx = m + away * 0.045
+            add({ s0: m - 0.02, s1: m + 0.02, y0: 0.01, y1: top }, frameMat, 0.012, (dir * T) / 2)
+            for (const side of [-1, 1]) {
+              add({ s0: hx - 0.014, s1: hx + 0.014, y0: 0.94, y1: 1.12 }, handleMat, 0.01, side * (T / 2 + 0.005))
+              add({ s0: Math.min(hx, hx + away * 0.12), s1: Math.max(hx, hx + away * 0.12), y0: 1.05, y1: 1.07 }, handleMat, 0.018, side * (T / 2 + 0.04))
+              add({ s0: hx - 0.009, s1: hx + 0.009, y0: 1.051, y1: 1.069 }, handleMat, 0.04, side * (T / 2 + 0.02))
+            }
+          }
+          group.add(g)
+        })
       } else if (sg.kind === 'door') {
         const props = p.openingProps?.[op.id] ?? {}
         const intoInside = doorIntoInside(p, op, pc)
@@ -1109,9 +1150,9 @@ export class Viewer3D {
     this.vis = this.makeVis()
     this.keep = new Set(this.hiId ? [this.hiId] : [])
     this.netKey = this.netsKept()
-    this.content = buildScene(p, { tech: true, after: this.after || this.split != null, clip: this.netClip, vis: this.vis })
+    this.content = buildScene(p, { open: this.mode === 'walk', tech: true, after: this.after || this.split != null, clip: this.netClip, vis: this.vis })
     if (this.split != null) {
-      this.before = buildScene(p, { tech: true, after: false, clip: this.netClip, vis: this.vis })
+      this.before = buildScene(p, { open: this.mode === 'walk', tech: true, after: false, clip: this.netClip, vis: this.vis })
       this.before.visible = false
       this.scene.add(this.before)
     }
@@ -1222,11 +1263,11 @@ export class Viewer3D {
     if (!p || !c) return
     this.highlight(null)
     this.vis = this.makeVis()
-    const part = buildScene(p, { tech: false, vis: this.vis, after: this.after || this.split != null, walls: ids })
+    const part = buildScene(p, { open: this.mode === 'walk', tech: false, vis: this.vis, after: this.after || this.split != null, walls: ids })
     const ops = new Set<string>()
     for (const pc of wallPieces(p)) if (ids?.has(pc.wallId)) for (const g of pc.segs) if (g.op) ops.add(g.op.id)
     const old = c.children.filter((o) => !ids ? o.userData.piece || o.userData.opId || o.userData.floor : (o.userData.piece && ids.has(o.userData.wallId)) || ops.has(o.userData.opId))
-    for (const o of old) { c.remove(o); (o as THREE.Mesh).geometry?.dispose() }
+    for (const o of old) { c.remove(o); disposeTree(o) }
     this.applyXray(part)
     const gone = new Set(old)
     c.userData.wallMeshes = [...(c.userData.wallMeshes as THREE.Mesh[]).filter((m) => !gone.has(m)), ...(part.userData.wallMeshes as THREE.Mesh[])]
@@ -1902,7 +1943,7 @@ export class Viewer3D {
       const inSide = op.inside ? pc.off0 - 0.05 : pc.off1 + 0.05
       const c = at(pc, (sg.s0 + sg.s1) / 2, inSide)
       const l = at(pc, sg.s0, inSide), r = at(pc, sg.s1, inSide)
-      const kindName = sg.kind === 'door' ? 'P' : sg.kind === 'window' ? 'F' : 'B'
+      const kindName = sg.kind === 'door' ? (frenchOf(p, op.id) ? 'PF' : 'P') : sg.kind === 'window' ? 'F' : 'B'
       const sel = { kind: 'op' as const, id: op.id }
       const L = new THREE.Vector3(l.x, op.y1, l.z), R = new THREE.Vector3(r.x, op.y1, r.z)
       const u = R.clone().sub(L).normalize()
@@ -2003,7 +2044,11 @@ export class Viewer3D {
     this.controls.enabled = m === 'orbit'
     this.avatar.g.visible = m === 'walk'
     this.host.classList.toggle('walking', m === 'walk')
-    if (m === 'walk') this.spawn()
+    if (m === 'walk') {
+      // les portes-fenêtres s'ouvrent pour laisser passer
+      for (const c of [this.content, this.before]) c?.traverse((o) => { if (o.userData.swing) o.rotation.y = o.userData.swing.wide })
+      this.spawn()
+    }
     else if (this.project) this.show(this.project, true)
   }
 

@@ -83,6 +83,29 @@ for (const s of sizes) {
     }
     await pg.evaluate(() => { const e = window.__editor(); e.select(null); e.project().sections = []; e.changed() })
   }
+  // porte-fenêtre : posée à la place d'une fenêtre, imposte ajoutée, vue en 3D, comptée à part, puis annulée
+  {
+    const pf = () => pg.evaluate(() => { const e = window.__editor(), p = e.project(), id = e.selected, o = p.rooms.flatMap((r) => r.doors).find((d) => d.id === id); return o && { id, w: o.width, h: o.height, ...p.openingProps?.[id]?.french } })
+    await pg.evaluate(() => { const e = window.__editor(), r = e.project().rooms.find((x) => x.name === 'Chambre 2'); e.select(r.windows[0].id); e.deleteSelected(); e.fit() })
+    await click('.tool[data-cat="french"]')
+    const q = await pg.evaluate(() => { const m = window.__editor().svg.getScreenCTM(); return { x: m.a * 11.5 + m.e, y: m.f } })
+    await pg.mouse.click(q.x, q.y); await wait(300); await shot('04e-plan-porte-fenetre')
+    const a = await pf()
+    if (!a || Math.abs(a.w - 1.4) > 0.01 || !a.panel) problems.push(`${s} : la porte-fenêtre n'est pas posée (${JSON.stringify(a)})`)
+    else {
+      await click('#oTr'); await wait(200)
+      const c = await pf()
+      if (!(c.transom > 0.2) || !(c.h > a.h)) problems.push(`${s} : l'imposte ne s'ajoute pas (${JSON.stringify(c)})`)
+      await click('.tabs button[data-tab="view3d"]'); await wait(1500)
+      await pg.evaluate((i) => { window.__v3d.onOpPick(i) }, a.id); await wait(300); await click('.e3d-bar [data-a="zoom"]'); await wait(900); await shot('10d0-3d-porte-fenetre')
+      await click('.e3d-bar [data-a="ok"]'); await pg.evaluate(() => { const v = window.__v3d; v.show(v.project, true) }); await click('.tabs button[data-tab="metres"]'); await wait(300)
+      if (!(await pg.evaluate(() => [...document.querySelectorAll('#tab-metres td')].some((t) => t.textContent === 'PF1')))) problems.push(`${s} : la porte-fenêtre manque au tableau des menuiseries`)
+      await click('.tabs button[data-tab="plan"]'); await wait(300)
+    }
+    for (let i = 0; i < 3; i++) { await click('#undoBtn'); await wait(100) }
+    if (await pg.evaluate(() => { const r = window.__editor().project().rooms.find((x) => x.name === 'Chambre 2'); return r.windows.length !== 1 || r.doors.some((d) => d.width > 1.3) })) problems.push(`${s} : annuler ne retire pas la porte-fenêtre`)
+    await pg.evaluate(() => window.__editor().select(null))
+  }
   if (s === 'phone' || s === 'tabp') { await click('#addFab'); await shot('05-ajouter'); await pg.keyboard.press('Escape'); await pg.reload({ waitUntil: 'networkidle0' }); await wait(800) }
   // meuble sur le plan : tirer un côté, tourner, mesure impossible refusée
   {

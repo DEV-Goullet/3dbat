@@ -1,10 +1,12 @@
 // Modification directe des ouvertures et des niches (sans affichage) : ce qu'on peut saisir, jusqu'où,
 // sur quoi ça s'accroche, et l'écriture dans le projet. Utilisé par la 3D, le plan et les tests.
-import type { Niche, Project, Surface } from './types'
+import type { French, Niche, Project, Surface } from './types'
 import { center, makeSurface } from './geometry'
-import { at, doorIntoInside, floorLevel, nichesOnPiece, samePlace, wallFrames, wallPieces, type WallPiece } from './arch'
+import { at, doorIntoInside, floorLevel, FRENCH, frenchOf, nichesOnPiece, samePlace, wallFrames, wallPieces, type WallPiece } from './arch'
 
 export type OpCat = 'door' | 'window' | 'opening'
+/** Ce qu'on choisit à l'écran : la porte-fenêtre est enregistrée comme une porte garnie de deux vantaux vitrés. */
+export type OpKind = OpCat | 'french'
 export interface Rect { s0: number; s1: number; y0: number; y1: number; d: number }
 export type Handle = 's0' | 's1' | 'y0' | 'y1' | 'move' | 'd'
 export type DimKey = 'w' | 'h' | 'b' | 'd' | 'l' | 'r'
@@ -35,7 +37,7 @@ export interface EditTarget {
 
 export interface EditResult { rect: Rect; guides: Guide[]; limit: string | null }
 
-export const OP_NAME: Record<OpCat | 'niche', string> = { door: 'Porte', window: 'Fenêtre', opening: 'Baie libre', niche: 'Niche' }
+export const OP_NAME: Record<OpKind | 'niche', string> = { french: 'Porte-fenêtre', door: 'Porte', window: 'Fenêtre', opening: 'Baie libre', niche: 'Niche' }
 const LE: Record<OpCat | 'niche', string> = { door: 'la porte', window: 'la fenêtre', opening: 'la baie', niche: 'la niche' }
 const MIN = { op: { w: 0.3, h: 0.2 }, niche: { w: 0.05, h: 0.05 } }
 const EPS = 1e-4
@@ -156,7 +158,7 @@ export function editTarget(p: Project, id: string): EditTarget | null {
     if (g.op.kind === kind) widths.push({ w: g.s1 - g.s0, label: `Même largeur que ${who}` })
   }
   const roomName = p.rooms.find((r) => niche ? r.walls.some((w) => w.id === niche.wallId) : [...r.doors, ...r.windows, ...r.openings].some((o) => o.id === id))?.name ?? ''
-  const name = niche ? (niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche') : kind === 'opening' && p.openingProps?.[id]?.posts ? 'Claustra' : OP_NAME[kind]
+  const name = niche ? (niche.label && !niche.label.startsWith('Détectée') ? niche.label : 'Niche') : kind === 'opening' && p.openingProps?.[id]?.posts ? 'Claustra' : OP_NAME[kind === 'door' && frenchOf(p, id) ? 'french' : kind]
   return { id, kind, name, roomName, pc, walls: [...new Set([...mine, ...along].map((q) => q.wallId))], rect, lim, side, blockers, levels, widths, twins }
 }
 
@@ -340,24 +342,24 @@ function busyOn(p: Project, wallId: string, y0: number, y1: number, forNiche: bo
   return out.filter((b) => b.s1 > 0 && b.s0 < f.L)
 }
 
-const NEW_OP = (cat: OpCat, posts?: number) => (cat === 'door' ? { w: 0.83, min: 0.6, h: 2.04, b: 0 } : cat === 'window' ? { w: 1.2, min: 0.4, h: 1.25, b: 0.95 } : posts ? { w: 1.5, min: 0.4, h: 9, b: 0 } : { w: 0.9, min: 0.6, h: 2.1, b: 0 })
+const NEW_OP = (cat: OpKind, posts?: number) => (cat === 'french' ? { w: 1.4, min: 1, h: 2.15, b: 0 } : cat === 'door' ? { w: 0.83, min: 0.6, h: 2.04, b: 0 } : cat === 'window' ? { w: 1.2, min: 0.4, h: 1.25, b: 0.95 } : posts ? { w: 1.5, min: 0.4, h: 9, b: 0 } : { w: 0.9, min: 0.6, h: 2.1, b: 0 })
 /** Pourquoi une ouverture ne peut pas être ajoutée sur ce mur : ce qu'il faut, et ce qui reste. */
-export function noRoomFor(p: Project, wallId: string, cat: OpCat | 'niche', posts?: number): string {
+export function noRoomFor(p: Project, wallId: string, cat: OpKind | 'niche', posts?: number): string {
   const f = wallFrames(p).find((x) => x.w.id === wallId)
   if (!f) return 'Pas assez de place sur ce mur.'
   const min = cat === 'niche' ? 0.1 : NEW_OP(cat, posts).min, busy = cat === 'niche' ? busyOn(p, wallId, nicheAt(f.h).b, nicheAt(f.h).b + nicheAt(f.h).h, true) : busyOn(p, wallId, 0, f.h, false)
   let from = 0.05, best = 0
   for (const b of busy.sort((x, y) => x.s0 - y.s0).concat({ s0: f.L, s1: f.L })) { best = Math.max(best, b.s0 - 0.05 - from); from = Math.max(from, b.s1 + 0.05) }
-  const what = cat === 'opening' && posts ? 'un claustra' : { door: 'une porte', window: 'une fenêtre', opening: 'une baie', niche: 'une niche' }[cat]
+  const what = cat === 'opening' && posts ? 'un claustra' : { french: 'une porte-fenêtre', door: 'une porte', window: 'une fenêtre', opening: 'une baie', niche: 'une niche' }[cat]
   return `Il faut au moins ${Math.round(min * 100)} cm libres pour ${what}. ${best < 0.01 ? 'Ce mur est plein.' : `Il en reste ${Math.floor(best * 100)} sur ce mur.`}`
 }
 const nicheAt = (H: number) => ({ h: Math.min(0.4, H - 0.2), b: Math.min(1.2, Math.max(0, H - 0.6)) })
 
 /** Ajoute une ouverture au plus près de l'abscisse s ; null si la place manque. */
-export function addOpening(p: Project, wallId: string, s: number, cat: OpCat, posts?: number): string | null {
+export function addOpening(p: Project, wallId: string, s: number, kind: OpKind, posts?: number): string | null {
   const f = wallFrames(p).find((x) => x.w.id === wallId)
   if (!f) return null
-  const spec = NEW_OP(cat, posts)
+  const spec = NEW_OP(kind, posts), cat = kind === 'french' ? 'door' : kind
   const spot = freeSpot(busyOn(p, wallId, 0, f.h, false), f.L, s, spec.w, spec.min)
   if (!spot) return null
   const q = (k: number) => ({ x: f.a.x + f.u.x * k, z: f.a.z + f.u.z * k })
@@ -366,6 +368,7 @@ export function addOpening(p: Project, wallId: string, s: number, cat: OpCat, po
   surf.parentId = wallId
   put(p.rooms[f.i], cat, surf)
   if (posts) (p.openingProps ??= {})[surf.id] = { posts }
+  if (kind === 'french') (p.openingProps ??= {})[surf.id] = { french: { ...FRENCH } }
   return surf.id
 }
 
@@ -411,9 +414,9 @@ const listOf = (r: Project['rooms'][number], c: OpCat) => (c === 'door' ? r.door
 function put(r: Project['rooms'][number], c: OpCat, s: Surface) { s.category = c; listOf(r, c).push(s) }
 
 /** Change une fenêtre en porte, une porte en baie… des deux côtés de la cloison. */
-export function setKind(p: Project, id: string, cat: OpCat) {
-  const t = editTarget(p, id)
-  if (!t || t.kind === 'niche' || t.kind === cat) return
+export function setKind(p: Project, id: string, kind: OpKind) {
+  const t = editTarget(p, id), cat = kind === 'french' ? 'door' : kind
+  if (!t || t.kind === 'niche' || (t.kind === cat && !!frenchOf(p, id) === (kind === 'french'))) return
   for (const k of [id, ...t.twins]) for (const r of p.rooms) for (const c of ['door', 'window', 'opening'] as const) {
     const l = listOf(r, c), i = l.findIndex((o) => o.id === k)
     if (i >= 0 && c !== cat) { put(r, cat, l.splice(i, 1)[0]); break }
@@ -421,6 +424,31 @@ export function setKind(p: Project, id: string, cat: OpCat) {
   // une porte descend jusqu'au sol
   if (cat === 'door' && t.rect.y0 > 0) applyRect(p, t, { ...t.rect, y0: 0 })
   if (cat !== 'opening' && p.openingProps) for (const k of [id, ...t.twins]) if (p.openingProps[k]) { delete p.openingProps[k].posts; delete p.openingProps[k].base }
+  setFrench(p, id, kind === 'french' ? {} : null)
+  // deux vantaux demandent plus de place qu'une porte simple
+  const n = kind === 'french' ? editTarget(p, id) : null
+  if (n && n.rect.s1 - n.rect.s0 < NEW_OP('french').min) applyRect(p, n, setDim(n, 'w', NEW_OP('french').w).rect)
+}
+
+/** Règle une porte-fenêtre, des deux côtés de la cloison ; null en refait une porte simple. */
+export function setFrench(p: Project, id: string, patch: Partial<French> | null) {
+  const cur = frenchOf(p, id) ?? FRENCH
+  for (const k of [id, ...openingTwins(p, id)]) {
+    if (!patch) { if (p.openingProps?.[k]) delete p.openingProps[k].french; continue }
+    const all = (p.openingProps ??= {})
+    all[k] = { ...all[k], french: { ...cur, ...patch } }
+  }
+}
+
+/** Ajoute une imposte au-dessus des vantaux, ou la retire : les vantaux gardent leur hauteur tant que le mur le permet. */
+export function toggleTransom(p: Project, id: string) {
+  const t = editTarget(p, id), f = frenchOf(p, id)
+  if (!t || !f) return
+  const h = t.rect.y1 - t.rect.y0
+  if (f.transom > 0) { applyRect(p, t, setDim(t, 'h', h - f.transom).rect); setFrench(p, id, { transom: 0 }); return }
+  const r = setDim(t, 'h', Math.min(h + 0.6, t.lim.H - 0.05 - t.rect.y0)).rect, up = Math.max(h, r.y1 - r.y0)
+  if (up > h) applyRect(p, t, r)
+  setFrench(p, id, { transom: Math.round(Math.max(0.3, up - h) * 100) / 100 })
 }
 
 export function removeElement(p: Project, id: string) {
