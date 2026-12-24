@@ -33,7 +33,7 @@
     <div class="tabs">
       <div class="view-switch">
         <button data-tab="plan" class="active"><i data-ic="plan"></i><span class="lbl">Plan</span></button>
-        <button data-tab="split" title="Plan et 3D côte à côte : ce que vous touchez d'un côté change de couleur de l'autre"><i data-ic="columns"></i><span class="lbl">Plan + 3D</span></button>
+        <button data-tab="split" title="Plan et 3D ensemble : ce que vous touchez d'un côté change de couleur de l'autre"><i data-ic="columns"></i><span class="lbl">Plan + 3D</span></button>
         <button data-tab="view3d"><i data-ic="cube"></i><span class="lbl">3D</span></button>
       </div>
       <div class="doc-tabs">
@@ -66,7 +66,7 @@
           <button id="zoomIn" title="Zoomer"><i data-ic="zoomIn"></i></button><button id="zoomOut" title="Dézoomer"><i data-ic="zoomOut"></i></button><button id="fitBtn" title="Tout voir"><i data-ic="fit"></i></button>
         </div>
         <div id="hint" class="hint"></div>
-        <button id="addFab" class="add-fab" title="Ajouter une porte, une fenêtre, un meuble…"><i data-ic="plus" data-size="22"></i><span>Ajouter</span></button>
+        <button id="addFab" class="add-fab" title="Ajouter une porte, une fenêtre, un meuble…"><i data-ic="plus" data-size="22"></i><span class="fab-add">Ajouter</span><span class="fab-tools">Outils</span></button>
       </div>
     </section>
     <section id="tab-view3d" class="tab">
@@ -109,9 +109,9 @@
       <div id="dimChip" class="dim-chip"></div>
       <div id="flatCard" class="flat-card" hidden></div>
       <aside id="wallSheet" class="wall-sheet" aria-label="Fiche du mur"></aside>
-      <div id="walkHelp" class="walk-help">ZQSD ou flèches pour marcher, Maj pour courir, glisser pour regarder, molette pour reculer</div>
+      <div id="walkHelp" class="walk-help"><span class="wh-keys">ZQSD ou flèches pour marcher, Maj pour courir, glisser pour regarder, molette pour reculer</span><span class="wh-touch">Le rond pour marcher, glisser pour regarder</span></div>
     </section>
-    <div id="splitBar" class="split-bar" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Largeur du plan et de la 3D" title="Glisser pour élargir le plan ou la 3D, double-clic pour partager à parts égales"></div>
+    <div id="splitBar" class="split-bar" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Partage entre le plan et la 3D" title="Glisser pour agrandir le plan ou la 3D, double-clic pour partager à parts égales"></div>
     <section id="tab-sections" class="tab">
       <aside class="tools" id="secList"></aside>
       <div class="plan-wrap"><div id="secHost" class="plan-host sec-host"></div></div>

@@ -1560,7 +1560,7 @@ export class Viewer3D {
       }
       if (ph) { this.onPhotoPick(ph); return }
       this.lastAt = this.pickAt(e.clientX, e.clientY)?.at ?? null
-      if (this.linked && !(this.after && this.split == null)) { this.onPick(this.pickAny(e.clientX, e.clientY)); return }
+      if (this.linked && !(this.after && this.split == null)) { this.onPick(this.pickAny(e.clientX, e.clientY, e.pointerType === 'touch')); return }
       if (!this.after && this.split == null) {
         // ouverture ou niche : on la corrige sur place ; retoucher au même endroit choisit le mur
         const again = this.hiId && this.lastPick && this.lastPick.view === this.viewKey() && Math.hypot(e.clientX - this.lastPick.x, e.clientY - this.lastPick.y) < 6
@@ -1773,7 +1773,7 @@ export class Viewer3D {
    * Élément visible sous le pointeur, quel qu'il soit. À travers un mur transparent, un meuble ou un réseau
    * bien visible passe avant le mur ; recliquer au même endroit passe à l'élément suivant.
    */
-  private pickAny(cx: number, cy: number): string | null {
+  private pickAny(cx: number, cy: number, touch = false): string | null {
     if (!this.content) return null
     const r = this.renderer.domElement.getBoundingClientRect()
     const cast = (x: number, y: number, root: THREE.Object3D) => {
@@ -1791,15 +1791,16 @@ export class Viewer3D {
     const hits = cast(cx, cy, this.content)
     if (this.xray) hits.forEach(sort)
     else for (const h of hits) { sort(h); if (solid.length + ghost.length) break }
-    // les réseaux et prises sont fins : quelques pixels de tolérance
+    // les réseaux et prises sont fins : quelques pixels de tolérance, davantage au doigt
+    const t = touch ? 11 : 5, same = touch ? 16 : 6
     if (!solid.length && this.xray) for (const n of ['elec', 'plumb']) {
       const g = this.content.getObjectByName(n)
-      if (g) for (const [dx, dy] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
+      if (g) for (const [dx, dy] of [[t, 0], [-t, 0], [0, t], [0, -t]]) if (!solid.length) cast(cx + dx, cy + dy, g).forEach(sort)
     }
     const list = [...new Set([...solid, ...this.pickOpenings(cx, cy).map((o) => o.id), ...ghost])]
     this.stack = list
     const view = this.viewKey()
-    const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < 6
+    const again = this.lastPick && this.lastPick.view === view && Math.hypot(cx - this.lastPick.x, cy - this.lastPick.y) < same
     this.lastPick = { x: cx, y: cy, view }
     if (again && this.hiId) return list[(list.indexOf(this.hiId) + 1) % list.length] ?? null
     return list[0] ?? null

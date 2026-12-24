@@ -544,6 +544,8 @@ $('#demoBtn').addEventListener('click', openDemo)
 
 // Bouton « Ajouter » sur le plan (surtout utile sur téléphone, où les outils sont sous le plan)
 $('#addFab').addEventListener('click', () => {
+  // vue double sur iPad : le bouton ouvre le panneau d'outils complet (plan, électricité, eau)
+  if (tab === 'split') { showTools(!$('main').classList.contains('tools-open')); return }
   const back = document.createElement('div')
   back.className = 'ne-back'
   const groups = [...new Set(FURNITURE.map((f) => f.group))]
@@ -635,6 +637,8 @@ document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
     document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b))
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', on.includes(t.id)))
     $('main').classList.toggle('split', tab === 'split')
+    showTools(false)
+    placeInspector()
     if (was === 'split' && tab !== 'split') leaveSplit()
     refreshTab()
     if (was !== 'split' && tab === 'split') enterSplit()
@@ -1064,7 +1068,21 @@ function addOnWall3d(kind: 'window' | 'door' | 'opening' | 'niche' | 'wall', wal
   if (kind === 'wall') wall3d?.focus(); else edit3d?.focus()
 }
 
-// ---------- Vue double (plan à gauche, 3D à droite) ----------
+// ---------- Vue double (plan à gauche, 3D à droite ; l'un sous l'autre quand l'écran est en hauteur) ----------
+
+/** iPad : pas de colonne d'outils, les deux vues prennent toute la place. Mêmes bornes que dans style.css. */
+const compactSplit = matchMedia('(min-width: 700px) and (max-width: 1199.98px) and (min-height: 500px)')
+const canSplit = matchMedia('(min-width: 1200px), (min-width: 700px) and (min-height: 500px)')
+const stackedSplit = matchMedia('(min-width: 700px) and (max-width: 1199.98px) and (min-height: 500px) and (orientation: portrait)')
+
+/** Vue double sur iPad : ouvre ou referme le panneau d'outils posé sur le plan. */
+function showTools(on: boolean) {
+  $('main').classList.toggle('tools-open', on)
+  $('#addFab').setAttribute('aria-expanded', String(on))
+}
+// un outil choisi, ou un appui à côté, referme le panneau
+$('#toolList').addEventListener('click', (e) => { if (compactSplit.matches && (e.target as Element).closest('.tool, .ftool')) showTools(false) })
+$('main').addEventListener('pointerdown', (e) => { if (!(e.target as Element).closest('.tools, #addFab')) showTools(false) }, true)
 
 let planLayout = 'plan'
 let syncFrame = 0
@@ -1125,7 +1143,7 @@ function onSelection() {
   if (room || $('#wallSheet').classList.contains('show')) renderFinishSheet($('#wallSheet'), room?.id ?? null)
 }
 
-// Séparateur : on le glisse pour élargir le plan ou la 3D, double-clic pour revenir à la moitié
+// Séparateur : on le glisse pour agrandir le plan ou la 3D, double-clic pour revenir à la moitié
 {
   const main = $('main'), bar = $('#splitBar')
   const set = (r: number) => { main.style.setProperty('--split', String(r)); bar.setAttribute('aria-valuenow', String(Math.round(r * 100))); localStorage.setItem('bat3d.split', String(r)) }
@@ -1136,13 +1154,30 @@ function onSelection() {
   bar.addEventListener('pointerdown', (e) => { e.preventDefault(); bar.setPointerCapture(e.pointerId) })
   bar.addEventListener('pointermove', (e) => {
     if (!bar.hasPointerCapture(e.pointerId)) return
-    const r = main.getBoundingClientRect(), tools = $('#tab-plan .tools').offsetWidth
-    set(clamp((e.clientX - r.left - tools) / (r.width - tools)))
+    const r = main.getBoundingClientRect(), tools = compactSplit.matches ? 0 : $('#tab-plan .tools').offsetWidth
+    if (stackedSplit.matches) set(clamp((e.clientY - r.top) / r.height))
+    else set(clamp((e.clientX - r.left - tools) / (r.width - tools)))
   })
-  bar.addEventListener('dblclick', () => set(0.5))
-  bar.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); set(clamp(ratio() + (e.key === 'ArrowLeft' ? -0.02 : 0.02))) } })
-  // fenêtre devenue trop étroite : on revient au plan seul
-  matchMedia('(min-width: 1200px)').addEventListener('change', (e) => { if (!e.matches && tab === 'split') $('.tabs button[data-tab="plan"]').click() })
+  // l'un sous l'autre, la hauteur du plan change : on le garde entier
+  const refit = () => { if (stackedSplit.matches) requestAnimationFrame(() => editor.fit()) }
+  bar.addEventListener('lostpointercapture', refit)
+  bar.addEventListener('dblclick', () => { set(0.5); refit() })
+  bar.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: -0.02, ArrowUp: -0.02, ArrowRight: 0.02, ArrowDown: 0.02 }[e.key]
+    if (d) { e.preventDefault(); set(clamp(ratio() + d)); refit() }
+  })
+  // fenêtre devenue trop petite : on revient au plan seul
+  canSplit.addEventListener('change', (e) => { if (!e.matches && tab === 'split') $('.tabs button[data-tab="plan"]').click() })
+  // iPad tourné : la fiche et les outils changent de place, le plan se recadre
+  const turned = () => {
+    bar.setAttribute('aria-orientation', stackedSplit.matches ? 'horizontal' : 'vertical')
+    if (tab !== 'split') return
+    showTools(false)
+    placeInspector()
+    requestAnimationFrame(() => editor.fit())
+  }
+  for (const q of [compactSplit, stackedSplit]) q.addEventListener('change', turned)
+  turned()
 }
 
 // ---------- Outils du plan ----------
@@ -1197,8 +1232,8 @@ function renderTools() {
       <button class="tool ${active('section')}" data-kind="section"><span class="sym" style="border-color:#7c3aed;color:#7c3aed">A</span>Ligne de coupe</button>
       <button class="tool ${active('photo')}" data-kind="photo"><span class="sym" style="border-color:#1D8494;color:#1D8494">${ic('camera', 14)}</span>Épingler une photo</button>
       ${st ? `<div class="group-title">Épaisseur des murs</div>
-      <div class="thick"><label>Extérieurs<input id="wExt" type="number" min="5" max="80" step="1" value="${Math.round((st.wallExt ?? 0.2) * 100)}"> cm</label>
-      <label>Cloisons<input id="wInt" type="number" min="3" max="50" step="1" value="${Math.round((st.wallInt ?? 0.1) * 100)}"> cm</label></div>
+      <div class="thick"><label>Extérieurs (cm)<input id="wExt" type="number" min="5" max="80" step="1" value="${Math.round((st.wallExt ?? 0.2) * 100)}"></label>
+      <label>Cloisons (cm)<input id="wInt" type="number" min="3" max="50" step="1" value="${Math.round((st.wallInt ?? 0.1) * 100)}"></label></div>
       <p class="note">Touchez un mur pour lui donner sa propre épaisseur.</p>` : ''}
       <div class="group-title">Mobilier</div>`
     html += `<div class="sub-title">Objets scannés</div><div class="furn-grid">${library().map((o) => `<button class="ftool ${active('furniture', `scan:${o.id}`)}" data-kind="furniture" data-type="scan:${o.id}" title="${esc(o.name)} · ${cmR(o.w)} × ${cmR(o.d)} cm, h ${cmR(o.h)} cm">${furnThumb(`scan:${o.id}`)}<span class="fl">${esc(o.name)}</span></button>`).join('')}<button class="ftool scan-import" data-kind="glb" title="Importer un modèle 3D (GLB) depuis l'ordinateur">${ic('upload', 22)}<span class="fl">Importer un GLB</span></button></div>
@@ -1354,7 +1389,7 @@ function groupInspector(p: Project, host: HTMLElement) {
   $('#gDup').onclick = () => editor.duplicateSelected()
   $('#gDel').onclick = removeMulti
   if (turn) $('#gTurn').onclick = () => editor.rotateSelected(90)
-  if (lastInspected !== 'multi') { lastInspected = 'multi'; host.classList.toggle('folded', isPhone()) }
+  if (lastInspected !== 'multi') { lastInspected = 'multi'; host.classList.toggle('folded', isDrawer()) }
 }
 
 /** Nom court d'un élément du plan, pour le proposer dans une liste. */
@@ -1682,9 +1717,9 @@ function renderInspector() {
   if (h4) h4.insertAdjacentHTML('beforeend', `<span class="ins-chev">${ic('chevron', 16)}</span>`)
   if (id !== lastInspected) {
     lastInspected = id
-    host.classList.toggle('folded', isPhone())
-    if (wallRoom && isPhone() && tab === 'plan') editor.keepWallAbove(id, host.getBoundingClientRect().top)
-    if (!isPhone()) host.closest('.tools')?.scrollTo({ top: 0, behavior: 'smooth' })
+    host.classList.toggle('folded', isDrawer())
+    if (wallRoom && isDrawer()) editor.keepWallAbove(id, host.getBoundingClientRect().top)
+    if (!isDrawer()) host.closest('.tools')?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 }
 
@@ -1699,25 +1734,26 @@ function splitRoomUI(id: string) {
   alert(`${n} pièces créées. Touchez chacune pour vérifier son nom (annulable avec ↶).`)
 }
 
-// Fiche de l'élément sélectionné : dans le panneau de gauche sur iPad et PC, en tiroir repliable en bas sur téléphone.
+// Fiche de l'élément sélectionné : dans le panneau de gauche sur iPad et PC, en tiroir repliable en bas du plan
+// sur téléphone et dans la vue double sur iPad.
 let lastInspected: string | null = null
-const isPhone = () => window.innerWidth <= 760
+const isDrawer = () => (tab === 'split' ? compactSplit.matches : window.innerWidth <= 760)
 function placeInspector() {
   const ins = $('#inspector')
-  const target = isPhone() ? $('#tab-plan .plan-wrap') : $('#tab-plan .tools')
+  const target = isDrawer() ? $('#tab-plan .plan-wrap') : $('#tab-plan .tools')
   if (ins.parentElement !== target) {
-    if (isPhone()) target.appendChild(ins)
+    if (isDrawer()) target.insertBefore(ins, target.querySelector('.plan-ctrl'))
     else target.querySelector('.layer-switch')!.after(ins)
   }
-  if (!isPhone()) ins.classList.remove('folded')
+  if (!isDrawer()) ins.classList.remove('folded')
 }
 placeInspector()
 window.addEventListener('resize', placeInspector)
 $('#inspector').addEventListener('click', (e) => {
-  if (!isPhone() || !(e.target as Element).closest('h4')) return
+  if (!isDrawer() || !(e.target as Element).closest('h4')) return
   $('#inspector').classList.toggle('folded')
 })
-$('#planHost').addEventListener('pointerdown', () => { if (isPhone()) $('#inspector').classList.add('folded') }, true)
+$('#planHost').addEventListener('pointerdown', () => { if (isDrawer()) $('#inspector').classList.add('folded') }, true)
 
 // ---------- 3D ----------
 
