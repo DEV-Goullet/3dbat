@@ -13,13 +13,13 @@ prendre() {
   for s in "$@"; do
     xcrun simctl terminate "$d" qa.ecrans 2>/dev/null
     SIMCTL_CHILD_SCENE=$s xcrun simctl launch --stdout=/tmp/log-$s.txt "$d" qa.ecrans >/dev/null
-    sleep 3
+    sleep 4
     xcrun simctl io "$d" screenshot --type=png /tmp/c.png >/dev/null 2>&1
     sips -s format jpeg -s formatOptions 60 -Z 1100 /tmp/c.png --out "captures/$pref$s.jpg" >/dev/null
     echo "SHOT $pref$s $(base64 -i "captures/$pref$s.jpg" | tr -d '\n')"
   done
 }
-prendre "$id" "" aide-piece aide-reprise aide-details aide-mesure aide-choix aide-niche aide-fenetre aide-porte aide-passage aide-objet aide-plateau aide-placement ecran-placement ecran-objet ecran-choix ecran-mesure
-xcrun simctl shutdown "$id"; xcrun simctl boot "$petit"; prendre "$petit" petit- aide-fenetre aide-niche ecran-placement
-xcrun simctl shutdown "$petit"; xcrun simctl boot "$ipad"; prendre "$ipad" ipad- aide-niche
+xcrun simctl bootstatus "$id" -b >/dev/null; sleep 10
+prendre "$id" "" ecran-choix aide-mesure aide-fenetre aide-porte aide-details aide-placement ecran-placement
+xcrun simctl ui "$id" content_size accessibility-large; prendre "$id" grand- aide-niche ecran-placement
 true

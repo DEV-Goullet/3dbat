@@ -211,25 +211,21 @@ struct NicheMeasureView: View {
         return min(ar.points.count, opening == nil ? 3 : 1)
     }
 
-    /// Titre au centre ; l'aide passe dessous, à droite, pour laisser sa place au titre.
     private var header: some View {
-        HStack {
-            Button { ar.stop(); dismiss() } label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }
-                .buttonStyle(.candySky)
-                .accessibilityLabel("Fermer")
-            Spacer()
-            Text(opening == nil || phase == 0 ? "Mesurer un renfoncement" : "Mur épais").font(.headline.weight(.bold)).foregroundStyle(Theme.skyInk)
-            Spacer()
-            Color.clear.frame(width: 40, height: 40)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                CloseButton { ar.stop(); dismiss() }
+                Spacer()
+                if phase == 0 { HelpButton(isPresented: $showHelp) }
+            }
+            Text(opening == nil || phase == 0 ? "Mesurer un renfoncement" : "Mur épais").font(.title2.bold()).foregroundStyle(Theme.skyInk)
         }
-        .padding(.horizontal)
     }
 
     private var wallScreen: some View {
         ScrollView {
             VStack(spacing: 14) {
                 header
-                HStack { Spacer(); HelpButton(isPresented: $showHelp) }
                 WallChoiceCard(rooms: project.rooms, selected: $wallId)
                 if let id = wallId {
                     RecessChoiceCard(openings: project.wallOpenings.filter { $0.wallID == id }) { o in

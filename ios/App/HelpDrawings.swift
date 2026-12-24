@@ -15,7 +15,7 @@ struct HelpDrawing: View {
 
     private var height: CGFloat {
         switch topic {
-        case .reveal: return 286
+        case .reveal: return 292
         case .recess: return 156
         default: return 200
         }
@@ -110,7 +110,8 @@ struct HelpDrawing: View {
         s.text("Mur vu de dessus", p(8, 13), 12, anchor: .leading)
         s.cone(from: p(96, 150), angle: -1.05, length: 92, spread: 0.32)
         s.cone(from: p(224, 150), angle: -.pi + 1.05, length: 92, spread: 0.32)
-        s.line([p(114, front), p(114, 44), p(206, 44), p(206, front)], Theme.sunDeep, 4)
+        s.line([p(114, front), p(114, 44), p(206, 44), p(206, front)], Theme.bark, 6)
+        s.line([p(114, front), p(114, 44), p(206, 44), p(206, front)], .white, 3)
         s.text("Niche", p(160, 92), 12)
         s.phoneTop(at: p(96, 152), angle: -1.05)
         s.phoneTop(at: p(224, 152), angle: -.pi + 1.05)
@@ -164,8 +165,8 @@ struct HelpDrawing: View {
         s.point(0, p(82, 84), badge: p(60, 68))
         s.point(1, p(frame.minX + 3, 84), badge: p(frame.minX - 48 + 26, 112))
         // de dessus
-        s.text("Vu de dessus", p(10, 176), 12, anchor: .leading)
-        s.text(kind == .window ? "Dehors" : "Autre côté", p(171, 180), 11, Theme.bark.opacity(0.65))
+        s.text("Vu de dessus", p(10, 183), 12, anchor: .leading)
+        s.text(kind == .window ? "Dehors" : "Autre côté", p(171, 183), 11, Theme.bark.opacity(0.65))
         let inner: CGFloat = 256, back: CGFloat = 192
         for r in [CGRect(x: 0, y: back, width: 112, height: inner - back), CGRect(x: 230, y: back, width: 90, height: inner - back)] {
             s.rect(r, fill: HelpSketch.stone, stroke: Theme.bark, width: 1.5)
@@ -175,9 +176,9 @@ struct HelpDrawing: View {
             s.rect(CGRect(x: 112, y: y - 4, width: 118, height: 8), fill: kind == .window ? HelpSketch.glass : HelpSketch.wood)
         }
         for x in [CGFloat(112), 222] where kind != .passage { s.rect(CGRect(x: x, y: y - 6, width: 8, height: 12), fill: Theme.skyInk) }
-        s.dimension(p(160, y + 8), p(160, inner), "Profondeur", labelAt: p(168, (y + inner) / 2 + 3), anchor: .leading)
-        s.text("Vous êtes ici", p(171, 273), 11, Theme.bark.opacity(0.65))
-        s.point(0, p(82, inner), badge: p(60, 270))
+        s.dimension(p(155, y + 8), p(155, inner), "Profondeur", labelAt: p(161, (y + inner) / 2 + 3), anchor: .leading)
+        s.text("Vous êtes ici", p(171, 272), 11, Theme.bark.opacity(0.65))
+        s.point(0, p(82, inner), badge: p(60, 269))
         s.point(1, p(116, y + 6), badge: p(137, y + 25))
     }
 

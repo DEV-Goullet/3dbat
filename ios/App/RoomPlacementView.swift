@@ -37,20 +37,19 @@ struct RoomPlacementView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Placer les pièces").font(.title.bold()).foregroundStyle(Theme.skyInk)
-                    Text("Faites glisser les pièces bleues à leur place. Une porte commune s'accroche toute seule.")
-                        .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
+            HStack(spacing: 8) {
+                Text("Placer les pièces").font(.title2.bold()).foregroundStyle(Theme.skyInk)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
                 HelpButton(isPresented: $showHelp)
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44).background(.white, in: Circle())
                 }
                 .accessibilityLabel("Fermer")
             }
+            Text("Faites glisser les pièces bleues à leur place. Une porte commune s'accroche toute seule.")
+                .font(.subheadline).foregroundStyle(Theme.bark.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
             GeometryReader { geo in
                 let frame = PlanFrame(rooms: fixed, moving: moving, size: geo.size)
                 Canvas { ctx, _ in

@@ -42,7 +42,7 @@ enum HelpTopic {
             HelpStep(title: "Continuez vers les nouvelles pièces", text: "Sans fermer l'écran."),
         ]
         case .details: return [
-            HelpStep(title: "Placez-vous à 1 m, en face", text: "De la niche, de la fenêtre ou de la porte en retrait."),
+            HelpStep(title: "Placez-vous à 1 m", text: "Bien en face de la niche, ou de la fenêtre ou porte en retrait."),
             HelpStep(title: "Balayez lentement", text: "De gauche à droite, puis de haut en bas, pour voir aussi l'intérieur et les côtés."),
             HelpStep(title: "Attendez le contour blanc", text: "Il doit entourer tout le creux. Touchez ensuite « Détails terminés »."),
         ]
@@ -96,7 +96,7 @@ enum HelpTopic {
         case .measure: return "Cercle vert : vous êtes bien en face. Cercle orange : vous visez trop de biais."
         case .niche, .reveal: return "Un point mal placé ? « Refaire » retire le dernier."
         case .turntable: return "Pour le dessous, touchez « Tour 2 » et couchez l'objet sur le côté."
-        case .placement: return "Pièce à l'étage ? Choisissez « Au-dessus » ou « En dessous », puis validez la position."
+        case .placement: return "Pièce à l'étage ? Choisissez « Au\u{2011}dessus » ou « En dessous », puis validez la position."
         case .details, .recess, .orbit: return nil
         }
     }

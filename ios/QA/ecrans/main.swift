@@ -21,12 +21,10 @@ struct Racine: View {
             ZStack { Color.gray.ignoresSafeArea(); CaptureOverlay(hint: "Tournez lentement autour de l'objet, à hauteur constante.", photos: 128, onFinishEarly: {}, onCancel: {}, showHelp: $aide) { EmptyView() } }
         } else if scene == "ecran-choix" {
             ScrollView { VStack(spacing: 14) {
-                HStack {
-                    Button {} label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }.buttonStyle(.candySky)
-                    Spacer(); Text("Mesurer un renfoncement").font(.headline.weight(.bold)).foregroundStyle(Theme.skyInk); Spacer()
-                    Color.clear.frame(width: 40, height: 40)
-                }.padding(.horizontal)
-                HStack { Spacer(); HelpButton(isPresented: $aide) }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack { Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44).background(.white, in: Circle()); Spacer(); HelpButton(isPresented: $aide) }
+                    Text("Mesurer un renfoncement").font(.title2.bold()).foregroundStyle(Theme.skyInk)
+                }
                 WallChoiceCard(rooms: logement.rooms, selected: $mur)
                 RecessChoiceCard(openings: logement.wallOpenings.filter { $0.wallID == mur }) { _ in }
             }.padding(.horizontal) }.background(Theme.background)
