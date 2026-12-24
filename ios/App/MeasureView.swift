@@ -112,6 +112,7 @@ struct ARViewContainer: UIViewRepresentable {
 struct MeasureView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = MeasureModel()
+    @State private var showHelp = false
 
     var body: some View {
         ZStack {
@@ -123,6 +124,7 @@ struct MeasureView: View {
                         .buttonStyle(.candySky)
                         .accessibilityLabel("Fermer")
                     Spacer()
+                    HelpButton(isPresented: $showHelp)
                 }
                 .padding()
                 Text(model.message)
@@ -144,6 +146,7 @@ struct MeasureView: View {
             }
             .upright()
         }
+        .visualHelp(.measure, current: min(model.points.count, 2), isPresented: $showHelp)
         .tracksDeviceFlip()
         .keepsScreenAwake()
         .onAppear { model.start() }

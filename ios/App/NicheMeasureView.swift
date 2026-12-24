@@ -184,6 +184,7 @@ struct NicheMeasureView: View {
     @State private var opening: WallOpeningRef?
     @State private var measure: NicheMeasure?
     @State private var reveal: Float = 0
+    @State private var showHelp = false
 
     private var wallRef: WallRef? { project.rooms.wallRef(wallId) }
 
@@ -194,22 +195,31 @@ struct NicheMeasureView: View {
                 Group { if phase == 0 { wallScreen } else { previewScreen } }.upright()
             }
         }
+        .visualHelp(helpTopic, current: helpStep, isPresented: $showHelp)
         .tracksDeviceFlip()
         .keepsScreenAwake()
         .onDisappear { ar.stop() }
     }
 
+    private var helpTopic: HelpTopic {
+        if phase == 0 { return .recess }
+        return opening.map { .reveal($0.kind) } ?? .niche
+    }
+
+    private var helpStep: Int {
+        if phase == 0 { return wallId == nil ? 0 : 1 }
+        return min(ar.points.count, opening == nil ? 3 : 1)
+    }
+
     private var header: some View {
-        HStack {
-            Button { ar.stop(); dismiss() } label: { Image(systemName: "xmark").font(.headline.bold()).frame(width: 40, height: 40) }
-                .buttonStyle(.candySky)
-                .accessibilityLabel("Fermer")
-            Spacer()
-            Text(opening == nil || phase == 0 ? "Mesurer un renfoncement" : "Mur épais").font(.headline.weight(.bold)).foregroundStyle(Theme.skyInk)
-            Spacer()
-            Color.clear.frame(width: 40, height: 40)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                CloseButton { ar.stop(); dismiss() }
+                Spacer()
+                if phase == 0 { HelpButton(isPresented: $showHelp) }
+            }
+            Text(opening == nil || phase == 0 ? "Mesurer un renfoncement" : "Mur épais").font(.title2.bold()).foregroundStyle(Theme.skyInk)
         }
-        .padding(.horizontal)
     }
 
     private var wallScreen: some View {
@@ -241,6 +251,7 @@ struct NicheMeasureView: View {
                         .buttonStyle(.candySky)
                         .accessibilityLabel("Retour")
                     Spacer()
+                    HelpButton(isPresented: $showHelp)
                 }
                 .padding(.horizontal)
                 MeasureStepCard(opening: opening, count: ar.points.count, found: ar.foundDepth, aiming: ar.aiming)
