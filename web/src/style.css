@@ -752,24 +752,6 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 @media (max-width: 1400px) { .top .actions .btn.ghost .lbl, #installBtn .lbl { display: none; } }
 
 @media (min-width: 761px) { .view3d.walking ~ .v3d-badge { bottom: 168px; } }
-/* ---- Vue double : plan à gauche, 3D à droite (ordinateur) ---- */
-@media (min-width: 1200px) {
-  .view-switch button[data-tab="split"] { display: inline-flex; }
-  main.split { --tools: 280px; --cut: calc(var(--tools) + (100% - var(--tools)) * var(--split, .5)); }
-  main.split .tools { width: var(--tools); }
-  main.split #tab-plan { right: auto; width: var(--cut); }
-  main.split #tab-view3d { left: var(--cut); container: vue3d / inline-size; }
-  main.split .inspector .btn.wide { padding: 0 8px; font-size: 13px; }
-  main.split .plan-wrap { container: plan / inline-size; }
-  main.split .wall-sheet { width: 320px; right: 21px; }
-  main.split #tab-view3d:has(.wall-sheet.show) .v3d-badge { display: none; }
-  main.split .plan-host { right: 7px; }
-  main.split .view3d { margin-left: 7px; }
-  main.split .split-bar { display: block; position: absolute; top: 14px; bottom: 14px; left: calc(var(--cut) - 7px); width: 14px; z-index: 5; cursor: col-resize; touch-action: none; }
-  .split-bar::before { content: ''; position: absolute; left: 5px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--line-2); transition: background .15s; }
-  .split-bar:hover::before, .split-bar:active::before, .split-bar:focus-visible::before { background: var(--p-500); }
-  .split-bar:focus-visible { outline: none; }
-}
 /* panneaux étroits : les barres gardent leurs icônes, le nom s'affiche au survol */
 @container plan (max-width: 620px) { .plan-ctrl button.lay { width: 36px; padding: 0; justify-content: center; } .plan-ctrl button.lay span { display: none; } }
 @container vue3d (max-width: 1300px) { .v3d-bar button { font-size: 0; gap: 0; width: 34px; padding: 0; } }
@@ -987,3 +969,78 @@ body:has(#tab-view3d.active.editing) .toast { bottom: 190px; }
 }
 /* le message se pose au-dessus de la barre d'outils, qui reste utilisable */
 @media (max-width: 760px) { body:has(#tab-view3d.active:not(.editing)) .toast { bottom: 84px; } }
+
+/* ---- Vue double : plan et 3D ensemble (ordinateur et iPad) ---- */
+@media (min-width: 1200px), (min-width: 700px) and (min-height: 500px) {
+  .view-switch button[data-tab="split"] { display: inline-flex; }
+  main.split .inspector .btn.wide { padding: 0 8px; font-size: 13px; }
+  main.split .plan-wrap { container: plan / inline-size; }
+  main.split .wall-sheet { width: 320px; right: 21px; }
+  main.split #tab-view3d:has(.wall-sheet.show) .v3d-badge { display: none; }
+  .split-bar::before { content: ''; position: absolute; left: 5px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--line-2); transition: background .15s; }
+  .split-bar:hover::before, .split-bar:active::before, .split-bar:focus-visible::before { background: var(--p-500); }
+  .split-bar:focus-visible { outline: none; }
+  main.split #tab-view3d { container: vue3d / inline-size; }
+  main.split .split-bar { display: block; position: absolute; z-index: 5; touch-action: none; }
+}
+/* côte à côte : plan à gauche, 3D à droite */
+@media (min-width: 1200px), (min-width: 700px) and (min-height: 500px) and (orientation: landscape) {
+  main.split { --tools: 0px; --cut: calc(var(--tools) + (100% - var(--tools)) * var(--split, .5)); }
+  main.split #tab-plan { right: auto; width: var(--cut); }
+  main.split #tab-view3d { left: var(--cut); }
+  main.split .plan-host { right: 7px; }
+  main.split .view3d { margin-left: 7px; }
+  main.split .split-bar { top: 14px; bottom: 14px; left: calc(var(--cut) - 7px); width: 14px; cursor: col-resize; }
+}
+@media (min-width: 1200px) {
+  main.split { --tools: 280px; }
+  main.split .tools { width: var(--tools); }
+}
+/* iPad : les outils passent dans un panneau qu'on ouvre, la fiche dans un tiroir en bas du plan */
+.fab-tools { display: none; }
+@media (min-width: 700px) and (max-width: 1199.98px) and (min-height: 500px) {
+  main.split .tools { display: none; position: absolute; left: 14px; top: 14px; bottom: 14px; z-index: 6; width: 300px; max-height: none; border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--sh-3); }
+  main.split.tools-open .tools { display: flex; }
+  main.split .plan-wrap .inspector { left: 24px; right: auto; bottom: 24px; width: min(380px, calc(100% - 41px)); max-height: 60%; }
+  main.split .add-fab { display: inline-flex; right: 21px; bottom: 28px; }
+  main.split .fab-add { display: none; }
+  main.split .fab-tools { display: inline; }
+}
+/* iPad en hauteur : plan au-dessus, 3D en dessous */
+@media (min-width: 700px) and (max-width: 1199.98px) and (min-height: 500px) and (orientation: portrait) {
+  main.split { --cut: calc(100% * var(--split, .5)); }
+  main.split .tab.active#tab-plan { flex-direction: row; bottom: auto; height: var(--cut); }
+  main.split #tab-view3d { top: var(--cut); }
+  main.split .tools { bottom: auto; height: calc(100vh - 160px); height: calc(100dvh - 160px); }
+  main.split .plan-host { inset: 14px 14px 7px; }
+  main.split .view3d { margin: 7px 14px 14px; }
+  main.split .v3d-bar { top: 21px; bottom: auto; }
+  main.split .plan-wrap .inspector { bottom: 17px; }
+  main.split .add-fab { right: 28px; bottom: 21px; }
+  main.split .split-bar { left: 14px; right: 14px; top: calc(var(--cut) - 7px); height: 14px; cursor: row-resize; }
+  .split-bar::before { left: 50%; top: 5px; width: 44px; height: 4px; margin: 0 0 0 -22px; }
+}
+/* au doigt : séparateur plus facile à saisir, noms écrits sous les icônes de la 3D */
+@media (pointer: coarse) and (min-width: 700px) and (min-height: 500px) {
+  .split-bar::after { content: ''; position: absolute; inset: -9px; }
+  main.split .v3d-bar { justify-content: flex-start; }
+  main.split .v3d-bar button { flex-direction: column; width: auto; min-width: 46px; min-height: 44px; padding: 0 5px; gap: 3px; font-size: 10.5px; font-weight: 600; line-height: 1; }
+  main.split #zoomIn, main.split #zoomOut { display: none; }
+}
+/* iPad mini en hauteur : plus étroit qu'un écran de téléphone couché, il garde la présentation de l'iPad */
+@media (min-width: 700px) and (max-width: 760px) and (min-height: 500px) {
+  main.split .plan-ctrl { left: 50%; right: auto; transform: translateX(-50%); }
+  main.split .plan-ctrl .sep { display: block; }
+  main.split .plan-ctrl button { width: 40px; height: 40px; }
+  main.split .v3d-badge { top: auto; bottom: 28px; left: 28px; }
+  main.split .cut-panel { top: 84px; bottom: auto; left: auto; right: 28px; width: 300px; }
+  main.split .wall-sheet { top: 84px; left: auto; right: 21px; bottom: 21px; width: 320px; max-height: none; border-radius: var(--r-lg); }
+  main.split .e3d-bar { width: max-content; }
+}
+/* aide de la visite : au doigt, pas de clavier ; dans la vue double, elle laisse la place au rond de marche */
+.wh-touch { display: none; }
+@media (pointer: coarse) {
+  .wh-keys { display: none; }
+  .wh-touch { display: inline; }
+  main.split .walk-help { left: auto; right: 28px; transform: none; max-width: calc(100% - 200px); }
+}

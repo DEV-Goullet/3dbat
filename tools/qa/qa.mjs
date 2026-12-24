@@ -176,8 +176,8 @@ for (const s of sizes) {
     await click('.g3d [data-a="ok"]'); await wait(200)
     if (await pg.evaluate(() => window.__group3d.active)) problems.push(`${s} : OK ne ferme pas le choix de plusieurs éléments`)
   }
-  // vue double sur ordinateur : la sélection et les modifications passent d'un côté à l'autre
-  if (s === 'desk') {
+  // vue double sur ordinateur et tablette : la sélection et les modifications passent d'un côté à l'autre
+  if (s !== 'phone') {
     await click('.tabs button[data-tab="split"]'); await wait(1500); await shot('06-double')
     if (await switchX() !== xPlan) problems.push(`${s} : le sélecteur Plan / 3D change de place dans la vue double`)
     const target = (sel) => pg.evaluate((q) => {
@@ -188,20 +188,27 @@ for (const s of sizes) {
     }, sel)
     for (const [name, sel] of [['mur', '.wall polygon'], ['meuble', '.furn']]) {
       const t = await target(sel)
-      if (!t) { problems.push(`vue double : aucun ${name} à toucher sur le plan`); continue }
+      if (!t) { problems.push(`${s} : vue double : aucun ${name} à toucher sur le plan`); continue }
       await pg.mouse.click(t.x, t.y)
       const hi = await pg.evaluate(() => ({ id: window.__v3d.hiId, n: window.__v3d.hiSaved.size }))
-      if (hi.id !== t.id || !hi.n) problems.push(`vue double : le ${name} touché sur le plan ne change pas de couleur en 3D`)
+      if (hi.id !== t.id || !hi.n) problems.push(`${s} : vue double : le ${name} touché sur le plan ne change pas de couleur en 3D`)
       await shot(`06-double-plan-${name}`)
       await pg.keyboard.press('Escape')
     }
     const at = await pg.evaluate(() => {
       const f = window.__editor().project().furniture.find((x) => x.type === 'sofa'), v = window.__v3d
-      const q = v.controls.target.clone().set(f.x, (f.y ?? 0) + f.h / 2, f.z).project(v.camera), r = v.renderer.domElement.getBoundingClientRect()
-      return { id: f.id, x: r.x + (q.x + 1) / 2 * r.width, y: r.y + (1 - q.y) / 2 * r.height }
+      const r = v.renderer.domElement.getBoundingClientRect(), a = f.rot * Math.PI / 180
+      // un point du canapé qu'aucun réseau ne cache : un câble devant est choisi d'abord, c'est voulu
+      for (const k of [0, -0.2, 0.2, -0.35, 0.35]) {
+        const q = v.controls.target.clone().set(f.x + Math.cos(a) * f.w * k, (f.y ?? 0) + f.h / 2, f.z + Math.sin(a) * f.w * k).project(v.camera)
+        const at = { id: f.id, x: r.x + (q.x + 1) / 2 * r.width, y: r.y + (1 - q.y) / 2 * r.height }
+        const top = v.pickAny(at.x, at.y); v.lastPick = null
+        if (top === f.id) return at
+      }
+      return { id: f.id, x: r.x + 1, y: r.y + 1 }
     })
     await pg.mouse.click(at.x, at.y)
-    if (await pg.evaluate(() => window.__editor().selected) !== at.id) problems.push('vue double : le canapé touché en 3D n\'est pas sélectionné sur le plan')
+    if (await pg.evaluate(() => window.__editor().selected) !== at.id) problems.push(`${s} : vue double : le canapé touché en 3D n'est pas sélectionné sur le plan`)
     await shot('06-double-3d-canape')
     await pg.keyboard.press('Escape')
     await click('.tabs button[data-tab="view3d"]'); await wait(500)
